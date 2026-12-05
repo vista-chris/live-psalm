@@ -1,5 +1,6 @@
 import { Song, Theme, MediaAsset, PlaylistItem, Slide, BiblePassage, AnnouncementItem, ChurchProfile, AppSettings } from '../types/presentation';
 import { ImporterService } from './importer';
+import { getCanonicalBookName, getLocalizedBookName } from '../lib/bibleLanguages';
 import BIBLE_MANIFEST from '../data/bibles/manifest.json';
 
 const lazyBibleLoaders = import.meta.glob('../data/bibles/*.json');
@@ -965,11 +966,6 @@ export class StorageService {
     if (lower === 'kjv') return 'bible-eng-kjv';
     if (lower === 'nkjv') return 'bible-eng-nkjv';
     if (lower === 'bible-swh-suv' || lower === 'suv') return 'bible-swahili-suv';
-    if (lower === 'bible-kik-gky19') return 'bible-kikuyu-2019';
-    if (lower === 'bible-luo-luo20') return 'bible-luo-2020';
-    if (lower === 'bible-kal-klj19') return 'bible-kalenjin-2019';
-    if (lower === 'bible-kam-kmb') return 'bible-kamba-std';
-    if (lower === 'bible-mas-mas20') return 'bible-maasai-2020';
     const manifestMatch = BIBLE_MANIFEST.find(
       m => m.id.toLowerCase() === lower || m.abbreviation.toLowerCase() === lower
     );
@@ -1248,6 +1244,7 @@ export class StorageService {
       });
     }
 
+    const displayBook = getLocalizedBookName(passage.book, resolvedPrimary, passage.translation);
     const slides: Slide[] = passage.verses.map(v => {
       const parallelText = parallelVerseMap.get(v.number);
       const hasParallel = !!(resolvedParallel && parallelText);
@@ -1255,17 +1252,18 @@ export class StorageService {
         ? `[${primaryAbbr}] ${v.text}\n\n[${parallelAbbr}] ${parallelText}`
         : v.text;
       const subtitle = hasParallel
-        ? `${passage.book} ${passage.chapter}:${v.number} (${primaryAbbr} + ${parallelAbbr})`
-        : `${passage.book} ${passage.chapter}:${v.number} (${passage.translation})`;
+        ? `${displayBook} ${passage.chapter}:${v.number} (${primaryAbbr} + ${parallelAbbr})`
+        : `${displayBook} ${passage.chapter}:${v.number} (${passage.translation})`;
 
       return {
         id: `slide-bv-${passage.book}-${passage.chapter}-${v.number}`,
-        title: `${passage.book} ${passage.chapter}:${v.number}`,
+        title: `${displayBook} ${passage.chapter}:${v.number}`,
         content,
         subtitle,
         sectionLabel: 'Scripture' as const,
         bibleMeta: {
           book: passage.book,
+          displayBook,
           chapter: passage.chapter,
           verse: v.number,
           translationId: resolvedPrimary,
@@ -1319,7 +1317,7 @@ export class StorageService {
     },
     primaryTranslationId: string,
     parallelTranslationId?: string | null
-  ): Promise<{ slides: Slide[]; bibleMeta?: PlaylistItem['bibleMeta'] } | null> {
+  ): Promise<{ slides: Slide[]; bibleMeta?: PlaylistItem['bibleMeta']; title?: string } | null> {
     const resolvedPrimary = this.resolveTranslationId(primaryTranslationId);
     const resolvedParallel =
       parallelTranslationId && parallelTranslationId !== 'none' && parallelTranslationId !== primaryTranslationId
@@ -1340,11 +1338,13 @@ export class StorageService {
         const tr = await this.translateSingleBibleSlideAsync(s, resolvedPrimary, resolvedParallel, item);
         nextSlides.push(tr || s);
       }
+      const displayBook = nextSlides.find(s => s.bibleMeta?.displayBook)?.bibleMeta?.displayBook;
       return {
         slides: nextSlides,
         bibleMeta: item.bibleMeta
           ? {
               ...item.bibleMeta,
+              displayBook: displayBook || item.bibleMeta.displayBook,
               translationId: resolvedPrimary,
               parallelTranslationId: resolvedParallel || undefined
             }
@@ -1397,8 +1397,12 @@ export class StorageService {
 
     return {
       slides: built.slides,
+      title: built.passage?.displayRef,
       bibleMeta: {
         book: built.passage?.book || book,
+        displayBook:
+          built.passage?.displayBook ||
+          getLocalizedBookName(built.passage?.book || book, resolvedPrimary, built.passage?.translation),
         chapter: built.passage?.chapter || chapter,
         startVerse,
         endVerse,
@@ -1504,15 +1508,19 @@ export class StorageService {
     const minV = versesList[0].number;
     const maxV = versesList[versesList.length - 1].number;
     const refString = minV === maxV ? `${resolvedBookName} ${chapter}:${minV}` : `${resolvedBookName} ${chapter}:${minV}–${maxV}`;
+    const displayBook = getLocalizedBookName(resolvedBookName, translationId, translationName);
+    const displayRef = minV === maxV ? `${displayBook} ${chapter}:${minV}` : `${displayBook} ${chapter}:${minV}–${maxV}`;
 
     return {
       translation: translationName,
       book: resolvedBookName,
+      displayBook,
       chapter,
       startVerse: minV,
       endVerse: maxV,
       verses: versesList,
-      formattedRef: refString
+      formattedRef: refString,
+      displayRef
     };
   }
 
@@ -1532,7 +1540,9 @@ export class StorageService {
     const match = q.match(refRegex);
     if (match) {
       const rawBook = match[1].trim();
-      const normBook = ImporterService.normalizeBookName(rawBook);
+      const normBook = ImporterService.normalizeBookName(
+        getCanonicalBookName(rawBook, translationId, translationName)
+      );
       const ch = parseInt(match[2], 10);
       const sVerse = match[3] ? parseInt(match[3], 10) : 1;
       const eVerse = match[4] ? parseInt(match[4], 10) : (match[3] ? parseInt(match[3], 10) : 999);
@@ -1553,7 +1563,7 @@ export class StorageService {
               chapter: passage.chapter,
               verse: v.number,
               text: v.text,
-              formattedRef: `${passage.book} ${passage.chapter}:${v.number}`,
+              formattedRef: `${passage.displayBook || passage.book} ${passage.chapter}:${v.number}`,
               translation: translationName
             });
           });
@@ -1564,6 +1574,7 @@ export class StorageService {
 
     // 2. Text keyword search across Bible dataset
     for (const book of Object.keys(dataset)) {
+      const displayBook = getLocalizedBookName(book, translationId, translationName);
       const chapters = dataset[book];
       for (const chStr of Object.keys(chapters)) {
         const ch = parseInt(chStr, 10);
@@ -1571,7 +1582,7 @@ export class StorageService {
         for (const vStr of Object.keys(verses)) {
           const vNum = parseInt(vStr, 10);
           const vText = verses[vNum];
-          const fullRef = `${book} ${ch}:${vNum}`.toLowerCase();
+          const fullRef = `${book} ${ch}:${vNum} ${displayBook} ${ch}:${vNum}`.toLowerCase();
 
           if (vText.toLowerCase().includes(q) || fullRef.includes(q)) {
             results.push({
@@ -1579,7 +1590,7 @@ export class StorageService {
               chapter: ch,
               verse: vNum,
               text: vText,
-              formattedRef: `${book} ${ch}:${vNum}`,
+              formattedRef: `${displayBook} ${ch}:${vNum}`,
               translation: translationName
             });
             if (results.length >= 35) return results;

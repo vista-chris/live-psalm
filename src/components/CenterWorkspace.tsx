@@ -42,6 +42,7 @@ import { AudioMeter } from './AudioMeter';
 import { AudienceCameraLayer } from './AudienceCameraLayer';
 import { useAudioLevels, useAudioSettings, useStreamStatus } from '../hooks/useAudio';
 import { audioMonitor } from '../services/audioMonitor';
+import { useBroadcastResolution } from '../services/broadcastOutput';
 import { SceneCanvas } from '../scene/SceneCanvas';
 import { ScenePanel } from '../scene/ScenePanel';
 import { getActiveScene, getPreviewScene, sceneLibrary, useSceneLibrary } from '../scene/store';
@@ -376,6 +377,7 @@ const BroadcastMonitor: React.FC<{
   const [audio] = useAudioSettings();
   const status = useStreamStatus();
   const library = useSceneLibrary();
+  const broadcastResolution = useBroadcastResolution();
   const activeScene = getActiveScene(library) || library.scenes[0];
   const handleCanvasReady = React.useCallback((canvas: HTMLCanvasElement | null) => {
     setSceneCanvas(canvas);
@@ -446,6 +448,8 @@ const BroadcastMonitor: React.FC<{
             sceneRole="broadcast"
             mediaList={mediaList}
             onCanvasReady={handleCanvasReady}
+            outputWidth={broadcastResolution.width}
+            outputHeight={broadcastResolution.height}
             className="absolute inset-0"
           />
         )}

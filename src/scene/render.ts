@@ -55,7 +55,7 @@ export function resolveText(element: TextElement, context: SceneRenderContext): 
       return slide?.subtitle || '';
     case 'slide.reference':
       return slide?.bibleMeta
-        ? `${slide.bibleMeta.book} ${slide.bibleMeta.chapter}:${slide.bibleMeta.verse}`
+        ? `${slide.bibleMeta.displayBook || slide.bibleMeta.book} ${slide.bibleMeta.chapter}:${slide.bibleMeta.verse}`
         : '';
     case 'theme.name':
       return theme.name;

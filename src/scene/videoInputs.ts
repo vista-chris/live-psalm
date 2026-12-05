@@ -111,7 +111,14 @@ export function useVideoInputs(): SavedVideoInput[] {
 export function elementFromVideoInput(input: SavedVideoInput): SceneElement {
   const fullFrame = { x: 0, y: 0, width: 1920, height: 1080 };
   if (input.kind === 'browser') {
-    return createBrowserElement({ name: input.name, url: input.url || 'https://', frame: fullFrame, zIndex: 0 });
+    const isNdi = (input.url || '').startsWith('ndi://');
+    return createBrowserElement({
+      name: input.name,
+      url: input.url || 'https://',
+      frame: fullFrame,
+      zIndex: 0,
+      radius: isNdi ? 0 : 8
+    });
   }
   if (input.kind === 'videoDevice') {
     return createVideoDeviceElement({ name: input.name, deviceId: input.deviceId || '', frame: fullFrame, zIndex: 0 });

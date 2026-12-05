@@ -146,7 +146,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     onChange={e => onUpdateSlide({ subtitle: e.target.value })}
                     placeholder={
                       activeSlide.bibleMeta
-                        ? `${activeSlide.bibleMeta.book} ${activeSlide.bibleMeta.chapter}:${activeSlide.bibleMeta.verse}`
+                        ? `${activeSlide.bibleMeta.displayBook || activeSlide.bibleMeta.book} ${activeSlide.bibleMeta.chapter}:${activeSlide.bibleMeta.verse}`
                         : 'Reference or translation'
                     }
                     aria-label="Bottom band text"
@@ -329,7 +329,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       label="Text colour"
                     />
                   </Field>
-                  <Field label="Accent colour" hint="Used by the top band pill.">
+                  <Field label="Accent colour" hint="Used by the top band text.">
                     <ColorField
                       value={theme.accentColor}
                       onChange={value => onUpdateTheme({ accentColor: value })}

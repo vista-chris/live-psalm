@@ -33,7 +33,7 @@
 The operator screen is divided into five areas:
 1. **Top Header:** Quick Mode, Sermon Mode, Slide Canvas, Output toggles (**Audience**, **Stage**, **LED Wall**), **Stream**, Export/Import Service Package, and **Settings**.
 2. **Left Panel (Service Playlist):** Your ordered service items (songs, scriptures, announcements, media). Drag or use arrows to reorder; click an item to load its slides.
-3. **Bottom-Left / Library Tabs:** Browse **Songs**, **Bibles** (45 offline translations), **Media/Backgrounds**, and **Themes**.
+3. **Bottom-Left / Library Tabs:** Browse **Songs**, **Bibles** (30 offline translations), **Media/Backgrounds**, and **Themes**.
 4. **Center Workspace:**
    - **Dual Monitors:** **Preview** (left) and **Program / ON AIR** (right).
    - **Slide Grid & Section Tags:** Click a slide to preview, double-click or press `Enter` to send Live.
@@ -50,8 +50,8 @@ The operator screen is divided into five areas:
 3. Use section buttons (**Intro**, **Verse 1**, **Chorus**, **Bridge**, etc.) or arrow keys to step through lyrics live.
 4. To edit lyrics or add a new song, click **New Song** or the edit icon on any song.
 
-### Projecting Scripture (45 Offline Translations)
-Live Psalms includes **45 offline Bible translations** (including English BSB, KJV, NKJV, NIV, ESV, NLT, AMP, plus Swahili `SUV`/`RSUV`, Kalenjin, Kamba, Kikuyu, Luo, and Maasai).
+### Projecting Scripture (30 Offline Translations)
+Live Psalms includes **30 offline Bible translations**: 28 English versions (including BSB, KJV, NKJV, NIV, ESV, NLT and AMP) plus Swahili `SUV` and `RSUV`.
 1. Open the **Bibles** tab or click **Book & Verse** to pick a Book, Chapter, and Verse.
 2. **Single-Verse Actions:** Clicking **Live**, **Pin**, or **Translate** on a specific verse row applies only to that verse (without pulling in the whole chapter).
 3. **Parallel Translations:** Select a secondary translation to project two languages side by side.

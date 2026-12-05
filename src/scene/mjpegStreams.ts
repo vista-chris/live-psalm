@@ -9,7 +9,7 @@
 
 interface Subscriber {
   onFrame: (source: HTMLImageElement | ImageBitmap) => void;
-  onError: () => void;
+  onError: (message?: string) => void;
 }
 
 interface SharedMjpegStream {
@@ -19,6 +19,7 @@ interface SharedMjpegStream {
   img: HTMLImageElement | null;
   loaded: boolean;
   errored: boolean;
+  errorMessage?: string;
   disposed: boolean;
   nativeActive: boolean;
 }
@@ -37,7 +38,8 @@ function mountNativeMjpegImage(entry: SharedMjpegStream, candidateUrls: string[]
   if (entry.disposed) return;
   if (index >= candidateUrls.length) {
     entry.errored = true;
-    entry.subscribers.forEach(sub => sub.onError());
+    entry.errorMessage = 'MJPEG stream unavailable.';
+    entry.subscribers.forEach(sub => sub.onError(entry.errorMessage));
     return;
   }
 
@@ -81,6 +83,9 @@ function mountNativeMjpegImage(entry: SharedMjpegStream, candidateUrls: string[]
 }
 
 export function resolveDirectMjpegUrls(rawUrl: string): string[] {
+  // NDI sources are synthetic URLs resolved by the Electron main process into a
+  // local MJPEG stream; hand them to the shared stream registry unchanged.
+  if (/^ndi:\/\//i.test(rawUrl)) return [rawUrl];
   try {
     const parsed = new URL(rawUrl);
     if (/\/browserfs\.html$/i.test(parsed.pathname)) {
@@ -105,11 +110,20 @@ export function resolveDirectMjpegUrls(rawUrl: string): string[] {
 export function acquireMjpegStream(
   urls: string[],
   onFrame: (source: HTMLImageElement | ImageBitmap) => void,
-  onError: () => void
+  onError: (message?: string) => void
 ): () => void {
   const key = urls[0];
+  const isNdi = urls.some(url => /^ndi:\/\//i.test(url));
+  const httpUrls = urls.filter(url => !/^ndi:\/\//i.test(url));
   let entry = activeStreams.get(key);
   const ipc = getElectronIpc();
+
+  const failNdi = (current: SharedMjpegStream, message?: string) => {
+    current.nativeActive = false;
+    current.errored = true;
+    current.errorMessage = message || 'NDI source unavailable.';
+    current.subscribers.forEach(sub => sub.onError(current.errorMessage));
+  };
 
   if (!entry) {
     entry = {
@@ -128,22 +142,31 @@ export function acquireMjpegStream(
       entry.nativeActive = true;
       void ipc
         .invoke('mjpeg-start', { key, urls })
-        .then((res: { native?: boolean; streamUrl?: string } | null) => {
+        .then((res: { native?: boolean; streamUrl?: string; error?: string } | null) => {
           const current = activeStreams.get(key);
           if (!current || current.disposed) return;
           if (res?.native && res.streamUrl) {
-            mountNativeMjpegImage(current, [res.streamUrl, ...urls]);
+            mountNativeMjpegImage(current, [res.streamUrl, ...httpUrls]);
+          } else if (isNdi && httpUrls.length === 0) {
+            failNdi(current, res?.error);
           } else {
             current.nativeActive = false;
-            mountNativeMjpegImage(current, urls);
+            mountNativeMjpegImage(current, httpUrls.length ? httpUrls : urls);
           }
         })
-        .catch(() => {
+        .catch((error: unknown) => {
           const current = activeStreams.get(key);
           if (!current || current.disposed) return;
-          current.nativeActive = false;
-          mountNativeMjpegImage(current, urls);
+          if (isNdi && httpUrls.length === 0) {
+            failNdi(current, error instanceof Error ? error.message : undefined);
+          } else {
+            current.nativeActive = false;
+            mountNativeMjpegImage(current, httpUrls.length ? httpUrls : urls);
+          }
         });
+    } else if (isNdi) {
+      entry.errored = true;
+      entry.errorMessage = 'NDI input requires the desktop app.';
     } else {
       mountNativeMjpegImage(entry, urls);
     }
@@ -156,7 +179,7 @@ export function acquireMjpegStream(
   if (entry.loaded && entry.img) {
     onFrame(entry.img);
   } else if (entry.errored) {
-    onError();
+    onError(entry.errorMessage);
   }
 
   return () => {

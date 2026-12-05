@@ -21,9 +21,9 @@ slide and a slide strip for the selected item.
 and an LED wall can each be opened independently. Outputs carry the live slide,
 the countdown, speaker notes to the stage, and lower-third announcements.
 
-**Read the Bible offline.** 45 translations ship with the app, including
-Swahili, Luo, Kikuyu, Kalenjin, Kamba and Maasai. A second translation can run
-in parallel on the same screen, and full-text search works across the library.
+**Read the Bible offline.** 30 translations ship with the app: 28 English
+versions plus Swahili `SUV` and `RSUV`. A second translation can run in parallel
+on the same screen, and full-text search works across the library.
 
 **Design slides in place.** Font, size, alignment, colours, background image or
 motion loop, overlay strength and lower-third layout are edited from the Slide
@@ -97,6 +97,22 @@ npm run build:deb    # Ubuntu package
 
 Requires Node.js 20 or later.
 
+## NDI input (Linux)
+
+Live Psalms can receive NDI sources (cameras, phones, NDI senders) as scene
+video inputs. NDI input needs the NDI 6 runtime installed on the machine (NDI
+Tools 6.x or the NDI SDK runtime); the runtime is not bundled with the app.
+
+1. Install NDI Tools / the NDI runtime so `libndi.so.6` is available.
+2. Build the native bridge: `make -C native` (or `npm run build:native`).
+3. In **Settings → Input & Output → NDI source**, click **Discover**, pick a
+   source and click **Add NDI**. The source is added to the target scene.
+
+The receiver bridges the NDI video feed to the existing MJPEG scene-source
+pipeline. NDI audio is not routed yet. NDI input is currently enabled on Linux;
+other platforms report it as unavailable. If the runtime is in a non-standard
+folder, start the app with `NDI_RUNTIME_DIR=/path/to/ndi/lib`.
+
 ## Project layout
 
 ```
@@ -104,7 +120,7 @@ electron/                 Electron main process, output windows, IPC
 src/
   components/             Operator interface
   components/ui/          Shared interface primitives (shadcn/ui style)
-  data/bibles/            45 offline translations and a manifest
+  data/bibles/            30 offline translations and a manifest
   services/               Storage, Bible loading, import, broadcast, media vault
   lib/                    Utilities
   App.tsx                 Application shell and service state

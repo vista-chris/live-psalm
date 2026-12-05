@@ -9,15 +9,22 @@ import { Separator } from './ui/separator';
 import { Switch } from './ui/switch';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from './ui/dialog';
 
 interface BottomControlBarProps {
   emergency: EmergencyState;
   onToggleEmergency: (key: keyof EmergencyState) => void;
   transition: TransitionSettings;
   onChangeTransition: (updated: Partial<TransitionSettings>) => void;
-  onPrevSlide: () => void;
-  onNextSlide: () => void;
-  onGoLiveCurrent: () => void;
+  onStartStream: () => void | Promise<void>;
+  onEndStream: () => void | Promise<void>;
   countdownSeconds: number;
   isCountdownRunning: boolean;
   onStartCountdown: (seconds: number) => void;
@@ -80,9 +87,8 @@ export const BottomControlBar: React.FC<BottomControlBarProps> = ({
   onToggleEmergency,
   transition,
   onChangeTransition,
-  onPrevSlide,
-  onNextSlide,
-  onGoLiveCurrent,
+  onStartStream,
+  onEndStream,
   countdownSeconds,
   isCountdownRunning,
   onStartCountdown,
@@ -108,6 +114,7 @@ export const BottomControlBar: React.FC<BottomControlBarProps> = ({
   onOpenStreamSettings
 }) => {
   const [localCountUp, setLocalCountUp] = useState(false);
+  const [confirmEndStream, setConfirmEndStream] = useState(false);
   const countUp = countUpProp !== undefined ? countUpProp : localCountUp;
 
   const toggleCountUp = () => {
@@ -240,41 +247,35 @@ export const BottomControlBar: React.FC<BottomControlBarProps> = ({
   const isRunning = isCountdownRunning;
 
   return (
-    <footer className="z-30 flex h-14 shrink-0 items-center gap-3 border-t border-border bg-card px-3">
-      {/* Transport */}
+    <footer className="z-30 grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 border-t border-border bg-card px-3">
+      {/* Left: stream transport + telemetry */}
+      <div className="flex min-w-0 items-center gap-3">
       <div className="flex shrink-0 items-center gap-1.5">
-        <Button variant="secondary" size="sm" onClick={onPrevSlide} title="Previous slide (↑)">
-          Previous
-        </Button>
-        <Button variant="live" size="sm" onClick={onGoLiveCurrent} className="px-4" title="Take the preview slide live (Enter)">
-          Go live
-        </Button>
-        <Button variant="secondary" size="sm" onClick={onNextSlide} title="Next slide (↓)">
-          Next
-        </Button>
+        {streamLive ? (
+          <Button
+            variant="live"
+            size="sm"
+            className="px-4"
+            onClick={() => setConfirmEndStream(true)}
+            title="End the live stream"
+          >
+            End stream
+          </Button>
+        ) : (
+          <Button
+            variant="live"
+            size="sm"
+            className="px-4"
+            onClick={() => void onStartStream()}
+            disabled={stream.state === 'connecting'}
+            title="Start the live stream"
+          >
+            {stream.state === 'connecting' ? 'Starting…' : 'Start stream'}
+          </Button>
+        )}
       </div>
 
       <Separator orientation="vertical" className="h-6" />
-
-      {/* Transition */}
-      <div className="hidden shrink-0 items-center gap-2 lg:flex">
-        <span className="field-label">Transition</span>
-        <Select
-          value={transition.type}
-          onValueChange={value => onChangeTransition({ type: value as TransitionType })}
-        >
-          <SelectTrigger className="h-7 w-[104px] text-xs capitalize" aria-label="Transition type">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {TRANSITIONS.map(type => (
-              <SelectItem key={type} value={type} className="capitalize">
-                {type}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
 
       {/* Stream telemetry */}
       <button
@@ -317,9 +318,30 @@ export const BottomControlBar: React.FC<BottomControlBarProps> = ({
           <span className="max-w-[200px] truncate text-warning">{stream.error}</span>
         )}
       </button>
+      </div>
 
-      <div className="flex-1" />
+      {/* Transition — centred in the footer */}
+      <div className="hidden shrink-0 items-center justify-center gap-2 lg:flex">
+        <span className="field-label hidden xl:inline">Transition</span>
+        <Select
+          value={transition.type}
+          onValueChange={value => onChangeTransition({ type: value as TransitionType })}
+        >
+          <SelectTrigger className="h-7 w-[104px] text-xs capitalize" aria-label="Transition type">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {TRANSITIONS.map(type => (
+              <SelectItem key={type} value={type} className="capitalize">
+                {type}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
 
+      {/* Right: timer + screen overrides */}
+      <div className="flex min-w-0 items-center justify-end gap-3">
       {/* Timer */}
       <div
         className={cn(
@@ -396,7 +418,7 @@ export const BottomControlBar: React.FC<BottomControlBarProps> = ({
                       key={min}
                       size="xs"
                       variant="ghost"
-                      className="tabular px-1.5 text-muted-foreground"
+                      className="tabular hidden px-1.5 text-muted-foreground xl:inline-flex"
                       onClick={() => {
                         setEditHours('0');
                         setEditMins(String(min));
@@ -715,6 +737,34 @@ export const BottomControlBar: React.FC<BottomControlBarProps> = ({
           );
         })}
       </div>
+      </div>
+
+      <Dialog open={confirmEndStream} onOpenChange={setConfirmEndStream}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>End live stream?</DialogTitle>
+            <DialogDescription>
+              Stop the broadcast{stream.platform ? ` to ${stream.platform}` : ''}? Viewers will be disconnected
+              immediately.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="secondary" size="sm" onClick={() => setConfirmEndStream(false)}>
+              Keep streaming
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => {
+                setConfirmEndStream(false);
+                void onEndStream();
+              }}
+            >
+              End stream
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </footer>
   );
 };

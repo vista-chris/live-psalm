@@ -118,10 +118,10 @@ Configured in **Settings → Displays & Outputs → Stage Display Mode**:
 - **Preset & Custom Full-Slide Headings:** Supports built-in presets (`Service`, `New Year`, `Worship`, `Sermon`, `Conference`, `Break`, `Prayer`), editable active/completion headings, and user-saved custom presets persisted in `localStorage` (`live_psalms_countdown_presets_v1`).
 - **System-Clock-Linked Target Time:** Operators can link the countdown to a specific OS clock target (`datetime-local` or 1-click **Midnight**, **New Year Jan 1 00:00**, **Next Hour**). Remaining time is computed directly from `Date.now()` to prevent drift, with multi-day formatting (`Xd HH:MM:SS`) across the operator bar, Audience Output, and Stage Display.
 
-### 4.5 Offline Bible Engine (45 Translations)
+### 4.5 Offline Bible Engine (30 Translations)
 Bundled in `src/data/bibles/` and indexed by [src/data/bibles/manifest.json](file:///home/frank/Documents/Projects/Live%20Psalms/src/data/bibles/manifest.json):
 - **English:** BSB, KJV, NKJV, NIV, ESV, NLT, NASB, CSB, HCSB, NRSV, RSV, AMP, AMPC, LSB, NET, MEV, GNT, GW, TLB, TPT, NIrV, ERV, EASY, ASV, Darby, YLT, Tyndale, NASU.
-- **East African / Kenyan Languages:** Swahili (`SUV`, `RSUV`), Kalenjin (`KLJ19`, `KLJ`, `KLJR`), Kamba (`KMB`, `MBV`), Kikuyu (`GKY13`, `GKY14`, `GKY19`), Luo (`LUO85`, `LUO15`, `LUO20`), Maasai (`MAS70`, `MAS20`, `MAS`, `MAS-MBS`).
+- **Swahili:** `SUV`, `RSUV`.
 - Supports **single-verse Live / Pin / Translation** actions as well as **parallel translations**.
 
 ### 4.6 OBS Studio & Live Streaming Integration

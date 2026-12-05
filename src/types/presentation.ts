@@ -45,6 +45,8 @@ export interface Slide {
   /** Metadata for Scripture slides to support instant translation switching, parallel translations, and verse stepping */
   bibleMeta?: {
     book: string;
+    /** Localised book name for display (book stays canonical for lookups). */
+    displayBook?: string;
     chapter: number;
     verse: number;
     translationId: string;
@@ -75,6 +77,8 @@ export interface PlaylistItem {
   /** Bible metadata if this item is a Scripture chapter/passage */
   bibleMeta?: {
     book: string;
+    /** Localised book name for display (book stays canonical for lookups). */
+    displayBook?: string;
     chapter: number;
     startVerse: number;
     endVerse: number;
@@ -94,6 +98,8 @@ export interface QuickPinnedItem {
   /** Bible metadata if this pinned item is a Scripture chapter/passage */
   bibleMeta?: {
     book: string;
+    /** Localised book name for display (book stays canonical for lookups). */
+    displayBook?: string;
     chapter: number;
     startVerse: number;
     endVerse: number;
@@ -130,11 +136,15 @@ export interface BibleVerse {
 export interface BiblePassage {
   translation: string;
   book: string;
+  /** Localised book name for display (book stays canonical for lookups). */
+  displayBook?: string;
   chapter: number;
   startVerse: number;
   endVerse: number;
   verses: BibleVerse[];
   formattedRef: string;
+  /** Localised reference string for display. */
+  displayRef?: string;
 }
 
 export type ProjectorLayout =
@@ -278,7 +288,7 @@ export interface AppSettings {
   obsAlphaBackground: boolean;
   audienceViewMode?: AudienceViewMode;
   stageViewMode?: AudienceViewMode;
-  defaultTransition?: 'fade' | 'slide' | 'cut';
+  defaultTransition?: TransitionType;
   transitionDurationMs?: number;
   showVerseNumbers?: boolean;
   autoLaunchAudience?: boolean;
@@ -288,6 +298,8 @@ export interface AppSettings {
   audienceMinFontSize?: number;
   uiTheme?: 'system' | 'light' | 'dark';
   slideTranslationBehavior?: 'single_slide_revert' | 'single_slide_keep' | 'entire_chapter';
+  /** When true, Bible additions show the primary and parallel versions together. */
+  parallelBibleEnabled?: boolean;
   defaultProjectorLayout?: ProjectorLayout;
   outputDisplayMap?: {
     audience?: string;

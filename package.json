@@ -12,8 +12,8 @@
     "preview": "vite preview",
     "build:native": "make -C native",
     "build:win": "tsc && vite build && electron-builder --win",
-    "build:deb": "tsc && vite build && electron-builder --linux deb",
-    "release:all": "npm run build:win && npx electron-builder --linux deb && gh release upload v1.1.0 dist_electron/LivePsalms-Setup.exe dist_electron/LivePsalms-Windows-Portable.exe dist_electron/LivePsalms-Ubuntu-amd64.deb --clobber"
+    "build:deb": "make -C native && tsc && vite build && electron-builder --linux deb",
+    "release:all": "npm run build:win && make -C native && npx electron-builder --linux deb && gh release upload v1.1.0 dist_electron/LivePsalms-Setup.exe dist_electron/LivePsalms-Windows-Portable.exe dist_electron/LivePsalms-Ubuntu-amd64.deb --clobber"
   },
   "build": {
     "appId": "com.livepsalms.app",
@@ -63,7 +63,22 @@
       "artifactName": "LivePsalms-Ubuntu-${arch}.deb"
     },
     "deb": {
-      "afterInstall": "electron/linux-after-install.sh"
+      "afterInstall": "electron/linux-after-install.sh",
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libjpeg8"
+      ],
+      "recommends": [
+        "libappindicator3-1"
+      ]
     }
   },
   "dependencies": {
@@ -85,6 +100,7 @@
     "lucide-react": "^0.453.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "react-resizable-panels": "^2.1.9",
     "tailwind-merge": "^2.5.4",
     "tailwindcss-animate": "^1.0.7"
   },

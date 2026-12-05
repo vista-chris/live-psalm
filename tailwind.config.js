@@ -108,11 +108,22 @@ export default {
           from: { opacity: '0', transform: 'translateY(6px) scale(0.995)' },
           to: { opacity: '1', transform: 'translateY(0) scale(1)' },
         },
+        /*
+          Dialogs are centred with translate(-50%, -50%), so their entrance
+          animation must include that translation. A generic transform keyframe
+          would replace the centring for the duration of the animation and make
+          the modal jump from the middle of the screen into place.
+        */
+        'dialog-in': {
+          from: { opacity: '0', transform: 'translate(-50%, -50%) translateY(6px) scale(0.985)' },
+          to: { opacity: '1', transform: 'translate(-50%, -50%) translateY(0) scale(1)' },
+        },
       },
       animation: {
         'fade-in': 'fade-in 160ms ease-out',
         'overlay-in': 'overlay-in 160ms ease-out',
         'panel-in': 'panel-in 200ms cubic-bezier(0.16, 1, 0.3, 1)',
+        'dialog-in': 'dialog-in 150ms cubic-bezier(0.16, 1, 0.3, 1)',
       },
     },
   },

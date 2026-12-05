@@ -3,7 +3,6 @@ import { Slide, Theme } from '../types/presentation';
 import { useAutoFitFontSize } from '../utils/useAutoFitFontSize';
 import { getOutputFontSize } from '../utils/fontSize';
 import { StorageService } from '../services/storage';
-import { withAlpha } from '../lib/utils';
 
 /**
  * The slide text itself, laid out in a fixed 1920×1080 design space and scaled
@@ -101,8 +100,9 @@ export const SlideTextBands: React.FC<{
   }, [slide?.bibleMeta?.translationId]);
 
   const rawBottom = slide?.subtitle || '';
+  const referenceBook = slide?.bibleMeta ? slide.bibleMeta.displayBook || slide.bibleMeta.book : '';
   const referencePrefix = slide?.bibleMeta
-    ? `${slide.bibleMeta.book} ${slide.bibleMeta.chapter}:${slide.bibleMeta.verse}`
+    ? `${referenceBook} ${slide.bibleMeta.chapter}:${slide.bibleMeta.verse}`
     : '';
   const bottomRepeatsReference =
     !!referencePrefix && rawBottom.trim().toUpperCase().startsWith(referencePrefix.toUpperCase());
@@ -139,15 +139,14 @@ export const SlideTextBands: React.FC<{
             {showTopZone && (slide.title || slide.sectionLabel) && (
               <div className="flex w-full shrink-0 items-start justify-center" style={{ maxHeight: '14%' }}>
                 <div
-                  className="whitespace-nowrap rounded-full font-black uppercase tracking-[0.22em]"
+                  className="whitespace-nowrap font-black uppercase tracking-[0.22em]"
                   style={{
                     fontSize: `${topZonePx}px`,
                     fontFamily: theme.fontFamily,
-                    padding: '0.26em 0.66em',
                     color: accent,
-                    border: `1px solid ${withAlpha(accent, farMode ? 0.75 : 0.55)}`,
-                    backgroundColor: withAlpha(accent, farMode ? 0.22 : 0.14),
-                    textShadow: farMode ? '0 4px 18px rgba(0,0,0,0.95)' : undefined
+                    textShadow: farMode
+                      ? '0 4px 18px rgba(0,0,0,0.95), 0 2px 4px rgba(0,0,0,1)'
+                      : '0 3px 14px rgba(0,0,0,0.9)'
                   }}
                 >
                   {slide.title || slide.sectionLabel}

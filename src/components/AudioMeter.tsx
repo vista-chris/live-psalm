@@ -94,7 +94,7 @@ export const AudioMeter: React.FC<AudioMeterProps> = ({
   }
 
   return (
-    <div className={cn('flex h-full items-stretch gap-2', className)} aria-label={label}>
+    <div className={cn('flex h-full items-stretch gap-1', className)} aria-label={label}>
       <div className="flex h-full items-end gap-1">
         {channels.map((value, index) => {
           const fill = toScale(value) * 100;
@@ -114,11 +114,11 @@ export const AudioMeter: React.FC<AudioMeterProps> = ({
         })}
       </div>
       {showScale && (
-        <div className="relative w-6 select-none text-[9px] leading-none text-muted-foreground/60">
+        <div className="relative w-5 select-none text-[9px] leading-none text-muted-foreground/60">
           {SCALE_MARKS.map(mark => (
             <span
               key={mark}
-              className="absolute right-0 -translate-y-1/2 tabular font-mono"
+              className="absolute left-0 -translate-y-1/2 tabular font-mono"
               style={{ bottom: `${markPercent(mark)}%` }}
             >
               {mark}

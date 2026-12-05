@@ -28,6 +28,10 @@ let ledWindow = null;
 let activeStreamProcess = null;
 let streamStopRequested = false;
 let activeRecordProcess = null;
+/** True while the renderer reports a live/connecting stream. */
+let isStreamingActive = false;
+/** Set once the operator confirms closing during a live stream. */
+let allowWindowClose = false;
 
 /**
  * WebCodecs engine: the renderer encodes H.264 and AAC, main serves both to
@@ -50,6 +54,19 @@ function closeWebcodecsOutput() {
     webcodecsOutput.audioServer?.close();
   } catch {}
   webcodecsOutput = null;
+}
+
+/** Stop the encoder feeding the live stream (used by the Quit guard too). */
+function stopActiveStream() {
+  streamStopRequested = true;
+  closeWebcodecsOutput();
+  if (activeStreamProcess) {
+    try {
+      activeStreamProcess.stdin?.end();
+      activeStreamProcess.kill('SIGINT');
+    } catch (e) {}
+    activeStreamProcess = null;
+  }
 }
 
 // Default directory for Direct OBS File Output (Text GDI+ Read-from-file integration)
@@ -323,6 +340,8 @@ function loadAppOutputUrl(win, outputQuery) {
 }
 
 function createMainWindow() {
+  isStreamingActive = false;
+  allowWindowClose = false;
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 900,
@@ -363,6 +382,31 @@ function createMainWindow() {
   }));
 
   loadAppOutputUrl(mainWindow, null);
+
+  mainWindow.on('close', async (event) => {
+    if (allowWindowClose || !isStreamingActive) return;
+    event.preventDefault();
+
+    const win = mainWindow;
+    if (!win || win.isDestroyed()) return;
+
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'warning',
+      buttons: ['End stream and close', 'Keep streaming'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+      title: 'Live stream is running',
+      message: 'A live stream is currently running.',
+      detail: 'Closing Live Psalms will stop the broadcast. End the stream and close the app?'
+    });
+
+    if (response === 0) {
+      allowWindowClose = true;
+      stopActiveStream();
+      if (!win.isDestroyed()) win.close();
+    }
+  });
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -536,6 +580,11 @@ ipcMain.handle('get-window-status', () => ({
   stage: !!(stageWindow && !stageWindow.isDestroyed()),
   led: !!(ledWindow && !ledWindow.isDestroyed())
 }));
+
+// Renderer tells us when a live stream is on air so window close can warn.
+ipcMain.on('streaming-state', (_event, active) => {
+  isStreamingActive = Boolean(active);
+});
 
 // Relay broadcast payloads across all open Electron windows + SSE network clients
 ipcMain.on('broadcast-payload', (event, payload) => {
@@ -1395,15 +1444,8 @@ ipcMain.handle('start-stream', async (_event, { rtmpUrl, resolution = '1920x1080
 
 
 ipcMain.handle('stop-stream', async () => {
-  streamStopRequested = true;
-  closeWebcodecsOutput();
-  if (activeStreamProcess) {
-    try {
-      activeStreamProcess.stdin?.end();
-      activeStreamProcess.kill('SIGINT');
-    } catch (e) {}
-    activeStreamProcess = null;
-  }
+  isStreamingActive = false;
+  stopActiveStream();
   return { success: true };
 });
 
@@ -1604,6 +1646,20 @@ function getNativeEnginePath() {
   return null;
 }
 
+function getNdiReceiverPath() {
+  const binName = process.platform === 'win32' ? 'ndi_receiver.exe' : 'ndi_receiver';
+  const asarSegment = `app.asar${path.sep}`;
+  const candidates = [
+    path.join(process.resourcesPath || '', 'app.asar.unpacked', 'native', binName),
+    path.join(process.resourcesPath || '', 'native', binName),
+    path.join(__dirname, '..', 'native', binName)
+  ];
+  for (const p of candidates) {
+    if (p && !p.includes(asarSegment) && fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
 function runNativeEngine(args = [], timeoutMs = 4000) {
   return new Promise((resolve) => {
     const bin = getNativeEnginePath();
@@ -1626,11 +1682,143 @@ ipcMain.handle('get-native-engine-status', async () => {
 });
 
 const activeMjpegProxies = new Map();
+const activeNdiReceivers = new Map();
+
+function startNdiReceiver(key, sourceName) {
+  return new Promise((resolve) => {
+    const existing = activeNdiReceivers.get(key);
+    if (existing) {
+      existing.refs += 1;
+      resolve({ native: true, engine: 'ndi', streamUrl: existing.streamUrl });
+      return;
+    }
+    if (process.platform !== 'linux') {
+      resolve({ native: false, error: 'NDI input is currently supported on the Linux build.' });
+      return;
+    }
+    const bin = getNdiReceiverPath();
+    if (!bin) {
+      resolve({
+        native: false,
+        error: 'NDI receiver binary not found. Run "npm run build:native" to build it.'
+      });
+      return;
+    }
+
+    const proc = spawn(bin, ['--serve', sourceName], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let settled = false;
+    let outBuffer = '';
+    let errBuffer = '';
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+
+    const timer = setTimeout(() => {
+      try { proc.kill('SIGTERM'); } catch {}
+      finish({
+        native: false,
+        error: 'Timed out waiting for the NDI source. Make sure it is online and its name matches.'
+      });
+    }, 12000);
+
+    proc.stdout.on('data', (chunk) => {
+      outBuffer += chunk.toString('utf8');
+      let newline;
+      while ((newline = outBuffer.indexOf('\n')) >= 0) {
+        const line = outBuffer.slice(0, newline).trim();
+        outBuffer = outBuffer.slice(newline + 1);
+        if (!line) continue;
+        try {
+          const info = JSON.parse(line);
+          if (info?.ok && info?.event === 'ready' && info.url) {
+            clearTimeout(timer);
+            activeNdiReceivers.set(key, {
+              proc,
+              refs: 1,
+              streamUrl: info.url,
+              source: sourceName
+            });
+            finish({ native: true, engine: 'ndi', streamUrl: info.url });
+          } else if (info?.ok === false && info?.error) {
+            clearTimeout(timer);
+            finish({ native: false, error: info.error });
+            try { proc.kill('SIGTERM'); } catch {}
+          }
+        } catch {
+          /* stats/log lines are not fatal */
+        }
+      }
+    });
+
+    proc.stderr.on('data', (chunk) => {
+      errBuffer = (errBuffer + chunk.toString('utf8')).slice(-2000);
+    });
+
+    proc.on('error', (error) => {
+      clearTimeout(timer);
+      finish({ native: false, error: error.message });
+    });
+
+    proc.on('close', () => {
+      clearTimeout(timer);
+      const current = activeNdiReceivers.get(key);
+      if (current && current.proc === proc) activeNdiReceivers.delete(key);
+      if (!settled) {
+        finish({ native: false, error: errBuffer.trim() || 'The NDI receiver stopped before connecting.' });
+      }
+    });
+  });
+}
+
+ipcMain.handle('ndi-list-sources', async () => {
+  if (process.platform !== 'linux') {
+    return { ok: false, available: false, error: 'NDI input is currently supported on the Linux build.' };
+  }
+  const bin = getNdiReceiverPath();
+  if (!bin) {
+    return {
+      ok: false,
+      available: false,
+      error: 'NDI receiver binary not found. Run "npm run build:native" to build it.'
+    };
+  }
+  return await new Promise((resolve) => {
+    execFile(bin, ['--list'], { timeout: 15000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout = '', stderr = '') => {
+      const lines = String(stdout || '').trim().split(/\r?\n/).filter(Boolean);
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
+        try {
+          const result = JSON.parse(lines[i]);
+          if (result && typeof result === 'object') {
+            resolve(result);
+            return;
+          }
+        } catch {
+          /* try the previous line */
+        }
+      }
+      resolve({
+        ok: false,
+        available: false,
+        error: String(stderr || error?.message || 'NDI discovery failed.').trim()
+      });
+    });
+  });
+});
 
 ipcMain.handle('mjpeg-start', async (_event, payload) => {
   const key = payload?.key;
   const urls = Array.isArray(payload?.urls) ? payload.urls : [];
   if (!key || urls.length === 0) return { native: false };
+
+  // NDI sources use a synthetic ndi://<source-name> URL; the native receiver
+  // converts the source to the local MJPEG URL returned here.
+  if (urls[0].startsWith('ndi://')) {
+    const sourceName = decodeURIComponent(urls[0].slice('ndi://'.length));
+    return await startNdiReceiver(key, sourceName);
+  }
 
   const existing = activeMjpegProxies.get(key);
   if (existing) {
@@ -1692,6 +1880,15 @@ ipcMain.handle('mjpeg-start', async (_event, payload) => {
 ipcMain.on('mjpeg-stop', (_event, payload) => {
   const key = payload?.key;
   if (!key) return;
+  const ndi = activeNdiReceivers.get(key);
+  if (ndi) {
+    ndi.refs -= 1;
+    if (ndi.refs <= 0) {
+      activeNdiReceivers.delete(key);
+      try { ndi.proc.kill('SIGTERM'); } catch (e) {}
+    }
+    return;
+  }
   const current = activeMjpegProxies.get(key);
   if (!current) return;
   current.refs -= 1;
@@ -1706,6 +1903,10 @@ app.on('before-quit', () => {
     try { entry.proc.kill('SIGTERM'); } catch (e) {}
   }
   activeMjpegProxies.clear();
+  for (const [, entry] of activeNdiReceivers) {
+    try { entry.proc.kill('SIGTERM'); } catch (e) {}
+  }
+  activeNdiReceivers.clear();
 });
 
 ipcMain.handle('benchmark-native-engine', async (_event, opts) => {

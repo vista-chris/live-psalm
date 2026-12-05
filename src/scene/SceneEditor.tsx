@@ -142,9 +142,21 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
   const fitToView = React.useCallback(() => {
     const container = stageContainerRef.current;
     if (!container || !draft) return;
-    const available = container.clientWidth - 40;
-    setZoom(Math.max(0.1, Math.min(1, available / draft.canvas.width)));
+    const availableWidth = container.clientWidth - 32;
+    const availableHeight = container.clientHeight - 32;
+    const byWidth = availableWidth / draft.canvas.width;
+    const byHeight = availableHeight > 0 ? availableHeight / draft.canvas.height : byWidth;
+    setZoom(Math.max(0.1, Math.min(1, byWidth, byHeight)));
   }, [draft]);
+
+  // Start fitted to the available stage area instead of the old fixed 50%.
+  const fitToViewRef = React.useRef(fitToView);
+  fitToViewRef.current = fitToView;
+  React.useEffect(() => {
+    if (!scene) return;
+    const frame = requestAnimationFrame(() => fitToViewRef.current());
+    return () => cancelAnimationFrame(frame);
+  }, [scene?.id]);
 
   const undo = () => {
     if (historyIndex <= 0) return;
@@ -878,9 +890,24 @@ const SourceProperties: React.FC<{
 
   if (element.type === 'browser') {
     return (
-      <Field label="URL" hint="Rendered by an embedded browser and copied into the canvas.">
-        <Input value={element.url} onChange={event => onChange({ url: event.target.value })} className="h-7 text-2xs" />
-      </Field>
+      <>
+        <Field label="URL" hint="Rendered by an embedded browser and copied into the canvas.">
+          <Input value={element.url} onChange={event => onChange({ url: event.target.value })} className="h-7 text-2xs" />
+        </Field>
+        <Field label="Frame rate" hint="Page capture rate in frames per second (1–60).">
+          <Input
+            type="number"
+            min={1}
+            max={60}
+            step={1}
+            value={element.frameRate ?? 30}
+            onChange={event =>
+              onChange({ frameRate: Math.max(1, Math.min(60, Number(event.target.value) || 30)) })
+            }
+            className="tabular h-7 text-2xs"
+          />
+        </Field>
+      </>
     );
   }
 

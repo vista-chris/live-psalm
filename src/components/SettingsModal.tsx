@@ -110,6 +110,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     () => localStorage.getItem('live_psalms_ipcam_url') || 'http://192.168.1.195:8080/browserfs.html'
   );
   const [ioNotice, setIoNotice] = useState<string>('');
+  const [ndiSources, setNdiSources] = useState<{ name: string; url?: string }[]>([]);
+  const [selectedNdiSource, setSelectedNdiSource] = useState<string>('');
+  const [ndiLoading, setNdiLoading] = useState(false);
+  const [ndiError, setNdiError] = useState<string>('');
   const [monitor, setMonitor] = useState<MonitorSettings>(() => loadMonitorSettings());
   const [audioDelayMs, setAudioDelayMs] = useState<number>(() =>
     Number(localStorage.getItem('live_psalms_audio_delay_ms') || 0)
@@ -897,10 +901,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <FieldGroup title="Slide transitions">
                   <Field label="Default transition">
-                    <div className="grid grid-cols-3 gap-1 rounded-md border border-border bg-background/60 p-0.5">
+                    <div className="grid grid-cols-5 gap-1 rounded-md border border-border bg-background/60 p-0.5">
                       {[
                         { id: 'fade', label: 'Fade' },
+                        { id: 'dissolve', label: 'Dissolve' },
                         { id: 'slide', label: 'Slide' },
+                        { id: 'zoom', label: 'Zoom' },
                         { id: 'cut', label: 'Cut' }
                       ].map(t => (
                         <button
@@ -1042,6 +1048,48 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }));
                 flashIoNotice(`Added "${element.name}" to ${targetScene.name} & saved to Video Inputs`);
               };
+
+              const discoverNdiSources = async () => {
+                setNdiLoading(true);
+                setNdiError('');
+                try {
+                  const ipc = (window as any).require?.('electron')?.ipcRenderer;
+                  if (!ipc) {
+                    setNdiError('NDI discovery requires the Live Psalms desktop app.');
+                    return;
+                  }
+                  const result = await ipc.invoke('ndi-list-sources');
+                  if (result?.ok && Array.isArray(result.sources)) {
+                    setNdiSources(result.sources);
+                    setNdiError(
+                      result.sources.length === 0
+                        ? 'No NDI sources found. Make sure the source is online on the same network.'
+                        : ''
+                    );
+                    if (result.sources[0]?.name) {
+                      setSelectedNdiSource(prev => prev || result.sources[0].name);
+                    }
+                  } else {
+                    setNdiError(result?.error || 'NDI discovery failed.');
+                  }
+                } catch (error) {
+                  setNdiError(error instanceof Error ? error.message : 'NDI discovery failed.');
+                } finally {
+                  setNdiLoading(false);
+                }
+              };
+
+              const addNdiSource = (sourceName: string) => {
+                const source = ndiSources.find(item => item.name === sourceName);
+                if (!source) return;
+                addSceneVideoElement(
+                  createBrowserElement({
+                    name: `NDI · ${source.name}`,
+                    url: `ndi://${encodeURIComponent(source.name)}`,
+                    radius: 0
+                  })
+                );
+              };
               return (
               <div className="space-y-5">
                 <FieldGroup
@@ -1141,6 +1189,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   </Field>
 
+                  <Field
+                    label="NDI source"
+                    hint="Discover NDI cameras and senders on the local network. Video only; NDI audio is not routed yet."
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Select value={selectedNdiSource} onValueChange={setSelectedNdiSource}>
+                        <SelectTrigger className="min-w-[220px] flex-1" aria-label="NDI source">
+                          <SelectValue
+                            placeholder={ndiSources.length ? 'Choose an NDI source' : 'Discover sources first'}
+                          />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {ndiSources.map(source => (
+                            <SelectItem key={source.name} value={source.name}>
+                              {source.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={ndiLoading}
+                        onClick={() => void discoverNdiSources()}
+                      >
+                        {ndiLoading ? 'Searching…' : 'Discover'}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={!selectedNdiSource}
+                        onClick={() => addNdiSource(selectedNdiSource)}
+                      >
+                        Add NDI
+                      </Button>
+                    </div>
+                    {ndiError && <p className="mt-1 text-2xs text-warning">{ndiError}</p>}
+                  </Field>
+
                   <Field label="Other camera & capture sources">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Button
@@ -1196,7 +1285,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </p>
                       ) : (
                         <div className="space-y-2">
-                          {sceneVideoSources.map(el => (
+                          {sceneVideoSources.map(el => {
+                            const isNdiSource = el.type === 'browser' && el.url.startsWith('ndi://');
+                            return (
                             <div
                               key={el.id}
                               className="flex flex-col gap-1.5 border-t border-border/70 pt-2 first:border-t-0 first:pt-0 sm:flex-row sm:items-center sm:justify-between"
@@ -1204,7 +1295,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               <div className="min-w-0 flex-1">
                                 <p className="truncate text-xs font-medium text-foreground">{el.name}</p>
                                 <p className="text-2xs text-muted-foreground">
-                                  {el.type === 'browser'
+                                  {isNdiSource
+                                    ? 'NDI source'
+                                    : el.type === 'browser'
                                     ? 'Browser / IP Webcam'
                                     : el.type === 'camera'
                                     ? 'Camera'
@@ -1238,7 +1331,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     </SelectContent>
                                   </Select>
                                 )}
-                                {el.type === 'browser' && (
+                                {el.type === 'browser' && !isNdiSource && (
                                   <Input
                                     type="url"
                                     value={el.url}
@@ -1249,6 +1342,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     aria-label={`URL for ${el.name}`}
                                   />
                                 )}
+                                {isNdiSource && <Badge variant="outline">NDI</Badge>}
                                 <Button
                                   type="button"
                                   size="xs"
@@ -1281,7 +1375,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 </Button>
                               </div>
                             </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>

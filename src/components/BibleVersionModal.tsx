@@ -3,6 +3,7 @@ import { Search, X, Check, MoreHorizontal } from 'lucide-react';
 import { StorageService, CustomBibleTranslation } from '../services/storage';
 import { OnlineBibleVersion } from '../services/onlineBibleApi';
 import { cn } from '../lib/utils';
+import { getBibleLanguageGroup, type LanguageGroup } from '../lib/bibleLanguages';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { EmptyState } from './ui/primitives';
@@ -39,38 +40,8 @@ interface BibleVersionModalProps {
   mode?: 'primary' | 'parallel';
 }
 
-export type LanguageGroup =
-  | 'Swahili'
-  | 'Kalenjin'
-  | 'Kamba'
-  | 'Kikuyu'
-  | 'Luo'
-  | 'Maasai'
-  | 'English'
-  | 'API Online';
-
-export function getBibleLanguageGroup(name: string, abbr: string, id: string): LanguageGroup {
-  const s = (name + ' ' + abbr + ' ' + id).toLowerCase();
-  // Check Luo FIRST before Swahili to avoid 'muma' being caught by generic checks
-  if (s.includes('luo') || s.includes('muma')) return 'Luo';
-  if (
-    s.includes('swahili') ||
-    s.includes('kiswahili') ||
-    s.includes('suv') ||
-    s.includes('rsuv') ||
-    s.includes('takatifu') ||
-    s.includes('habari njema')
-  ) {
-    return 'Swahili';
-  }
-  if (s.includes('kalenjin') || s.includes('baibil') || s.includes('klj')) return 'Kalenjin';
-  if (s.includes('kamba') || s.includes('mbivilia') || s.includes('kmb') || s.includes('mbv')) {
-    return 'Kamba';
-  }
-  if (s.includes('kikuyu') || s.includes('ibuku') || s.includes('gky')) return 'Kikuyu';
-  if (s.includes('maasai') || s.includes('mas')) return 'Maasai';
-  return 'English';
-}
+export type { LanguageGroup } from '../lib/bibleLanguages';
+export { getBibleLanguageGroup } from '../lib/bibleLanguages';
 
 const RECENT_KEY = 'live_psalms_recent_bibles_v1';
 const FAVORITE_KEY = 'live_psalms_favorite_bibles_v1';

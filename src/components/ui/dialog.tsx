@@ -34,7 +34,7 @@ const DialogContent = React.forwardRef<
       className={cn(
         'fixed left-1/2 top-1/2 z-50 flex max-h-[88vh] w-full max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col',
         'overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-overlay',
-        'data-[state=open]:animate-panel-in',
+        'data-[state=open]:animate-dialog-in',
         className
       )}
       {...props}

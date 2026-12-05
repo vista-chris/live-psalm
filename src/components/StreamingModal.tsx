@@ -18,6 +18,7 @@ import { Label } from './ui/label';
 import { AudioMeterRow } from './AudioMeter';
 import { useAudioLevels, useAudioSettings } from '../hooks/useAudio';
 import { streamStatus } from '../services/streamStatus';
+import { notifyBroadcastResolutionChange } from '../services/broadcastOutput';
 import { audioMonitor, type AudioSource } from '../services/audioMonitor';
 import { getActiveScene, useSceneLibrary } from '../scene/store';
 import { getSceneAudioTracks } from '../scene/sceneAudio';
@@ -101,17 +102,36 @@ function logLineClass(line: string): string {
   return 'text-muted-foreground';
 }
 
-export const StreamingModal: React.FC<StreamingModalProps> = ({
-  isOpen,
-  onClose,
-  onOpenBroadcastDock
-}) => {
-  const [activePlatform, setActivePlatform] = useState<PlatformId>('youtube');
+export interface StreamingModalHandle {
+  start: () => Promise<boolean>;
+  stop: () => Promise<void>;
+}
+
+export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingModalProps>(function StreamingModal(
+  { isOpen, onClose, onOpenBroadcastDock },
+  ref
+) {
+  const [activePlatform, setActivePlatform] = useState<PlatformId>(() => {
+    try {
+      const saved = localStorage.getItem('live_psalms_active_stream_platform') as PlatformId | null;
+      return saved && saved in PLATFORMS ? saved : 'youtube';
+    } catch {
+      return 'youtube';
+    }
+  });
   const [streamKeys, setStreamKeys] = useState<Record<PlatformId, StreamKey>>(() => {
     try {
       return JSON.parse(localStorage.getItem('live_psalms_stream_keys_v1') || '{}');
     } catch { return {} as any; }
   });
+  // The broadcast scene canvas follows the selected stream quality.
+  React.useEffect(() => {
+    try {
+      localStorage.setItem('live_psalms_active_stream_platform', activePlatform);
+    } catch {}
+    notifyBroadcastResolutionChange();
+  }, [activePlatform, streamKeys]);
+
   const [isStreaming, setIsStreaming] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [lastRecordPath, setLastRecordPath] = useState<string>('');
@@ -171,7 +191,7 @@ export const StreamingModal: React.FC<StreamingModalProps> = ({
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
   const manualStopRef = useRef(false);
-  const startStreamRef = useRef<((reconnecting?: boolean) => Promise<void>) | null>(null);
+  const startStreamRef = useRef<((reconnecting?: boolean) => Promise<boolean>) | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const ipc = getIpc();
 
@@ -401,19 +421,21 @@ export const StreamingModal: React.FC<StreamingModalProps> = ({
     return `${p.rtmpBase}/${streamKey}`;
   };
 
-  const startStream = async (reconnecting = false) => {
+  const startStream = async (reconnecting = false): Promise<boolean> => {
     if (reconnectTimerRef.current) {
       window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
     if (!reconnecting) {
+      const currentState = streamStatus.get().state;
+      if (currentState === 'live' || currentState === 'connecting') return true;
       manualStopRef.current = false;
       reconnectAttemptRef.current = 0;
     }
     const key = getKey(activePlatform);
     if (!key.key.trim()) {
       setStreamLog(['❌ Please enter a stream key first.']);
-      return;
+      return false;
     }
     const quality = QUALITY_OPTIONS.find(option => option.value === (key.quality || '1080p')) || QUALITY_OPTIONS[1];
     const supportsH264 =
@@ -429,14 +451,14 @@ export const StreamingModal: React.FC<StreamingModalProps> = ({
     if (!ipc) {
       streamStatus.finish('Streaming needs the desktop app.');
       setStreamLog(['⚠ Streaming requires the Electron desktop app. Use the RTMP URL below with OBS.']);
-      return;
+      return false;
     }
 
     const canvas =
       document.querySelector<HTMLCanvasElement>('canvas[data-scene-role="broadcast"]') || getSceneCanvas();
     if (!canvas) {
       setStreamLog(['❌ The broadcast scene canvas is not ready yet.']);
-      return;
+      return false;
     }
 
     if (engine === 'webcodecs') {
@@ -482,7 +504,7 @@ export const StreamingModal: React.FC<StreamingModalProps> = ({
       if (!result.success) {
         streamStatus.finish(result.error || 'Could not start the encoder.');
         setStreamLog(prev => [...prev, `Failed: ${result.error}`]);
-        return;
+        return false;
       }
       try {
         const streamer = new WebCodecsStreamer();
@@ -503,12 +525,13 @@ export const StreamingModal: React.FC<StreamingModalProps> = ({
         setStreamingPlatform(activePlatform);
         setStreamStartTime(new Date());
         setStreamLog(prev => [...prev, 'Stream started (WebCodecs engine).']);
+        return true;
       } catch (error) {
         await ipc.invoke('stop-stream').catch(() => {});
         streamStatus.finish(error instanceof Error ? error.message : 'WebCodecs encoder failed.');
         setStreamLog(prev => [...prev, `Failed: ${error instanceof Error ? error.message : 'unknown error'}`]);
+        return false;
       }
-      return;
     }
 
     const isNativeC = engine === 'native-c';
@@ -543,7 +566,7 @@ export const StreamingModal: React.FC<StreamingModalProps> = ({
       if (!result.success) {
         streamStatus.finish(result.error || 'Could not start the encoder.');
         setStreamLog(prev => [...prev, `❌ Failed: ${result.error}`]);
-        return;
+        return false;
       }
 
       void audioOutputMonitor.apply(monitor, audio.deviceId, audio.gain, audio.muted);
@@ -647,10 +670,12 @@ export const StreamingModal: React.FC<StreamingModalProps> = ({
       setStreamingPlatform(activePlatform);
       setStreamStartTime(new Date());
       setStreamLog(prev => [...prev, '✅ Broadcast stream started successfully']);
+      return true;
     } catch (error) {
       stopCapture();
       streamStatus.finish(error instanceof Error ? error.message : 'Could not start streaming.');
       setStreamLog(prev => [...prev, `❌ Error: ${error instanceof Error ? error.message : 'unknown'}`]);
+      return false;
     }
   };
   startStreamRef.current = startStream;
@@ -671,6 +696,13 @@ export const StreamingModal: React.FC<StreamingModalProps> = ({
     streamStatus.finish();
     setStreamLog(prev => [...prev, '⏹ Stream stopped by operator.']);
   };
+
+  // The footer's Start/End stream control drives this modal even while it is
+  // closed, so streaming state lives here rather than in the setup dialog.
+  React.useImperativeHandle(ref, () => ({
+    start: () => startStream(),
+    stop: () => stopStream()
+  }));
 
   const toggleSceneRecording = async () => {
     if (!ipc) return;
@@ -1157,4 +1189,4 @@ export const StreamingModal: React.FC<StreamingModalProps> = ({
       </DialogContent>
     </Dialog>
   );
-};
+});

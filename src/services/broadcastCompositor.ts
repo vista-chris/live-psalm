@@ -341,7 +341,7 @@ export function renderBroadcastScene(
         // Reference badge for Bible overlay
         if (src.type === 'bible_overlay' && (slide.title || slide.subtitle)) {
           const refLabel = slide.bibleMeta
-            ? `${slide.bibleMeta.book} ${slide.bibleMeta.chapter}:${slide.bibleMeta.verse} (${slide.bibleMeta.translationId.replace(/^bible-([a-z]+-)?/i, '').toUpperCase()})`
+            ? `${slide.bibleMeta.displayBook || slide.bibleMeta.book} ${slide.bibleMeta.chapter}:${slide.bibleMeta.verse} (${slide.bibleMeta.translationId.replace(/^bible-([a-z]+-)?/i, '').toUpperCase()})`
             : (slide.title || slide.subtitle || '');
           ctx.save();
           ctx.font = `800 ${Math.round(22 * scaleFactor)}px Inter, sans-serif`;
@@ -359,7 +359,7 @@ export function renderBroadcastScene(
         if (src.type === 'live_slide' && !isMinimal && (slide.subtitle || slide.bibleMeta)) {
           const subText =
             slide.subtitle ||
-            (slide.bibleMeta ? `${slide.bibleMeta.book} ${slide.bibleMeta.chapter}:${slide.bibleMeta.verse}` : '');
+            (slide.bibleMeta ? `${slide.bibleMeta.displayBook || slide.bibleMeta.book} ${slide.bibleMeta.chapter}:${slide.bibleMeta.verse}` : '');
           ctx.save();
           ctx.font = `700 ${Math.round(22 * scaleFactor)}px Inter, sans-serif`;
           ctx.fillStyle = '#e0e7ff';

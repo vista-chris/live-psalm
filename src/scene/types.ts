@@ -131,6 +131,8 @@ export type BrowserElement = BaseElement & {
   type: 'browser';
   url: string;
   radius: number;
+  /** Capture rate for the embedded page, in frames per second (1–60). */
+  frameRate?: number;
 };
 
 export type PresentationElement = BaseElement & {
@@ -344,6 +346,7 @@ export function createBrowserElement(patch: Partial<BrowserElement> = {}): Brows
     type: 'browser',
     url: 'https://',
     radius: 8,
+    frameRate: 30,
     id: createId('el'),
     name: 'Browser',
     zIndex: 2,

@@ -5,7 +5,8 @@ import { OnlineBibleApiService, OnlineBibleVersion } from '../services/onlineBib
 import { ImporterService } from '../services/importer';
 import { MediaVaultService } from '../services/mediaVault';
 import { BibleVersionModal, getBibleLanguageGroup, LanguageGroup } from './BibleVersionModal';
-import { BibleBookVerseModal } from './BibleBookVerseModal';
+import { getLocalizedBookName } from '../lib/bibleLanguages';
+import { BibleBrowser } from './BibleBrowser';
 import { SongEditorModal } from './SongEditorModal';
 import { Check, ChevronDown, MoreHorizontal, Play, Search, X } from 'lucide-react';
 import { cn } from '../lib/utils';
@@ -15,6 +16,7 @@ import { Textarea } from './ui/textarea';
 import { Label } from './ui/label';
 import { Field } from './ui/field';
 import { Badge } from './ui/badge';
+import { Switch } from './ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger } from './ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import {
@@ -34,18 +36,6 @@ import {
 } from './ui/dialog';
 import { EmptyState, ListHeader } from './ui/primitives';
 
-const BIBLE_BOOKS_66 = [
-  'Genesis', 'Exodus', 'Leviticus', 'Numbers', 'Deuteronomy', 'Joshua', 'Judges', 'Ruth',
-  '1 Samuel', '2 Samuel', '1 Kings', '2 Kings', '1 Chronicles', '2 Chronicles', 'Ezra',
-  'Nehemiah', 'Esther', 'Job', 'Psalms', 'Proverbs', 'Ecclesiastes', 'Song of Solomon',
-  'Isaiah', 'Jeremiah', 'Lamentations', 'Ezekiel', 'Daniel', 'Hosea', 'Joel', 'Amos',
-  'Obadiah', 'Jonah', 'Micah', 'Nahum', 'Habakkuk', 'Zephaniah', 'Haggai', 'Zechariah',
-  'Malachi', 'Matthew', 'Mark', 'Luke', 'John', 'Acts', 'Romans', '1 Corinthians',
-  '2 Corinthians', 'Galatians', 'Ephesians', 'Philippians', 'Colossians', '1 Thessalonians',
-  '2 Thessalonians', '1 Timothy', '2 Timothy', 'Titus', 'Philemon', 'Hebrews', 'James',
-  '1 Peter', '2 Peter', '1 John', '2 John', '3 John', 'Jude', 'Revelation'
-];
-
 const QUICK_BIBLE_VERSIONS = [
   { id: 'bible-eng-nkjv', abbr: 'NKJV', lang: 'EN' },
   { id: 'bible-eng-kjv', abbr: 'KJV', lang: 'EN' },
@@ -54,12 +44,8 @@ const QUICK_BIBLE_VERSIONS = [
   { id: 'bible-eng-esv', abbr: 'ESV', lang: 'EN' },
   { id: 'bible-eng-nlt', abbr: 'NLT', lang: 'EN' },
   { id: 'bible-eng-tpt', abbr: 'TPT', lang: 'EN' },
-  { id: 'bible-swh-suv', abbr: 'SUV (Swahili)', lang: 'KE' },
-  { id: 'bible-kik-gky19', abbr: 'GKY19 (Kikuyu)', lang: 'KE' },
-  { id: 'bible-luo-luo20', abbr: 'LUO20 (Luo)', lang: 'KE' },
-  { id: 'bible-kal-klj19', abbr: 'KLJ19 (Kalenjin)', lang: 'KE' },
-  { id: 'bible-kam-kmb', abbr: 'KMB (Kamba)', lang: 'KE' },
-  { id: 'bible-mas-mas20', abbr: 'MAS20 (Maasai)', lang: 'KE' }
+  { id: 'bible-swahili-suv', abbr: 'SUV (Swahili)', lang: 'SW' },
+  { id: 'bible-swahili-rsuv', abbr: 'RSUV (Swahili)', lang: 'SW' }
 ];
 
 interface LibraryTabsProps {
@@ -254,9 +240,20 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
   const [parallelTranslation, setParallelTranslation] = useState<string | null>(
     targetParallelVersionId ? StorageService.resolveTranslationId(targetParallelVersionId) : null
   );
+  const [parallelBibleEnabled, setParallelBibleEnabled] = useState<boolean>(() => {
+    const enabled = StorageService.getSettings().parallelBibleEnabled ?? false;
+    return enabled && Boolean(targetParallelVersionId);
+  });
   const [bibleBook, setBibleBook] = useState(activeBibleBook || 'John');
   const [bibleChapter, setBibleChapter] = useState(activeBibleChapter || 3);
   const [entireChapter, setEntireChapter] = useState(true);
+
+  // The parallel selector can stay chosen while dual display is off. Only these
+  // effective values decide what is rendered/added.
+  const effectivePrimaryTranslation =
+    parallelBibleEnabled && parallelTranslation ? primaryTranslation : selectedTranslation;
+  const effectiveParallelTranslation =
+    parallelBibleEnabled && parallelTranslation ? parallelTranslation : null;
   const [startVerse, setStartVerse] = useState(1);
   const [endVerse, setEndVerse] = useState(999);
   const [chapterMaxVerse, setChapterMaxVerse] = useState(999);
@@ -273,7 +270,6 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
   // Version & Book Modal States
   const [isVersionModalOpen, setIsVersionModalOpen] = useState(false);
   const [isParallelVersionModalOpen, setIsParallelVersionModalOpen] = useState(false);
-  const [isBookModalOpen, setIsBookModalOpen] = useState(false);
 
   // Sync when parent primaryTranslationId / activeTranslationId / targetParallelVersionId changes
   useEffect(() => {
@@ -316,16 +312,38 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
     }
   }, [activeBibleBook, activeBibleChapter]);
 
+  const persistParallelBibleEnabled = (enabled: boolean) => {
+    setParallelBibleEnabled(enabled);
+    const settings = StorageService.getSettings();
+    StorageService.saveSettings({ ...settings, parallelBibleEnabled: enabled });
+  };
+
+  const handleParallelBibleToggle = (enabled: boolean) => {
+    if (enabled && !parallelTranslation) return;
+    // Turning the toggle on or off returns the baseline to the primary version.
+    setSelectedTranslation(primaryTranslation);
+    persistParallelBibleEnabled(enabled);
+    if (onChangeBibleTranslations) {
+      onChangeBibleTranslations(primaryTranslation, enabled ? parallelTranslation : null);
+    }
+  };
+
   const handleSelectPrimaryTranslation = (id: string) => {
     const resolved = StorageService.resolveTranslationId(id);
     setPrimaryTranslation(resolved);
     setSelectedTranslation(resolved);
     if (parallelTranslation === resolved) {
       setParallelTranslation(null);
+      if (parallelBibleEnabled) persistParallelBibleEnabled(false);
       if (onSelectTargetParallelVersion) onSelectTargetParallelVersion(null);
     }
     if (onChangeBibleTranslations) {
-      onChangeBibleTranslations(resolved, null);
+      onChangeBibleTranslations(
+        resolved,
+        parallelBibleEnabled && parallelTranslation && parallelTranslation !== resolved
+          ? parallelTranslation
+          : null
+      );
     }
   };
 
@@ -335,6 +353,15 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
     setParallelTranslation(cleanParallel);
     if (cleanParallel) {
       StorageService.loadBibleById(cleanParallel).catch(() => {});
+      if (parallelBibleEnabled && onChangeBibleTranslations) {
+        onChangeBibleTranslations(primaryTranslation, cleanParallel);
+      }
+    } else {
+      if (parallelBibleEnabled) {
+        persistParallelBibleEnabled(false);
+        setSelectedTranslation(primaryTranslation);
+        if (onChangeBibleTranslations) onChangeBibleTranslations(primaryTranslation, null);
+      }
     }
     if (onSelectTargetParallelVersion) {
       onSelectTargetParallelVersion(cleanParallel);
@@ -343,7 +370,7 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
 
   /** Click-to-Translate button handler: switches between Primary and Parallel Translation */
   const handleTranslateToParallelNow = (specificVerseSlide?: Slide, goLive?: boolean) => {
-    if (!parallelTranslation) return;
+    if (!parallelTranslation || parallelBibleEnabled) return;
 
     if (specificVerseSlide) {
       const resolvedPrimary = StorageService.resolveTranslationId(primaryTranslation);
@@ -618,17 +645,20 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
     }
   };
 
+  // Preload the selected translation when the Bible tab is open so the first
+  // chapter/verse addition does not wait for the large dataset.
   useEffect(() => {
-    setPerVerseOverrides({});
-    handleFetchChapterPreview();
-  }, [bibleBook, bibleChapter, selectedTranslation, parallelTranslation, entireChapter, startVerse, endVerse, settings.apiBibleEnabled]);
+    if (activeTab !== 'bible') return;
+    void StorageService.loadBibleById(effectivePrimaryTranslation).catch(() => {});
+    if (effectiveParallelTranslation) {
+      void StorageService.loadBibleById(effectiveParallelTranslation).catch(() => {});
+    }
+  }, [activeTab, effectivePrimaryTranslation, effectiveParallelTranslation]);
 
   /**
-   * Add a whole chapter straight from the passage picker and close it, so a
-   * service can be built with two clicks (book, chapter).
+   * Add a whole chapter from the inline Bible browser.
    */
-  const handleAddChapterFromPicker = async (book: string, chapter: number) => {
-    setIsBookModalOpen(false);
+  const handleAddChapterFromPicker = async (book: string, chapter: number): Promise<boolean> => {
     setBibleBook(book);
     setBibleChapter(chapter);
     setEntireChapter(true);
@@ -640,8 +670,8 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
       chapter,
       startVerse: 1,
       endVerse: 999,
-      translationId: selectedTranslation,
-      parallelTranslationId: parallelTranslation || undefined
+      translationId: effectivePrimaryTranslation,
+      parallelTranslationId: effectiveParallelTranslation || undefined
     };
 
     try {
@@ -650,17 +680,22 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
         chapter,
         1,
         999,
-        selectedTranslation,
-        null
+        effectivePrimaryTranslation,
+        effectiveParallelTranslation
       );
       if (built && built.slides.length > 0) {
-        onAddBibleToPlaylist(built.passage?.formattedRef || `${book} ${chapter}`, built.slides, meta);
-        return;
+        if (built.passage?.displayBook) meta.displayBook = built.passage.displayBook;
+        onAddBibleToPlaylist(
+          built.passage?.displayRef || built.passage?.formattedRef || `${book} ${chapter}`,
+          built.slides,
+          meta
+        );
+        return true;
       }
 
       if (settings.apiBibleEnabled) {
         const apiPassage = await OnlineBibleApiService.fetchPassage(
-          selectedTranslation,
+          effectivePrimaryTranslation,
           book,
           chapter,
           1,
@@ -677,20 +712,119 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
               book: apiPassage.book,
               chapter: apiPassage.chapter,
               verse: v.number,
-              translationId: selectedTranslation,
-              parallelTranslationId: parallelTranslation || undefined
+              translationId: effectivePrimaryTranslation,
+              parallelTranslationId: effectiveParallelTranslation || undefined
             }
           }));
           onAddBibleToPlaylist(`${apiPassage.book} ${apiPassage.chapter}`, slides, meta);
+          return true;
         }
       }
     } catch (e) {
-      console.error('Could not add the chapter from the passage picker:', e);
+      console.error('Could not add the chapter from the Bible browser:', e);
     }
+    return false;
   };
 
+  const handleAddVerseFromBrowser = async (
+    book: string,
+    chapter: number,
+    verse: number,
+    slide?: Slide
+  ): Promise<boolean> => {
+    try {
+      let verseSlide = slide;
+      if (verseSlide) {
+        const resolvedSelected = StorageService.resolveTranslationId(effectivePrimaryTranslation);
+        const resolvedSlide = StorageService.resolveTranslationId(
+          verseSlide.bibleMeta?.translationId || ''
+        );
+        const resolvedParallel = effectiveParallelTranslation
+          ? StorageService.resolveTranslationId(effectiveParallelTranslation)
+          : null;
+        const slideParallel = verseSlide.bibleMeta?.parallelTranslationId
+          ? StorageService.resolveTranslationId(verseSlide.bibleMeta.parallelTranslationId)
+          : null;
+        if (resolvedSlide !== resolvedSelected || slideParallel !== resolvedParallel) {
+          verseSlide = undefined;
+        }
+      }
+      if (!verseSlide) {
+        const built = await StorageService.buildBiblePassageSlidesAsync(
+          book,
+          chapter,
+          verse,
+          verse,
+          effectivePrimaryTranslation,
+          effectiveParallelTranslation
+        );
+        verseSlide = built.slides[0];
+      }
+
+      if (verseSlide) {
+        const meta: PlaylistItem['bibleMeta'] = {
+          book: verseSlide.bibleMeta?.book || book,
+          displayBook: verseSlide.bibleMeta?.displayBook,
+          chapter,
+          startVerse: verse,
+          endVerse: verse,
+          translationId: verseSlide.bibleMeta?.translationId || effectivePrimaryTranslation,
+          parallelTranslationId:
+            verseSlide.bibleMeta?.parallelTranslationId || effectiveParallelTranslation || undefined
+        };
+        onAddBibleToPlaylist(
+          verseSlide.title || `${book} ${chapter}:${verse}`,
+          [verseSlide],
+          meta
+        );
+        return true;
+      }
+
+      if (settings.apiBibleEnabled) {
+        const apiPassage = await OnlineBibleApiService.fetchPassage(
+          effectivePrimaryTranslation,
+          book,
+          chapter,
+          verse,
+          verse
+        );
+        const apiVerse = apiPassage?.verses?.[0];
+        if (apiVerse) {
+          const apiSlide: Slide = {
+            id: `slide-bv-${apiPassage.book}-${apiPassage.chapter}-${apiVerse.number}`,
+            title: `${apiPassage.book} ${apiPassage.chapter}:${apiVerse.number}`,
+            content: apiVerse.text,
+            subtitle: `${apiPassage.book} ${apiPassage.chapter}:${apiVerse.number} (${apiPassage.translation})`,
+            sectionLabel: 'Scripture' as const,
+            bibleMeta: {
+              book: apiPassage.book,
+              chapter: apiPassage.chapter,
+              verse: apiVerse.number,
+              translationId: selectedTranslation,
+              parallelTranslationId: parallelTranslation || undefined
+            }
+          };
+          onAddBibleToPlaylist(apiSlide.title || `${book} ${chapter}:${verse}`, [apiSlide], {
+            book: apiPassage.book,
+            chapter: apiPassage.chapter,
+            startVerse: apiVerse.number,
+            endVerse: apiVerse.number,
+            translationId: effectivePrimaryTranslation,
+            parallelTranslationId: effectiveParallelTranslation || undefined
+          });
+          return true;
+        }
+      }
+    } catch (e) {
+      console.error('Could not add the verse from the Bible browser:', e);
+    }
+    return false;
+  };
+
+  const bibleBookLabel = getLocalizedBookName(bibleBook, effectivePrimaryTranslation);
   const currentBibleMeta: PlaylistItem['bibleMeta'] = {
     book: chapterPassage?.book || bibleBook,
+    displayBook: chapterPassage?.displayBook || bibleBookLabel,
     chapter: chapterPassage?.chapter || bibleChapter,
     startVerse: entireChapter ? 1 : startVerse,
     endVerse: entireChapter ? 999 : endVerse,
@@ -727,19 +861,21 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
       if (passageToUse && slidesToUse && slidesToUse.length > 0) {
         const meta: PlaylistItem['bibleMeta'] = {
           book: passageToUse.book,
+          displayBook: passageToUse.displayBook,
           chapter: passageToUse.chapter,
           startVerse: sVerse,
           endVerse: eVerse,
           translationId: selectedTranslation,
           parallelTranslationId: parallelTranslation || undefined
         };
+        const refLabel = passageToUse.displayRef || passageToUse.formattedRef;
 
         if (onPinToQuickSection) {
-          onPinToQuickSection(passageToUse.formattedRef, slidesToUse, 'bible', passageToUse.formattedRef, undefined, meta);
+          onPinToQuickSection(refLabel, slidesToUse, 'bible', refLabel, undefined, meta);
         } else if (onAppendSlidesToActiveItem) {
-          onAppendSlidesToActiveItem(slidesToUse, passageToUse.formattedRef);
+          onAppendSlidesToActiveItem(slidesToUse, refLabel);
         } else {
-          onAddBibleToPlaylist(passageToUse.formattedRef, slidesToUse, meta);
+          onAddBibleToPlaylist(refLabel, slidesToUse, meta);
         }
       } else {
         alert(`Passage ${bibleBook} ${bibleChapter} not found in translation ${selectedTranslation}.`);
@@ -949,7 +1085,7 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
         </TabsContent>
 
         {/* BIBLE */}
-        <TabsContent value="bible" className="flex-1 space-y-3 overflow-y-auto p-3">
+        <TabsContent value="bible" className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2.5">
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -977,8 +1113,8 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
             </Button>
           </div>
 
-          {bibleKeywordSearch.trim() !== '' && (
-            <div className="space-y-1">
+          {bibleKeywordSearch.trim() !== '' ? (
+            <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
               <ListHeader>{bibleKeywordResults.length} matches</ListHeader>
               {bibleKeywordResults.length === 0 ? (
                 <p className="px-1 py-2 text-2xs text-muted-foreground">
@@ -1064,469 +1200,145 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
                 </div>
               )}
             </div>
-          )}
-
-          {/* Versions */}
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2">
-              <span className="w-12 shrink-0 text-[11px] font-medium text-muted-foreground">
-                Primary
-              </span>
-              <Select
-                value={primaryVersionInfo.id}
-                onValueChange={(value) => handleSelectPrimaryTranslation(value)}
-              >
-                <SelectTrigger className="h-8 flex-1 px-2 text-xs" aria-label="Primary Bible version">
-                  <span className="truncate">{primaryVersionInfo.abbreviation}</span>
-                </SelectTrigger>
-                <SelectContent className="min-w-[220px]">
-                  {bibleVersionOptions.map(option => (
-                    <SelectItem key={option.id} value={option.id} className="text-xs">
-                      {option.abbreviation} — {option.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button
-                size="xs"
-                variant="ghost"
-                className="h-7 px-1.5"
-                onClick={() => setIsVersionModalOpen(true)}
-              >
-                Browse
-              </Button>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className="w-12 shrink-0 text-[11px] font-medium text-muted-foreground">
-                Parallel
-              </span>
-              <Select
-                value={parallelVersionInfo ? parallelVersionInfo.id : 'none'}
-                onValueChange={(value) => handleSelectParallelTranslation(value === 'none' ? null : value)}
-              >
-                <SelectTrigger className="h-8 flex-1 px-2 text-xs" aria-label="Parallel Bible version">
-                  <span className={cn('truncate', !parallelVersionInfo && 'text-muted-foreground')}>
-                    {parallelVersionInfo ? parallelVersionInfo.abbreviation : 'None'}
+          ) : (
+            <>
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-12 shrink-0 text-[11px] font-medium text-muted-foreground">
+                    Primary
                   </span>
-                </SelectTrigger>
-                <SelectContent className="min-w-[220px]">
-                  <SelectItem value="none" className="text-xs">
-                    None
-                  </SelectItem>
-                  {bibleVersionOptions
-                    .filter(option => option.id !== primaryVersionInfo.id)
-                    .map(option => (
-                      <SelectItem key={option.id} value={option.id} className="text-xs">
-                        {option.abbreviation} — {option.name}
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
-              {parallelVersionInfo ? (
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  className="h-7 px-1.5"
-                  onClick={() => {
-                    handleSelectParallelTranslation(null);
-                    if (selectedTranslation !== primaryVersionInfo.id) {
-                      setSelectedTranslation(primaryVersionInfo.id);
-                      if (onChangeBibleTranslations) {
-                        onChangeBibleTranslations(primaryVersionInfo.id, null);
-                      }
-                    }
-                  }}
-                >
-                  Clear
-                </Button>
-              ) : (
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  className="h-7 px-1.5"
-                  onClick={() => setIsParallelVersionModalOpen(true)}
-                >
-                  Browse
-                </Button>
-              )}
-            </div>
-
-            {parallelVersionInfo && (
-              <Button
-                variant="outline"
-                size="xs"
-                className="w-full"
-                onClick={() => handleTranslateToParallelNow()}
-                title="Switch the chapter between the primary and parallel version"
-              >
-                {selectedTranslation === parallelVersionInfo.id
-                  ? `Translate to ${primaryVersionInfo.abbreviation}`
-                  : `Translate to ${parallelVersionInfo.abbreviation}`}
-              </Button>
-            )}
-          </div>
-
-          {/* Passage */}
-          <div className="flex items-end gap-2">
-            <div className="min-w-0 flex-1 space-y-1">
-              <Label className="block">Passage</Label>
-              <Button
-                variant="secondary"
-                size="sm"
-                className="h-8 w-full justify-between px-2 font-normal"
-                onClick={() => setIsBookModalOpen(true)}
-              >
-                <span className="truncate">{bibleBook}</span>
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              </Button>
-            </div>
-            <div className="w-16 shrink-0 space-y-1">
-              <Label htmlFor="library-bible-chapter" className="block">
-                Chapter
-              </Label>
-              <Input
-                id="library-bible-chapter"
-                type="number"
-                min={1}
-                value={bibleChapter}
-                onChange={(e) => setBibleChapter(parseInt(e.target.value) || 1)}
-                className="tabular h-8 px-1 text-center text-xs"
-              />
-            </div>
-          </div>
-
-          {/* Verse range */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-muted-foreground">Verses</span>
-              <div className="inline-flex h-7 items-center gap-0.5 rounded-md border border-border bg-background/60 p-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (entireChapter) return;
-                    setEntireChapter(true);
-                  }}
-                  className={cn(
-                    'h-6 rounded-sm px-2 text-2xs font-medium transition-colors',
-                    entireChapter
-                      ? 'bg-accent text-accent-foreground'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  Whole chapter
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!entireChapter) return;
-                    setEntireChapter(false);
-                    if (chapterMaxVerse < 999) setEndVerse(chapterMaxVerse);
-                  }}
-                  className={cn(
-                    'h-6 rounded-sm px-2 text-2xs font-medium transition-colors',
-                    !entireChapter
-                      ? 'bg-accent text-accent-foreground'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  Range
-                </button>
-              </div>
-            </div>
-            {!entireChapter && (
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <Label htmlFor="library-bible-from" className="block">
-                    From
-                  </Label>
-                  <Input
-                    id="library-bible-from"
-                    type="number"
-                    min={1}
-                    value={startVerse}
-                    onChange={(e) => setStartVerse(parseInt(e.target.value) || 1)}
-                    className="tabular h-8 px-1 text-center text-xs"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="library-bible-to" className="block">
-                    To
-                  </Label>
-                  <Input
-                    id="library-bible-to"
-                    type="number"
-                    min={1}
-                    value={endVerse}
-                    onChange={(e) => setEndVerse(parseInt(e.target.value) || 1)}
-                    className="tabular h-8 px-1 text-center text-xs"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Chapter actions */}
-          <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-2">
-            <span className="truncate text-2xs text-muted-foreground">
-              {chapterPassage ? chapterPassage.formattedRef : `${bibleBook} ${bibleChapter}`}
-            </span>
-            <div className="flex shrink-0 items-center gap-1">
-              {(() => {
-                const isCurrentChapterPinned =
-                  chapterPassage && quickPinnedItems.some(p => p.title === chapterPassage.formattedRef);
-                if (isCurrentChapterPinned) {
-                  return (
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      className="h-7 px-1.5"
-                      onClick={() => {
-                        if (chapterPassage && onUnpinFromQuickSection) {
-                          onUnpinFromQuickSection(chapterPassage.formattedRef);
-                        }
-                      }}
+                  <Select
+                    value={primaryVersionInfo.id}
+                    onValueChange={(value) => handleSelectPrimaryTranslation(value)}
+                  >
+                    <SelectTrigger
+                      className="h-7 min-w-0 flex-1 px-2 text-xs"
+                      aria-label="Primary Bible version"
+                      title={`${primaryVersionInfo.abbreviation} — ${primaryVersionInfo.name}`}
                     >
-                      Unpin chapter
-                    </Button>
-                  );
-                }
-                return (
+                      <span className="truncate">{primaryVersionInfo.abbreviation}</span>
+                    </SelectTrigger>
+                    <SelectContent className="min-w-[220px]">
+                      {bibleVersionOptions.map(option => (
+                        <SelectItem key={option.id} value={option.id} className="text-xs">
+                          {option.abbreviation} — {option.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                   <Button
                     size="xs"
                     variant="ghost"
-                    className="h-7 px-1.5"
-                    disabled={isPassageLoading}
-                    onClick={handleBibleSearch}
-                    title="Pin this chapter to the quick section"
+                    className="h-7 shrink-0 px-1.5"
+                    onClick={() => setIsVersionModalOpen(true)}
                   >
-                    Pin chapter
+                    Browse
                   </Button>
-                );
-              })()}
-              <Button
-                size="xs"
-                variant="secondary"
-                className="h-7"
-                disabled={isPassageLoading}
-                onClick={() => {
-                  if (chapterPassage && chapterSlides.length > 0) {
-                    onAddBibleToPlaylist(chapterPassage.formattedRef, chapterSlides, currentBibleMeta);
-                  }
-                }}
-                title="Add this chapter to the service"
-              >
-                Add chapter
-              </Button>
-            </div>
-          </div>
+                </div>
 
-          {/* Chapter verses */}
-          {chapterPassage && chapterSlides.length > 0 && (() => {
-            const trimmedJump = verseJumpQuery.trim().toLowerCase();
-            const filteredChapterSlides = trimmedJump
-              ? chapterSlides.filter((vs, idx) => {
-                  const vNum = String(vs.bibleMeta?.verse ?? idx + 1);
-                  return (
-                    vNum.startsWith(trimmedJump) ||
-                    vs.content.toLowerCase().includes(trimmedJump)
-                  );
-                })
-              : chapterSlides;
-
-            return (
-              <div className="space-y-2">
-                <ListHeader
-                  action={
-                    <span className="tabular text-2xs text-muted-foreground">
-                      {filteredChapterSlides.length}/{chapterSlides.length}
-                    </span>
-                  }
-                >
-                  Verses
-                </ListHeader>
-
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    type="text"
-                    placeholder="Filter verses"
-                    value={verseJumpQuery}
-                    onChange={(e) => setVerseJumpQuery(e.target.value)}
-                    className="h-7 pl-6 pr-6 text-2xs"
-                    aria-label="Filter verses by number or word"
-                  />
-                  {verseJumpQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setVerseJumpQuery('')}
-                      aria-label="Clear verse filter"
-                      className="absolute right-1 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+                <div className="flex items-center gap-1.5">
+                  <span className="w-12 shrink-0 text-[11px] font-medium text-muted-foreground">
+                    Parallel
+                  </span>
+                  <Select
+                    value={parallelVersionInfo ? parallelVersionInfo.id : 'none'}
+                    onValueChange={(value) => handleSelectParallelTranslation(value === 'none' ? null : value)}
+                  >
+                    <SelectTrigger className="h-7 min-w-0 flex-1 px-2 text-xs" aria-label="Parallel Bible version">
+                      <span className={cn('truncate', !parallelVersionInfo && 'text-muted-foreground')}>
+                        {parallelVersionInfo ? parallelVersionInfo.abbreviation : 'None'}
+                      </span>
+                    </SelectTrigger>
+                    <SelectContent className="min-w-[220px]">
+                      <SelectItem value="none" className="text-xs">
+                        None
+                      </SelectItem>
+                      {bibleVersionOptions
+                        .filter(option => option.id !== primaryVersionInfo.id)
+                        .map(option => (
+                          <SelectItem key={option.id} value={option.id} className="text-xs">
+                            {option.abbreviation} — {option.name}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                  {parallelVersionInfo ? (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      className="h-7 shrink-0 px-1.5"
+                      onClick={() => handleSelectParallelTranslation(null)}
                     >
-                      <X className="h-3 w-3" />
-                    </button>
+                      Clear
+                    </Button>
+                  ) : (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      className="h-7 shrink-0 px-1.5"
+                      onClick={() => setIsParallelVersionModalOpen(true)}
+                    >
+                      Browse
+                    </Button>
                   )}
                 </div>
 
-                {filteredChapterSlides.length === 0 ? (
-                  <p className="px-1 py-2 text-2xs text-muted-foreground">No verses match this filter.</p>
-                ) : (
-                  <div className="divide-y divide-border/70 border-t border-border/70">
-                    {filteredChapterSlides.map((verseSlide, vIdx) => {
-                      const verseNum = verseSlide.bibleMeta?.verse ?? (vIdx + 1);
-                      const verseKey = `${chapterPassage.book}:${chapterPassage.chapter}:${verseNum}`;
-                      const activeVerseSlide = perVerseOverrides[verseKey] || verseSlide;
-                      const verseRef = `${chapterPassage.book} ${chapterPassage.chapter}:${verseNum}`;
-                      const isVersePinned = quickPinnedItems.some(p => p.title === verseRef);
-                      const activeVerseTrans = StorageService.resolveTranslationId(
-                        activeVerseSlide.bibleMeta?.translationId || selectedTranslation
-                      );
-                      const singleVerseMeta: PlaylistItem['bibleMeta'] = {
-                        book: chapterPassage.book,
-                        chapter: chapterPassage.chapter,
-                        startVerse: verseNum,
-                        endVerse: verseNum,
-                        translationId: activeVerseTrans,
-                        parallelTranslationId: parallelTranslation || undefined
-                      };
-
-                      return (
-                        <div
-                          key={verseSlide.id}
-                          onClick={() => {
-                            if (onSelectBibleVerseInChapter) {
-                              onSelectBibleVerseInChapter(
-                                verseRef,
-                                [activeVerseSlide],
-                                activeVerseSlide,
-                                singleVerseMeta
-                              );
-                            } else if (onPinToQuickSection) {
-                              onPinToQuickSection(
-                                verseRef,
-                                [activeVerseSlide],
-                                'bible',
-                                verseRef,
-                                activeVerseSlide,
-                                singleVerseMeta
-                              );
-                            }
-                          }}
-                          onDoubleClick={() => {
-                            if (onAddBiblePassageAndGoLive) {
-                              onAddBiblePassageAndGoLive(
-                                verseRef,
-                                [activeVerseSlide],
-                                activeVerseSlide,
-                                singleVerseMeta
-                              );
-                            }
-                          }}
-                          className="group flex cursor-pointer items-start gap-2 px-1 py-2 transition-colors hover:bg-accent/60"
-                          title="Click to preview this verse · Double-click to take it live"
-                        >
-                          <span className="tabular w-5 shrink-0 pt-0.5 text-2xs text-muted-foreground">
-                            {verseNum}
-                          </span>
-                          <p className="min-w-0 flex-1 whitespace-pre-line text-xs leading-relaxed text-foreground/90">
-                            {activeVerseSlide.content}
-                          </p>
-                          <div className="flex shrink-0 items-start gap-0.5">
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              className="h-6 px-1.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                              disabled={isVersePinned}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (onPinToQuickSection) {
-                                  onPinToQuickSection(
-                                    verseRef,
-                                    [activeVerseSlide],
-                                    'bible',
-                                    verseRef,
-                                    activeVerseSlide,
-                                    singleVerseMeta
-                                  );
-                                } else if (onAppendSlidesToActiveItem) {
-                                  onAppendSlidesToActiveItem([activeVerseSlide], verseRef);
-                                }
-                              }}
-                            >
-                              {isVersePinned ? 'Added' : 'Add'}
-                            </Button>
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <Button
-                                  size="icon-xs"
-                                  variant="ghost"
-                                  aria-label={`Options for ${verseRef}`}
-                                  className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  <MoreHorizontal className="h-3.5 w-3.5" />
-                                </Button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent
-                                align="end"
-                                className="w-52"
-                                onClick={(event) => event.stopPropagation()}
-                              >
-                                <DropdownMenuItem
-                                  onSelect={() => {
-                                    if (onAddBiblePassageAndGoLive) {
-                                      onAddBiblePassageAndGoLive(
-                                        verseRef,
-                                        [activeVerseSlide],
-                                        activeVerseSlide,
-                                        singleVerseMeta
-                                      );
-                                    }
-                                  }}
-                                >
-                                  Take live
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onSelect={() => {
-                                    if (isVersePinned) {
-                                      if (onUnpinFromQuickSection) onUnpinFromQuickSection(verseRef);
-                                    } else if (onPinToQuickSection) {
-                                      onPinToQuickSection(
-                                        verseRef,
-                                        [activeVerseSlide],
-                                        'bible',
-                                        verseRef,
-                                        activeVerseSlide,
-                                        singleVerseMeta
-                                      );
-                                    } else if (onAppendSlidesToActiveItem) {
-                                      onAppendSlidesToActiveItem([activeVerseSlide], verseRef);
-                                    }
-                                  }}
-                                >
-                                  {isVersePinned ? 'Unpin from quick section' : 'Pin to quick section'}
-                                </DropdownMenuItem>
-                                {parallelVersionInfo && (
-                                  <DropdownMenuItem
-                                    onSelect={() => handleTranslateToParallelNow(activeVerseSlide, true)}
-                                  >
-                                    Translate to{' '}
-                                    {activeVerseTrans === parallelVersionInfo.id
-                                      ? primaryVersionInfo.abbreviation
-                                      : parallelVersionInfo.abbreviation}
-                                  </DropdownMenuItem>
-                                )}
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="library-parallel-bible-toggle"
+                    className={cn(
+                      'flex shrink-0 items-center gap-1.5 text-[10px] font-medium text-muted-foreground',
+                      parallelBibleEnabled && 'text-foreground'
+                    )}
+                    title={
+                      parallelVersionInfo
+                        ? 'Show both the primary and translated versions on screen'
+                        : 'Choose a parallel version first'
+                    }
+                  >
+                    <Switch
+                      id="library-parallel-bible-toggle"
+                      checked={parallelBibleEnabled}
+                      disabled={!parallelVersionInfo}
+                      onCheckedChange={handleParallelBibleToggle}
+                      aria-label="Display both Bible versions"
+                    />
+                    Both versions
+                  </label>
+                  {parallelVersionInfo && !parallelBibleEnabled && (
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      className="h-7 min-w-0 flex-1"
+                      onClick={() => handleTranslateToParallelNow()}
+                      title="Switch the chapter between the primary and parallel version"
+                    >
+                      {selectedTranslation === parallelVersionInfo.id
+                        ? `Translate to ${primaryVersionInfo.abbreviation}`
+                        : `Translate to ${parallelVersionInfo.abbreviation}`}
+                    </Button>
+                  )}
+                </div>
               </div>
-            );
-          })()}
+
+              <BibleBrowser
+                translationId={effectivePrimaryTranslation}
+                parallelTranslationId={effectiveParallelTranslation}
+                wholeChapter={entireChapter}
+                onWholeChapterChange={(value) => setEntireChapter(value)}
+                initialBook={bibleBook}
+                initialChapter={bibleChapter}
+                apiBibleEnabled={settings.apiBibleEnabled}
+                onSelectionChange={(book, chapter) => {
+                  setBibleBook(book);
+                  setBibleChapter(chapter);
+                }}
+                onAddChapter={handleAddChapterFromPicker}
+                onAddVerse={handleAddVerseFromBrowser}
+                className="min-h-0 flex-1"
+              />
+            </>
+          )}
         </TabsContent>
 
         {/* TICKER */}
@@ -2429,28 +2241,6 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
         onlineVersions={onlineVersions}
         apiBibleEnabled={settings.apiBibleEnabled}
         mode="parallel"
-      />
-
-      {/* Bible Book & Chapter Selection Modal Popup */}
-      <BibleBookVerseModal
-        isOpen={isBookModalOpen}
-        onClose={() => setIsBookModalOpen(false)}
-        selectedBook={bibleBook}
-        onSelectBook={(b) => setBibleBook(b)}
-        selectedChapter={bibleChapter}
-        onSelectChapter={(c) => setBibleChapter(c)}
-        entireChapter={entireChapter}
-        onToggleEntireChapter={(val) => {
-          setEntireChapter(val);
-          if (!val && chapterMaxVerse < 999) {
-            setEndVerse(chapterMaxVerse);
-          }
-        }}
-        startVerse={startVerse}
-        onSelectStartVerse={(v) => setStartVerse(v)}
-        endVerse={endVerse}
-        onSelectEndVerse={(v) => setEndVerse(v)}
-        onAddChapter={handleAddChapterFromPicker}
       />
 
       {/* User-Friendly Song Creation & Editing Modal */}

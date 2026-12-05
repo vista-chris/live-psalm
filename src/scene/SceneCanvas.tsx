@@ -25,6 +25,9 @@ interface SceneCanvasProps {
   sceneRole?: string;
   /** Library assets available to image and media elements. */
   mediaList?: MediaAsset[];
+  /** Cap the canvas backing store to the broadcast output (e.g. 1280x720). */
+  outputWidth?: number;
+  outputHeight?: number;
 }
 
 interface WebviewImage {
@@ -48,7 +51,9 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
   enableCamera = true,
   enableAudio = false,
   sceneRole,
-  mediaList = []
+  mediaList = [],
+  outputWidth,
+  outputHeight
 }) => {
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const videosRef = React.useRef<Record<string, HTMLVideoElement>>({});
@@ -81,6 +86,12 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
 
   const canvasWidth = scene.canvas.width;
   const canvasHeight = scene.canvas.height;
+  const outputScale =
+    outputWidth && outputHeight
+      ? Math.min(1, outputWidth / Math.max(1, canvasWidth), outputHeight / Math.max(1, canvasHeight))
+      : 1;
+  const renderWidth = Math.max(1, Math.round(canvasWidth * outputScale));
+  const renderHeight = Math.max(1, Math.round(canvasHeight * outputScale));
 
   const sourceElements = React.useMemo(
     () =>
@@ -115,7 +126,9 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     [scene]
   );
   const browserKey = browserElements
-    .map(element => (element.type === 'browser' ? `${element.id}:${element.url}` : ''))
+    .map(element =>
+      element.type === 'browser' ? `${element.id}:${element.url}:${element.frameRate || 30}` : ''
+    )
     .join('|');
 
   React.useEffect(() => {
@@ -284,7 +297,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     const mjpegCleanups: Array<() => void> = [];
     const objectUrls: Record<string, string> = {};
 
-    const mountWebview = (elementId: string, url: string) => {
+    const mountWebview = (elementId: string, url: string, frameRate = 30) => {
       if (disposed || webviewsRef.current[elementId]) return;
       const webview = document.createElement('webview') as WebviewElement;
       webview.src = url;
@@ -342,10 +355,11 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
 
       const scheduleNext = () => {
         if (disposed) return;
+        const interval = Math.max(1000 / 60, Math.round(1000 / Math.min(60, Math.max(1, frameRate))));
         const timer = window.setTimeout(async () => {
           await grab();
           scheduleNext();
-        }, 33);
+        }, interval);
         timers.push(timer);
       };
 
@@ -367,13 +381,21 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
           bitmap => {
             if (!disposed) browsersRef.current[element.id] = bitmap;
           },
-          () => {
-            if (!disposed) mountWebview(element.id, url);
+          (message) => {
+            if (disposed) return;
+            if (url.startsWith('ndi://')) {
+              setSourceError(
+                message ||
+                  'NDI source unavailable. Install NDI Tools (NDI 6 runtime) and make sure the source is online.'
+              );
+              return;
+            }
+            mountWebview(element.id, url);
           }
         );
         mjpegCleanups.push(release);
       } else {
-        mountWebview(element.id, url);
+        mountWebview(element.id, url, element.frameRate);
       }
     }
 
@@ -402,16 +424,20 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     const paint = (now: number) => {
       if (!running) return;
       frame = requestAnimationFrame(paint);
-      // Paint immediately when slide/scene/theme changes, otherwise pace at ~30fps
-      // so 1920x1080 canvas drawing never starves UI click handling.
-      if (!dirtyRef.current && now - lastPaint < 32) return;
+      const current = renderPropsRef.current;
+      const requestedFps = current.scene.elements.reduce(
+        (max, element) => (element.type === 'browser' ? Math.max(max, element.frameRate || 30) : max),
+        30
+      );
+      // Paint immediately when content changes; otherwise pace at the highest
+      // browser frame rate (30–60) so a 60fps browser source is not halved.
+      if (!dirtyRef.current && now - lastPaint < 1000 / Math.min(60, Math.max(30, requestedFps))) return;
       dirtyRef.current = false;
       lastPaint = now;
 
       const canvas = canvasRef.current;
       const context = canvas?.getContext('2d');
       if (canvas && context) {
-        const current = renderPropsRef.current;
         drawScene(
           context,
           current.scene,
@@ -442,8 +468,8 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
       <canvas
         ref={canvasRef}
         data-scene-role={sceneRole}
-        width={canvasWidth}
-        height={canvasHeight}
+        width={renderWidth}
+        height={renderHeight}
         className="block h-full w-full rounded border border-border bg-black"
         style={{ aspectRatio: `${canvasWidth} / ${canvasHeight}` }}
       />

@@ -243,7 +243,7 @@ export const StageDisplayWindow: React.FC = () => {
     ? `${meta.book} ${meta.chapter}:${meta.verse}`
     : currentSlide?.title || stageState.currentItemTitle || '';
   const nextReference = nextSlide?.bibleMeta
-    ? `${nextSlide.bibleMeta.book} ${nextSlide.bibleMeta.chapter}:${nextSlide.bibleMeta.verse}`
+    ? `${nextSlide.bibleMeta.displayBook || nextSlide.bibleMeta.book} ${nextSlide.bibleMeta.chapter}:${nextSlide.bibleMeta.verse}`
     : nextSlide?.title || '';
 
   const primaryTrans = formatTranslationBadge(meta?.translationId);

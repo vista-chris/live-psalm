@@ -15,6 +15,7 @@ import {
 } from './types/presentation';
 import { StorageService } from './services/storage';
 import { BroadcastService } from './services/broadcast';
+import { streamStatus } from './services/streamStatus';
 import { ImporterService } from './services/importer';
 import { MediaVaultService } from './services/mediaVault';
 import { applyUiTheme } from './utils/uiTheme';
@@ -32,6 +33,7 @@ import { QuickPresentationModal } from './components/QuickPresentationModal';
 import { SermonModeModal } from './components/SermonModeModal';
 import { SettingsModal } from './components/SettingsModal';
 import { StreamingModal } from './components/StreamingModal';
+import type { StreamingModalHandle } from './components/StreamingModal';
 import { MediaPlayerBar } from './components/MediaPlayerBar';
 
 import { AudienceOutputWindow } from './components/AudienceOutputWindow';
@@ -77,7 +79,14 @@ export const App: React.FC = () => {
       return null;
     }
   });
-  const [liveItemId, setLiveItemId] = useState<string | null>(null);
+  const [liveItemId, setLiveItemId] = useState<string | null>(() => {
+    try {
+      const saved = localStorage.getItem('live_psalms_live_item_id_v1');
+      return saved && playlist.some(item => item.id === saved) ? saved : null;
+    } catch {
+      return null;
+    }
+  });
 
   // Independent Live Lower-Third Announcement State
   const [activeLowerThirdText, setActiveLowerThirdText] = useState<{
@@ -108,6 +117,22 @@ export const App: React.FC = () => {
       durationMs: s.transitionDurationMs ?? 400
     };
   });
+
+  // Persist transition changes; the footer selector starts from saved settings.
+  useEffect(() => {
+    const settings = StorageService.getSettings();
+    if (
+      settings.defaultTransition === transition.type &&
+      settings.transitionDurationMs === transition.durationMs
+    ) {
+      return;
+    }
+    StorageService.saveSettings({
+      ...settings,
+      defaultTransition: transition.type,
+      transitionDurationMs: transition.durationMs
+    });
+  }, [transition.type, transition.durationMs]);
 
   const activeThemeIdRef = React.useRef<string>(activeThemeId);
   activeThemeIdRef.current = activeThemeId;
@@ -218,7 +243,13 @@ export const App: React.FC = () => {
 
   // ── Video Background & Fullscreen Video State ──
   /** Global video BG: loops silently behind every slide across the whole service */
-  const [globalVideoBgUrl, setGlobalVideoBgUrl] = useState<string | null>(null);
+  const [globalVideoBgUrl, setGlobalVideoBgUrl] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('live_psalms_global_video_bg_v1') || null;
+    } catch {
+      return null;
+    }
+  });
   /** Item-level video BG: loops behind all slides of the currently active item only */
   const [itemVideoBgUrl, setItemVideoBgUrl] = useState<string | null>(null);
   /** Active fullscreen video being controlled by MediaPlayerBar */
@@ -246,24 +277,69 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('church-profile-updated', handleProfileUpdated);
   }, []);
 
-  // Load any large local video/image assets persisted in IndexedDB MediaVault
+  // Persist the live item id so item-scoped video backgrounds come back after restart.
+  useEffect(() => {
+    try {
+      if (liveItemId) {
+        localStorage.setItem('live_psalms_live_item_id_v1', liveItemId);
+      } else {
+        localStorage.removeItem('live_psalms_live_item_id_v1');
+      }
+    } catch (e) {}
+  }, [liveItemId]);
+
+  // Load large local media from IndexedDB. Vault assets get fresh object URLs
+  // on every launch, so remap any persisted background references from the old
+  // blob URL to the new one before the next auto-save.
   useEffect(() => {
     MediaVaultService.loadAllVaultMedia()
       .then(vaultAssets => {
-        if (vaultAssets.length > 0) {
-          setMedia(prev => {
-            const next = [...prev];
-            vaultAssets.forEach(va => {
-              const existingIdx = next.findIndex(m => m.id === va.id);
-              if (existingIdx >= 0) {
-                next[existingIdx] = va;
-              } else {
-                next.unshift(va);
-              }
-            });
-            return next;
+        if (vaultAssets.length === 0) return;
+        const savedMedia = StorageService.getSavedData().media || [];
+        const oldById = new Map<string, MediaAsset>(
+          (savedMedia as MediaAsset[]).map(asset => [asset.id, asset])
+        );
+        const remap = new Map<string, string>();
+        vaultAssets.forEach(asset => {
+          const old = oldById.get(asset.id);
+          if (old?.url && asset.url && old.url !== asset.url) remap.set(old.url, asset.url);
+        });
+        const remapUrl = (url?: string | null): string | undefined => {
+          if (!url) return undefined;
+          return remap.get(url) || url;
+        };
+
+        setMedia(prev => {
+          const next = [...prev];
+          vaultAssets.forEach(va => {
+            const existingIdx = next.findIndex(m => m.id === va.id);
+            if (existingIdx >= 0) {
+              next[existingIdx] = va;
+            } else {
+              next.unshift(va);
+            }
           });
-        }
+          return next;
+        });
+
+        if (remap.size === 0) return;
+        setThemes(prev => prev.map(theme => ({ ...theme, backgroundUrl: remapUrl(theme.backgroundUrl) })));
+        setPlaylist(prev =>
+          prev.map(item => ({
+            ...item,
+            videoBackgroundUrl: remapUrl(item.videoBackgroundUrl),
+            slides: item.slides.map(slide => ({ ...slide, backgroundUrl: remapUrl(slide.backgroundUrl) }))
+          }))
+        );
+        setPreviewSlide(prev => (prev ? { ...prev, backgroundUrl: remapUrl(prev.backgroundUrl) } : prev));
+        setLiveSlide(prev => (prev ? { ...prev, backgroundUrl: remapUrl(prev.backgroundUrl) } : prev));
+        setItemVideoBgUrl(prev => remapUrl(prev) || null);
+        setGlobalVideoBgUrl(prev => remapUrl(prev) || null);
+        setBibleBackground(prev => {
+          const next = { ...prev, backgroundUrl: remapUrl(prev.backgroundUrl) };
+          StorageService.saveBibleBackground(next);
+          return next;
+        });
       })
       .catch(() => {});
   }, []);
@@ -333,6 +409,23 @@ export const App: React.FC = () => {
   const [isStreamingOpen, setIsStreamingOpen] = useState(false);
   const [isBroadcastOpen, setIsBroadcastOpen] = useState(false);
   const [isInspectorOpen, setIsInspectorOpen] = useState(false);
+  const streamingModalRef = React.useRef<StreamingModalHandle>(null);
+
+  // Mirror the stream state into the Electron main process so closing the
+  // window while live can prompt before dropping the broadcast.
+  useEffect(() => {
+    let ipc: any = null;
+    try {
+      ipc = (window as any).require?.('electron')?.ipcRenderer;
+    } catch {}
+    if (!ipc) return;
+    const report = () => {
+      const state = streamStatus.get().state;
+      ipc.send('streaming-state', state === 'live' || state === 'connecting');
+    };
+    report();
+    return streamStatus.subscribe(report);
+  }, []);
 
   const activeItem = playlist.find(i => i.id === activeItemId) || null;
   const activeTheme = themes.find(t => t.id === activeThemeId) || themes[0];
@@ -1777,7 +1870,7 @@ export const App: React.FC = () => {
     // 1. Translate all Bible items in the Service Playlist (preserving exact book, chapter, verse range, and remembered slide)
     const translatedPlaylistMap = new Map<
       string,
-      { slides: Slide[]; bibleMeta?: PlaylistItem['bibleMeta']; lastViewedSlideId?: string }
+      { slides: Slide[]; bibleMeta?: PlaylistItem['bibleMeta']; title?: string; lastViewedSlideId?: string }
     >();
 
     for (const item of playlist) {
@@ -1797,6 +1890,7 @@ export const App: React.FC = () => {
         translatedPlaylistMap.set(item.id, {
           slides: processed,
           bibleMeta: tr.bibleMeta || item.bibleMeta,
+          title: tr.title,
           lastViewedSlideId: remSlide?.id || item.lastViewedSlideId
         });
       }
@@ -1805,7 +1899,7 @@ export const App: React.FC = () => {
     // 2. Translate all Bible items in Quick Pinned Section
     const translatedPinMap = new Map<
       string,
-      { slides: Slide[]; bibleMeta?: PlaylistItem['bibleMeta']; lastViewedSlideId?: string }
+      { slides: Slide[]; bibleMeta?: PlaylistItem['bibleMeta']; title?: string; lastViewedSlideId?: string }
     >();
 
     for (const pin of quickPinnedItems) {
@@ -1829,6 +1923,7 @@ export const App: React.FC = () => {
         translatedPinMap.set(pin.id, {
           slides: processed,
           bibleMeta: tr.bibleMeta || pin.bibleMeta,
+          title: tr.title,
           lastViewedSlideId: remSlide?.id || pin.lastViewedSlideId
         });
       }
@@ -1906,6 +2001,7 @@ export const App: React.FC = () => {
           const isCurrentActive = activeItem && i.id === activeItem.id;
           return {
             ...i,
+            title: tr.title || i.title,
             slides: tr.slides,
             bibleMeta: tr.bibleMeta,
             lastViewedSlideId:
@@ -1926,6 +2022,7 @@ export const App: React.FC = () => {
               getBookChapterKey(p.title, p.bibleMeta) === getBookChapterKey(activeItem.title, tr.bibleMeta));
           return {
             ...p,
+            title: tr.title || p.title,
             slides: tr.slides,
             bibleMeta: tr.bibleMeta,
             lastViewedSlideId:
@@ -2642,13 +2739,12 @@ export const App: React.FC = () => {
         onToggleEmergency={handleToggleEmergency}
         transition={transition}
         onChangeTransition={(t) => setTransition(prev => ({ ...prev, ...t }))}
-        onPrevSlide={handlePrevSlide}
-        onNextSlide={handleNextSlide}
-        onGoLiveCurrent={() => {
-          if (previewSlide) {
-            setLiveSlide(previewSlide);
-            setLiveItemId(activeItemId);
-          }
+        onStartStream={async () => {
+          const started = await streamingModalRef.current?.start();
+          if (!started) setIsStreamingOpen(true);
+        }}
+        onEndStream={async () => {
+          await streamingModalRef.current?.stop();
         }}
         countdownSeconds={countdownSeconds}
         isCountdownRunning={isCountdownRunning}
@@ -2704,6 +2800,7 @@ export const App: React.FC = () => {
 
       {/* Modals & Dialogs */}
       <StreamingModal
+        ref={streamingModalRef}
         isOpen={isStreamingOpen}
         onClose={() => setIsStreamingOpen(false)}
         liveSlide={liveSlide}

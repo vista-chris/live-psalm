@@ -445,9 +445,20 @@ export const AudienceOutputWindow: React.FC = () => {
 
   // Compute transition animation style
   const getTransitionClass = () => {
-    if (transition.type === 'cut') return '';
-    if (transition.type === 'zoom') return 'animate-zoom-in';
-    return 'animate-slide-fade';
+    switch (transition.type) {
+      case 'cut':
+        return '';
+      case 'fade':
+        return 'animate-transition-fade';
+      case 'dissolve':
+        return 'animate-transition-dissolve';
+      case 'slide':
+        return 'animate-transition-slide';
+      case 'zoom':
+        return 'animate-transition-zoom';
+      default:
+        return 'animate-transition-fade';
+    }
   };
 
   const formatCountdownDisplay = (secs: number) => {

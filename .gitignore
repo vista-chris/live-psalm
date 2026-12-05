@@ -47,3 +47,6 @@ build/*.flv
 build/*.txt
 build/*.mjs
 build/*.png
+
+# Compiled NDI receiver (run npm run build:native)
+native/ndi_receiver
