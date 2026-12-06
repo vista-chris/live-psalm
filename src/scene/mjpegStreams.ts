@@ -7,6 +7,8 @@
  * injected by electron/main.cjs).
  */
 
+import { getElectronIpc as getElectronIpcBridge } from '../services/electronBridge';
+
 interface Subscriber {
   onFrame: (source: HTMLImageElement | ImageBitmap) => void;
   onError: (message?: string) => void;
@@ -27,11 +29,7 @@ interface SharedMjpegStream {
 const activeStreams = new Map<string, SharedMjpegStream>();
 
 function getElectronIpc(): any {
-  try {
-    return (window as any).require?.('electron')?.ipcRenderer || null;
-  } catch {
-    return null;
-  }
+  return getElectronIpcBridge();
 }
 
 function mountNativeMjpegImage(entry: SharedMjpegStream, candidateUrls: string[], index = 0) {

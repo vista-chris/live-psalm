@@ -16,6 +16,8 @@ import {
 import { StorageService } from './services/storage';
 import { BroadcastService } from './services/broadcast';
 import { streamStatus } from './services/streamStatus';
+import { runViewTransition } from './services/transitions';
+import { getElectronIpc } from './services/electronBridge';
 import { ImporterService } from './services/importer';
 import { MediaVaultService } from './services/mediaVault';
 import { applyUiTheme } from './utils/uiTheme';
@@ -29,7 +31,6 @@ import { InspectorPanel } from './components/InspectorPanel';
 import { BottomControlBar } from './components/BottomControlBar';
 
 import { GlobalSearchModal } from './components/GlobalSearchModal';
-import { QuickPresentationModal } from './components/QuickPresentationModal';
 import { SermonModeModal } from './components/SermonModeModal';
 import { SettingsModal } from './components/SettingsModal';
 import { StreamingModal } from './components/StreamingModal';
@@ -403,7 +404,6 @@ export const App: React.FC = () => {
 
   // Modal Dialog States
   const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [isQuickModeOpen, setIsQuickModeOpen] = useState(false);
   const [isSermonModeOpen, setIsSermonModeOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isStreamingOpen, setIsStreamingOpen] = useState(false);
@@ -414,10 +414,7 @@ export const App: React.FC = () => {
   // Mirror the stream state into the Electron main process so closing the
   // window while live can prompt before dropping the broadcast.
   useEffect(() => {
-    let ipc: any = null;
-    try {
-      ipc = (window as any).require?.('electron')?.ipcRenderer;
-    } catch {}
+    const ipc = getElectronIpc();
     if (!ipc) return;
     const report = () => {
       const state = streamStatus.get().state;
@@ -1465,7 +1462,6 @@ export const App: React.FC = () => {
       // Do not trigger single-key operator shortcuts while a modal dialog or input is active
       if (
         isSearchOpen ||
-        isQuickModeOpen ||
         isSermonModeOpen ||
         isSettingsOpen ||
         isBroadcastOpen ||
@@ -1506,8 +1502,10 @@ export const App: React.FC = () => {
       } else if (e.key === 'Enter') {
         e.preventDefault();
         if (previewSlide) {
-          setLiveSlide(previewSlide);
-          setLiveItemId(activeItemId);
+          void runViewTransition(() => {
+            setLiveSlide(previewSlide);
+            setLiveItemId(activeItemId);
+          }, transition, 'program');
         }
       } else if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === ' ') {
         e.preventDefault();
@@ -1535,7 +1533,6 @@ export const App: React.FC = () => {
     playlist,
     activeItemId,
     isSearchOpen,
-    isQuickModeOpen,
     isSermonModeOpen,
     isSettingsOpen,
     isBroadcastOpen,
@@ -2409,23 +2406,6 @@ export const App: React.FC = () => {
     setItemVideoBgUrl(null);
   };
 
-  // Quick 2-Click Present Now Launcher
-  const handleQuickPresentNow = (title: string, slides: Slide[], goLive: boolean = true) => {
-    const newItem: PlaylistItem = {
-      id: `item-quick-${Math.random().toString(36).substring(2, 9)}`,
-      title,
-      type: 'song',
-      slides
-    };
-    setPlaylist(prev => [newItem, ...prev]);
-    setActiveItemId(newItem.id);
-    setPreviewSlide(slides[0] || null);
-    if (goLive && slides[0]) {
-      setLiveSlide(slides[0]);
-      setLiveItemId(newItem.id);
-    }
-  };
-
   // Package Export & Import
   const handleExportPackage = () => {
     ImporterService.exportServicePackage(
@@ -2503,7 +2483,6 @@ export const App: React.FC = () => {
       <Header
         serviceTitle={serviceTitle}
         onOpenSearch={() => setIsSearchOpen(true)}
-        onOpenQuickMode={() => setIsQuickModeOpen(true)}
         onOpenSermonMode={() => setIsSermonModeOpen(true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenAudienceOutput={() => {
@@ -2607,15 +2586,17 @@ export const App: React.FC = () => {
             recordLastViewedSlide(activeItemId, slide, activeItem?.title);
           }}
           onSendSlideLive={(slide) => {
-            setPreviewSlide(slide);
-            setLiveSlide(slide);
-            setLiveItemId(activeItemId);
-            recordLastViewedSlide(activeItemId, slide, activeItem?.title);
-            if (activeTheme.audienceCameraEnabled && activeTheme.audienceCameraMode === 'camera_only') {
-              setThemes(prev =>
-                prev.map(t => (t.id === activeThemeId ? { ...t, audienceCameraEnabled: false } : t))
-              );
-            }
+            void runViewTransition(() => {
+              setPreviewSlide(slide);
+              setLiveSlide(slide);
+              setLiveItemId(activeItemId);
+              recordLastViewedSlide(activeItemId, slide, activeItem?.title);
+              if (activeTheme.audienceCameraEnabled && activeTheme.audienceCameraMode === 'camera_only') {
+                setThemes(prev =>
+                  prev.map(t => (t.id === activeThemeId ? { ...t, audienceCameraEnabled: false } : t))
+                );
+              }
+            }, transition, 'program');
           }}
           onJumpSection={handleJumpSection}
           activeLowerThirdText={activeLowerThirdText}
@@ -2817,14 +2798,6 @@ export const App: React.FC = () => {
         onAddBible={handleAddBibleToPlaylist}
         onAddMedia={handleAddMediaToPlaylist}
         onGoLiveSlide={(s) => setLiveSlide(s)}
-      />
-
-      <QuickPresentationModal
-        isOpen={isQuickModeOpen}
-        onClose={() => setIsQuickModeOpen(false)}
-        songs={songs}
-        media={media}
-        onPresentNow={handleQuickPresentNow}
       />
 
       <SermonModeModal

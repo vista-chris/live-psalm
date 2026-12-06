@@ -16,6 +16,7 @@ import { renderBroadcastScene } from '../services/broadcastCompositor';
 import { BroadcastService } from '../services/broadcast';
 import { StorageService } from '../services/storage';
 import { streamStatus } from '../services/streamStatus';
+import { getElectronIpc } from '../services/electronBridge';
 
 interface BroadcastDockProps {
   isOpen: boolean;
@@ -38,12 +39,7 @@ interface BroadcastDockProps {
 }
 
 function getIpc() {
-  try {
-    if ((window as any).require) {
-      return (window as any).require('electron').ipcRenderer;
-    }
-  } catch {}
-  return null;
+  return getElectronIpc();
 }
 
 function fmtElapsed(secs: number): string {
@@ -333,17 +329,17 @@ export const BroadcastDock: React.FC<BroadcastDockProps> = ({
       setStreamStatusMsg('Stream ended');
       streamStatus.finish();
     };
-    const onState = (_: any, payload: { state?: string; error?: string }) => {
+    const onState = (payload: { state?: string; error?: string }) => {
       if (payload?.state === 'live') {
         streamStatus.markLive();
       } else if (payload?.state === 'error') {
         streamStatus.finish(payload.error || 'Stream error');
       }
     };
-    const onStats = (_: any, stats: Record<string, number>) => {
+    const onStats = (stats: Record<string, number>) => {
       if (stats) streamStatus.applyStats(stats);
     };
-    const onRecEnded = (_: any, info: { filePath?: string }) => {
+    const onRecEnded = (info: { filePath?: string }) => {
       setIsRecording(false);
       if (info?.filePath) setLastRecPath(info.filePath);
     };

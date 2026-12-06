@@ -88,7 +88,7 @@ flowchart LR
   - `ObsOutputWindow.tsx` — Chroma/alpha-capable browser source output for OBS Studio.
   - `FullscreenVideoPlayer.tsx` — Output video playback helper.
 - **Modals (`src/components/`):**
-  - `SettingsModal.tsx`, `BibleBookVerseModal.tsx`, `BibleVersionModal.tsx`, `GlobalSearchModal.tsx`, `QuickPresentationModal.tsx`, `SermonModeModal.tsx`, `SlideDesignerModal.tsx`, `SongEditorModal.tsx`, `StreamingModal.tsx`.
+  - `SettingsModal.tsx`, `BibleBookVerseModal.tsx`, `BibleVersionModal.tsx`, `GlobalSearchModal.tsx`, `SermonModeModal.tsx`, `SlideDesignerModal.tsx`, `SongEditorModal.tsx`, `StreamingModal.tsx`.
 - **Services & Utilities (`src/services/`, `src/utils/`, `src/types/`):**
   - `storage.ts` — `StorageService` managing persisted app data, settings, church profile, and offline Bible lazy-loading from `src/data/bibles/manifest.json`.
   - `mediaVault.ts` — `IndexedDB` binary blob store for user-uploaded videos, images, audio, and logos.

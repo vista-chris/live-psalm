@@ -1,0 +1,486 @@
+# Live Psalms — Implementation Report (Release 1.1.0)
+
+**Session date:** 2026-12-05
+**Repository:** `vista-chris/live-psalm`, branch `main`, base commit `d009728`
+**Platform used for verification:** Ubuntu 26.04, AMD A8-8600B (4 cores, heavily
+loaded), ffmpeg 8.0.1, Node 22.22.1, Electron 32
+**Visual design:** unchanged. No screen was redesigned, no shadcn/Radix
+component was replaced, and no workflow was removed.
+
+---
+
+## 1. What this release is
+
+A stabilisation and security release for the existing application, not a
+rewrite. The operator UI, the service/playlist model, the Bible library, the
+output windows and the settings screens are the ones that shipped at `d009728`.
+What changed is the machinery underneath a live service:
+
+- the native FFmpeg supervisor cannot deadlock;
+- the selected resolution/frame rate/encoder are what actually run;
+- the LAN server requires a role token;
+- the renderer is sandboxed behind a narrow preload;
+- OBS has one authenticated, reconnecting implementation;
+- NDI and MJPEG fan-out no longer let one slow viewer stall capture;
+- WebCodecs encoders are bounded and restart-safe;
+- the project has an automated test suite for the first time.
+
+`docs/AUDIT.md` is the finding register (41 findings: 4 critical, 12 high,
+22 medium, 3 low; open items are marked). This report is the delivery record.
+A second increment (SSE backpressure, SSE2 compositing, soak harness, OBS
+service tests) is recorded in §3.7.
+
+---
+
+## 2. Required deliverables → where they are
+
+| # | Deliverable | Location |
+| --- | --- | --- |
+| 1 | Complete codebase audit | `docs/AUDIT.md` |
+| 2 | Prioritised bug and vulnerability report | `docs/AUDIT.md` §3–§6 |
+| 3 | Target architecture document | `docs/ARCHITECTURE.md` |
+| 4 | Updated project folder structure | `docs/ARCHITECTURE.md` §9 (and the new `tests/`, `scripts/`, `native/frame_hub.*`, `electron/*.cjs`) |
+| 5 | Native engine implementation | `native/live_psalms_engine.c`, `native/frame_hub.{c,h}`, `native/ndi_receiver.c` |
+| 6 | Frontend-to-native IPC specification | `docs/IPC_PROTOCOL.md` |
+| 7 | Updated scene compositor | Scene editor advanced (clipboard, snapping, alignment, canvas presets, lock safety); the canvas compositor itself was audited and left functionally intact |
+| 8 | Improved streaming and recording engine | §3.2–§3.4, §4 |
+| 9 | Audio engine | Partial: resilient input graph, A/V delay, device recovery, drift monitoring (no native mixer; see §7) |
+| — | SQLite persistence and migrations | Excluded at your request (see §7) |
+| 10 | NDI improvements | `native/ndi_receiver.c`, `native/frame_hub.c` |
+| 11 | Scene / lower-third features | Delivered: true Preview/Program transitions, scene multiview and editor tools; lower thirds remain the fixed ticker bar (§3.11) |
+| 12 | Automated tests | `tests/`, `vitest.config.ts`, `npm run test:all` |
+| 13 | Build and deployment documentation | `docs/BUILD_AND_RELEASE.md`, `.github/workflows/release.yml` |
+| 14 | Migration documentation | `docs/MIGRATION.md` |
+| 15 | Final technical report | this file |
+
+Deliverables 7, 9 and 11 are deliberately not claimed. The prompt's own rule 10
+("do not claim successful compilation without running the build") and rule 14
+("keep performance-critical processing outside React") are respected: where the
+work is not done, it is recorded as open rather than implemented as a
+placeholder.
+
+---
+
+## 3. Problems fixed
+
+### 3.1 Native engine (`native/live_psalms_engine.c`, 2,256 lines)
+
+| ID | Fix |
+| --- | --- |
+| C1 | `supervise_ffmpeg_process` rewritten as a single `poll()` loop with a 4 MiB non-blocking relay; stderr is always drained; startup (20 s) and stall (20 s) deadlines; SIGINT→SIGKILL escalation; process-group termination; always reaps; structured `state`/`stats`/`config` events |
+| C5 | Resolution and frame rate are validated and applied with `scale/pad/setsar/fps` (VA-API adds `format=nv12,hwupload`); an `event:"config"` document reports what actually started |
+| C6 | `probe_encoder()` uses a real encode with a hard timeout, kills the group on expiry, returns a reason, and handles VA-API correctly (device + upload filter) |
+| M1 | `--status` capability list no longer advertises `stream-webcodecs` (it was never a C command); `--version`, `--probe-encoder` added; `protocolVersion` added |
+| M2 | Recording declares `-f webm`, validates geometry, emits `progress` telemetry and a `recording` state |
+| M9 | MJPEG HTTP fan-out moved to `frame_hub` (per-client sender threads, newest-frame slot, 4 s deadline) |
+| L1 | Hardened build: `-O2 -g`, `-fstack-protector-strong`, `-D_FORTIFY_SOURCE=2`, PIE, `BIND_NOW`, full RELRO; libjpeg name resolved from `ldconfig` |
+| M19 | Alpha-over compositing replaced three integer divides per pixel with an exact multiply/shift (`lp_div255`), then vectorised with SSE2 in increment 2: 3.2 → 62.7 fps at 1080p on the test machine |
+
+### 3.2 NDI (`native/ndi_receiver.c`)
+
+- Removed the single-mutex fan-out; it now uses the shared `frame_hub`.
+- Bilinear downscale to `--max-width` (default 1280) before JPEG.
+- `--fps` cap (default 30) with a counter for skipped frames.
+- Stats now include JPEG dimensions, client count and skipped frames.
+- Distinct error when the NDI finder cannot be created.
+- Clean shutdown path through `frame_hub_stop` and the NDI runtime.
+- **Not done:** NDI audio (see §7).
+
+### 3.3 Electron main (`electron/main.cjs`)
+
+- `stopActiveStream()` is awaitable, sends stdin EOF → SIGINT, escalates to
+  SIGKILL, and waits.
+- `writeEncoderChunk()` bounds the stream (8 MiB), recording (16 MiB) and audio
+  socket (512 KiB) writers; overflow is surfaced, and a recording overflow
+  stops the recording rather than corrupting it.
+- Recording stdout is drained (JSON telemetry), stderr keeps the last 2 KB for
+  the error message, and `stop-recording` waits for the muxer to finalise.
+- Encoder probes are asynchronous, cached for 5 minutes and use the native
+  `--probe-encoder` when available; `findFfmpegOnPath` scans PATH instead of
+  spawning `where`/`which`.
+- All IPC handlers go through `registerHandle`/`registerOn`, which validate the
+  sender frame.
+- Windows: `nodeIntegration:false`, `contextIsolation:true`, `sandbox:true`,
+  `webSecurity:true`, preload bridge, navigation guards, webview sanitisation,
+  a real permission allowlist, and a sandbox-aware launcher.
+- The two risky consequences of `webSecurity:true` were verified in the running
+  app: an MJPEG stream from the loopback frame hub still draws into a canvas
+  without tainting it, and `<webview>` browser sources still attach and expose
+  `capturePage` under `sandbox:true`.
+- LAN server: role tokens, expiry, rotation, rate limits, body caps, message
+  allowlist, explicit static-path containment, and tokenised pairing links.
+- OBS endpoints (`/api/obs/connect|disconnect|sync|info`) and IPC verbs now
+  exist in the packaged app, backed by one `ObsService`.
+
+### 3.4 Renderer
+
+- `src/services/electronBridge.ts` replaces eight direct `window.require`
+  accesses; the bridge is allow-listed in `electron/preload.cjs`.
+- `src/services/webcodecsStreamer.ts` rewritten: one session at a time, fixed
+  scratch canvas, bounded video/audio queues, CFR timestamps with durations,
+  keyframe cadence in stream time, awaitable flush-on-stop, live stats.
+- `src/services/framePacing.ts` holds the pure pacing/drop/keyframe rules so
+  they are testable.
+- `src/services/broadcast.ts`: token-aware SSE/POST, OBS via IPC in Electron,
+  direct WebSocket only in a browser, and no disconnect/connect race.
+- `SettingsModal`: pairing links with tokens, a "Regenerate links" button, OBS
+  status through IPC.
+- Other components: IPC access through the bridge (no behaviour change).
+
+### 3.5 OBS
+
+- `electron/obs-bridge.cjs`: dependency-free RFC 6455 + OBS v5 client with
+  challenge/response auth, validated responses, per-request timeouts,
+  exponential backoff and clean teardown.
+- `electron/obs-service.cjs`: provisioning with `GetInputList` (no duplicates),
+  reuse of an existing browser source, idempotent reconnects, `0600` config.
+- `vite.config.ts`: 258 lines of duplicate OBS client removed; the dev
+  middleware calls the same service.
+
+### 3.7 Second increment: backpressure, acceleration, soak
+
+**SSE backpressure (M17).** The LAN event stream previously wrote to every
+response and let Node buffer without limit; camera relay frames were even
+cached. `electron/sse-hub.cjs` now gives each display a bounded queue
+(1 MiB / 256 messages), coalesces queued messages by type (a display only needs
+the newest slide), stops writing while the socket is backed up, drops
+high-frequency frames instead of disconnecting, and disconnects a client only
+when authoritative state cannot fit. The replay cache is bounded and excludes
+frame traffic. Nine tests cover fan-out, coalescing, byte/drop limits, critical
+overflow, high-frequency handling, replay and stats.
+
+**Compositor acceleration (M19).** The scalar path now has an SSE2 sibling
+(four pixels per iteration, u16 lanes, the same exact divide-by-255 identity)
+with a scalar tail. `--selftest` compares both paths over 24 trials × 4099
+pixels and reports the maximum channel difference (0 here). Measured on the
+same loaded machine: 1080p went from 11.9 fps to **62.7 fps** (was 3.2 fps at
+the start of the audit); 720p from 28.9 to **206 fps**. The benchmark reports
+`"simd":"sse2"` (or `"scalar"` on non-x86 builds).
+
+**Soak harness.** `npm run test:soak` runs repeated start/encode/stop cycles
+against a real-time 720p WebM source and checks: clean SIGTERM shutdown, no
+orphaned encoder child, the source ending with the engine, a playable recording,
+peak RSS, and file-descriptor stability. It detects an engine that exits early
+and prints the engine/source logs when a cycle fails. A 3 × 30 s run passed
+(RSS ~4 MB, 5 descriptors); the first 3 × 60 s run then exposed C15, and after
+that fix the 3 × 60 s run passed with recordings of 44.9 / 45.1 / 47.0 s and
+flat RSS (6.1 → 6.0 MB, 5 descriptors).
+
+**OBS service tests.** `ObsService` now accepts an injected bridge factory and
+has nine tests: create-once provisioning, no duplicates after reconnect,
+browser-source reuse, missing program scene, authentication failure, slide
+push, blackout, removed-source tolerance, and disconnected push.
+
+**Smaller fixes.** `--pipe` no longer uses a blocking write or an unbounded
+`waitpid` (M20). A user-initiated SIGTERM stop is no longer reported as a
+stream error just because FFmpeg exits 255 after its SIGINT; the engine now
+returns 0.
+
+**Recording truncation found by the soak (C15).** The first 3 × 60 s soak run
+produced a 21 MB recording that `ffprobe` read as duration 0. The engine log
+showed `Received > 3 system signals, hard exiting`: the signal handler and the
+supervisor both signalled the child's group *and* pid, so FFmpeg got four
+SIGINTs and skipped the container trailer. One helper now delivers exactly one
+signal (process group, with a pid fallback for the setpgid race). A 22 s cycle
+afterwards ends with `Exiting normally`, exit 0 and a 17.669 s file, and the
+3 × 60 s soak passes with 44.9 / 45.1 / 47.0 s recordings.
+
+### 3.8 Third increment: audio input
+
+The WebCodecs path captured the microphone with a throw-away Web Audio graph,
+so three things were wrong: `audioDelayMs` was ignored, a device unplug ended
+the audio for the rest of the service, and there was no way to see drift.
+
+`src/services/audioInputGraph.ts` now owns a single stable
+`MediaStreamAudioDestinationNode` track for the whole stream, with a
+replaceable source (scene audio or microphone) feeding gain → delay →
+destination. Both encoder paths use it: the WebCodecs path applies the delay in
+the graph, the MediaRecorder/native path uses `delayMs: 0` because the engine
+applies `adelay` to the encoded output:
+
+- **A/V delay actually applies** in WebCodecs as well as the native engine
+  (0–5000 ms, clamped in one place).
+- **Device loss recovers**: the track's `ended` event (and `devicechange`)
+  reacquires the input, falling back to the system default if the saved device
+  is gone, and retries with 0.5/1/2/5 s backoff. The encoder keeps the same
+  destination track, so the stream is not restarted.
+- **Gain and mute are live**; scene audio is used when present and its tracks
+  are not stopped by this graph (the scene owns them).
+- **Audio never blocks stream start**: audio setup runs asynchronously and the
+  encoder's first-sample wait has a 2 s timeout with a background wait for a
+  late input. A constant-zero source keeps silent frames flowing even before a
+  microphone exists: in this Chromium a `MediaStreamAudioDestinationNode` with
+  no source produces **no** `AudioData` at all, which would leave ffmpeg waiting
+  for its AAC input. A fake-device runtime check confirms 48 kHz stereo
+  `AudioData` through gain → delay → destination.
+- **Drift is measured**: `src/services/audioClockDrift.ts` compares the audio
+  packet clock with the wall clock, smooths packet jitter, exposes
+  `audioDriftMs`/`audioPeakDriftMs` in the streamer stats, and logs a throttled
+  warning above 150 ms.
+
+The audio meter (`src/services/audioMonitor.ts`) also rebuilds when its input
+track ends or the device set changes, instead of showing a permanently flat
+meter.
+
+Tests: 13 for the input graph (wiring, live parameters, device loss, fallback,
+retry, scene ownership, dispose, no retry after dispose) and 5 for the drift
+tracker. A fake-device runtime check verifies that a
+`MediaStreamAudioDestinationNode` really produces `AudioData` in this
+Electron/Chromium build.
+
+### 3.10 Library tab layout fix
+
+The Ticker, Media and Themes panes showed a large blank area above their
+content. The active tab was splitting the 752 px library body with an
+**invisible** panel: the Bible `TabsContent` carried `flex`, and a display
+utility beats the `hidden` attribute Radix puts on inactive panels. The hidden
+Bible panel therefore stayed in layout at 374 px and pushed the active panel
+into the other half (Ticker's search row appeared at the bottom, Media and
+Themes started half-way down).
+
+`src/components/ui/tabs.tsx` now applies `data-[state=inactive]:!hidden`, so an
+inactive panel is `display:none` no matter which display utility it declares.
+The Electron smoke test now opens all five tabs and asserts (a) every inactive
+panel is `display:none` and (b) the active panel fills the library body. All
+five pass at 752 px, and screenshots of Ticker, Media and Themes confirm the
+content starts at the top with no gap.
+
+### 3.11 Fourth increment: production tools
+
+**Preview / Program transition engine.** `src/services/transitions.ts` uses
+Chromium's same-document View Transitions API, so the outgoing and incoming
+frames are real snapshots instead of an entrance animation on the new slide.
+Cut, fade (through black), dissolve, wipe, slide and zoom; duration clamped to
+50–5000 ms. Audience outputs animate `::view-transition-old/new(root)`; the
+operator Program monitor carries a named `lp-program` element, so only the
+monitor animates and the rest of the console stays still. If the API is missing,
+the transition is already running, or the type is a cut, the update is applied
+immediately — going live never waits for an animation. Wipe was added to the
+footer and Settings. Runtime: a 1.8 s fade captured mid-transition (old slide
+fading through black), a wipe with computed
+`clip-path: inset(0px 97.6% 0px 0px)` at 9.6 % progress, and a program take with
+`data-lp-transition="dissolve" data-lp-surface="program"` that cleans up.
+
+**Advanced scene editor.** Copy/cut/paste (Ctrl+C/X/V and toolbar), snapping to
+canvas and sibling edges/centres with guides, align-left/center/right/top/
+middle/bottom, canvas presets (16:9, 9:16, 1:1, 4:3) plus numeric width/height,
+and locked elements cannot be dragged, resized, rotated or nudged. Runtime: the
+editor shows Copy/Paste, Canvas and Align controls.
+
+**Multiview.** `src/scene/SceneMultiview.tsx` opens from the Multiview button
+next to the Slides/Scenes switch. It renders every scene with the real
+`SceneCanvas` (media, browser, nested scenes), marks PGM/PVW, previews on click
+and broadcasts on double-click or Take. Cameras are live only on the PGM/PVW
+tiles to avoid duplicate device capture; Escape closes. Runtime: eight scenes
+rendered with the PGM badge and labels.
+
+**IPC receive bug (H12).** The preload forwards payload arguments but strips
+Electron's event object, while `BroadcastService` and every stream/recording
+listener expected `(event, payload)`. Output windows therefore ignored IPC
+broadcast commands and telemetry; they happened to work through localStorage and
+BroadcastChannel. All listeners now take the payload directly, and the preload
+documents the contract. Verified: an IPC `LIVE_SLIDE_CHANGE` now moves the
+audience and starts its transition.
+
+**Streaming confirmation.** A local RTMP listener received H.264 1280×720@30 +
+AAC from the native engine. YouTube ingest (`a.rtmp.youtube.com:1935`, 455 ms)
+and Facebook ingest (`live-api-s.facebook.com:443`, 133 ms) are reachable.
+Authenticated publishing needs a stream key and was not attempted. On this
+machine libx264 ran at roughly 0.75× real time for 720p30; use 720p/30 or the
+VA-API encoder, and expect dropped frames at 1080p.
+
+### 3.9 Build, CI and versioning
+
+- `package.json` 1.0.0 → **1.1.0**; CI derives the release tag from it instead
+  of hard-coding `v1.1.0`.
+- CI now runs typecheck, vitest, OBS protocol tests and the native regression
+  suite before either packaging job.
+- `npm start` uses `scripts/start-electron.cjs`, which keeps the Chromium
+  sandbox when possible and only adds `--no-sandbox` when the host cannot.
+  `LP_DRY_RUN=1` prints the decision.
+
+---
+
+## 4. Tests and results
+
+All commands were executed in this environment; the outputs below are copied
+from the runs.
+
+| Suite | Command | Result |
+| --- | --- | --- |
+| TypeScript | `npx tsc --noEmit` | pass |
+| Unit (10 files) | `npx vitest run` | **83 passed** (local-auth 14, frame-pacing 9, encoder-config 12, sse-hub 9, obs-service 9, audio-input-graph 13, audio-clock-drift 5, transitions 3, scene-editing 7, ipc-broadcast 2) |
+| OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
+| Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
+| Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |
+| Production bundle | `npm run build` | pass, 3 m 40 s |
+| Electron smoke | `tests/electron-smoke.mjs` against the packaged renderer | **11/11**: page loaded, React mounted, preload present, `window.require` gone, bridge channels, IPC round-trip, tokenised pairing link, unknown channel blocked, every inactive tab panel `display:none`, every active tab fills the library body, no renderer console errors |
+| LAN authorisation | `curl` against the running app | no token 401, monitor 200 read-only, monitor control 403, operator control 200, unknown type 400, traversal returns the app shell/404 |
+| Renderer media under `webSecurity:true` | CDP evaluation in the running app | MJPEG (`crossOrigin=anonymous`) draws to canvas and `toDataURL` succeeds (no taint); `<webview>` reports `dom-ready` and exposes `capturePage` under `sandbox:true` |
+| Audio runtime | CDP with `--use-fake-device-for-media-stream` | microphone → gain → delay → destination produces 48 kHz stereo `AudioData`; a source-less destination produces none; adding a constant-zero source restores frames |
+| Transitions runtime | CDP against the audience and console | 1.8 s fade captured mid-transition; wipe computed clip-path at 9.6 %; program take used `dissolve`/`program` and cleared its attributes |
+| Multiview runtime | CDP in the packaged app | full-screen grid rendered 8 scenes with PGM/PVW labels and Take controls |
+| Streaming | Native engine → local ffmpeg RTMP listener; `--test-rtmp` to YouTube/Facebook | received FLV: H.264 1280×720@30 + AAC, 8.65 s; YouTube 1935 reachable in 455 ms, Facebook 443 in 133 ms (authenticated publish not attempted) |
+
+The OBS suite was also run under Electron's Node 20 runtime by the delegated
+implementation (`ELECTRON_RUN_AS_NODE=1 electron --test …`: 8/8).
+
+### Regression coverage of the original failures
+
+- **Deadlock:** a fake encoder that never reads stdin and floods stderr, fed by
+  an endless producer — the engine now returns in 20 s with `stalled:true` and
+  no orphan. The old loop blocked indefinitely.
+- **Resolution:** a 640×360@30 WebM requested as 1280×720@25; `ffprobe` on the
+  output reports `1280,720,25/1`.
+- **VA-API probe:** the old command exits 218 on this machine, the new one
+  exits 0; `--detect-encoders` now reports `h264_vaapi` available.
+- **VA-API encode:** when the probe says the device works, the native suite
+  encodes through `h264_vaapi` and `ffprobe` reports `h264,1280,720` (this runs
+  on the test machine and skips on hosts without a VA-API device).
+- **UI freeze:** `execFileSync` probes are gone; the encoder probe is async and
+  cached (verified by code review and the `probe-encoder` IPC path).
+
+---
+
+## 5. Performance notes
+
+Measured on the loaded test machine (AMD A8-8600B, load average ≈10), so
+absolute numbers are pessimistic; ratios are the meaningful part.
+
+| Measurement | Before | After |
+| --- | --- | --- |
+| RGBA alpha-over, 1080p | 3.2 fps / 25 MB/s | **62.7 fps / 496 MB/s** (≈20×) |
+| RGBA alpha-over, 720p | 7.4 fps / 26 MB/s | **206 fps / 726 MB/s** (≈28×) |
+| Encoder probe | up to 15 s blocking the UI per candidate | async, cached, 8 s cap |
+| FFmpeg discovery | up to 5 s synchronous | PATH scan (milliseconds) |
+| NDI JPEG | full camera resolution, every frame | ≤1280 wide, ≤30 fps (configurable) |
+| Encoder input buffering | unbounded in the main process | hard caps with visible drops |
+
+The compositor is CPU-bound but now exceeds real time for a single layer at
+1080p and 720p. It is still not on the live streaming path (the browser canvas
+is); a GPU path for many layers at 4K remains future work.
+
+---
+
+## 6. Files inspected and modified
+
+**Inspected** (beyond the modified files): `src/App.tsx`,
+`src/services/{broadcastCompositor,storage,mediaVault,audioMonitor,importer}.ts`,
+`src/scene/*`, `src/components/{CenterWorkspace,AudienceOutputWindow,StageDisplayWindow,LedWallOutputWindow,BibleBrowser}.tsx`,
+`src/types/*`, `docs/*`, the release workflow, the NDI headers and the Makefile.
+
+**Modified in the first increment (18):**
+`.github/workflows/release.yml`, `electron/main.cjs`, `native/Makefile`,
+`native/live_psalms_engine.c`, `native/ndi_receiver.c`, `package.json`,
+`package-lock.json`, `src/App.tsx`, `src/components/{BroadcastDock,Header,SettingsModal,StreamingModal,StreamingStudioModal}.tsx`,
+`src/scene/mjpegStreams.ts`, `src/services/{broadcast,webcodecsStreamer}.ts`,
+`vite.config.ts`, and the rebuilt `native/live_psalms_engine` binary.
+
+**Added:** `electron/{preload,local-auth,encoder-config,obs-bridge,obs-service}.cjs`,
+`native/frame_hub.{c,h}`, `scripts/start-electron.cjs`,
+`src/services/{electronBridge,framePacing}.ts`, `tests/` (10 suites),
+`vitest.config.ts`, and six documents.
+
+`native/ndi_receiver` is built to the same output name but is not tracked as
+modified because it is ignored/untracked in the repository; it was rebuilt in
+this environment.
+
+**Third increment:** added `src/services/audioInputGraph.ts`,
+`src/services/audioClockDrift.ts`, `tests/audio-input-graph.test.ts`,
+`tests/audio-clock-drift.test.ts`; modified `src/services/webcodecsStreamer.ts`
+(non-blocking audio start, drift stats), `src/services/audioMonitor.ts`
+(device recovery), `src/components/StreamingModal.tsx` and
+`src/components/SettingsModal.tsx`.
+
+**Fourth increment:** added `src/services/transitions.ts`,
+`src/scene/{editing.ts,SceneMultiview.tsx}` and
+`tests/{transitions,scene-editing,ipc-broadcast}.test.ts`;
+modified `src/App.tsx`, `src/components/{AudienceOutputWindow,ObsOutputWindow,CenterWorkspace,LibraryTabs,BottomControlBar,SettingsModal,ui/tabs}.tsx`,
+`src/scene/SceneEditor.tsx`, `src/services/{broadcast,broadcastCompositor}.ts`,
+`electron/preload.cjs`, the stream/recording IPC listeners,
+`tests/electron-smoke.mjs`, `src/index.css` and the documents in §2.
+
+**Second increment:** added `electron/sse-hub.cjs`,
+`tests/sse-hub.test.ts`, `tests/obs-service.test.ts`,
+`tests/native-soak.test.sh` and `tests/electron-smoke.mjs`; modified
+`native/live_psalms_engine.c` (SSE2 compositor, `--selftest`, signal delivery,
+`--pipe`, exit classification), `electron/obs-service.cjs` (injectable bridge
+factory), `electron/main.cjs` (SSE hub integration, auth scope fix), the test
+scripts/`package.json` and the documents listed in §2.
+
+---
+
+## 7. What is not done (and is not claimed)
+
+1. **Native audio engine.** Audio is still WebAudio rather than a native mixer:
+   there is no routing matrix, EQ, compression, multitrack mixing or automatic
+   drift correction. This increment added a resilient input graph (device
+   recovery, live gain/mute/delay) and drift measurement, but those are
+   renderer-side. The audit's M15 remains partially open.
+2. **NDI audio.** The receiver still passes `NULL` for the audio frame. M16.
+3. **SQLite persistence and migrations.** Explicitly deferred at your request.
+   Existing localStorage/IndexedDB data is untouched; the design note remains
+   in `docs/ARCHITECTURE.md` §8.
+4. **GPU compositor.** SSE2 now exceeds real time for one 1080p layer, but many
+   layers at 1440p/4K still need a GPU path.
+5. **Wayland capture.** Screen-capture streaming still uses `x11grab`; a pure
+   Wayland session fails. M14.
+6. **Production tools.** The transition engine, scene editor tools and scene
+   multiview are delivered (§3.11); lower thirds remain the original fixed
+   ticker bar. Remaining: multiview cameras are limited to the PGM/PVW tiles,
+   and there is still **no built-in phone remote controller**; the operator
+   token is available for a remote-control client, and the shipped display pages
+   are read-only.
+7. **Authenticated YouTube/Facebook publishing.** Ingest reachability and the
+   local RTMP publish path are verified, but no real stream key was available,
+   so the provider-side authorisation and moderation flow were not exercised.
+   The 1080p60 profile and provider-specific reconnect behaviour remain to be
+   validated with credentials.
+8. **A two-hour soak on production hardware**, plus camera unplug, network loss
+   and 1080p60 frame pacing. The harness exists and passed 3 × 60 s here; the
+   long run is still the release gate.
+
+---
+
+## 8. How to verify this delivery
+
+```bash
+npm ci
+npm run test:all        # typecheck + 83 unit + 8 OBS + native regression
+npm run build           # production bundle
+npm start               # desktop app (sandbox-aware)
+```
+
+Then, in the app:
+
+1. Settings → OBS and network → copy a display link to another device.
+2. Start a 720p25 stream; the log must show
+   `config … "width":1280,"height":720,"fps":25`.
+3. Start/stop a recording; the file must play to the end.
+4. Connect OBS (with its password); confirm three sources exist once and none
+   are duplicated after an app restart.
+5. Close the app while a stream is live; the guard must offer to end the stream
+   and no ffmpeg process may remain (`ps -ef | grep ffmpeg`).
+6. Press **Multiview** beside the Slides/Scenes switch: every scene appears,
+   PGM/PVW are marked, and click/double-click prepare/send a scene.
+7. Take a slide with Fade and Wipe selected; the audience must show the outgoing
+   slide during the transition, not a hard cut.
+
+---
+
+## 9. Conclusion
+
+The broadcast path is materially safer and more predictable than it was: the
+deadlock is gone, the encoder settings are truthful, one slow display cannot
+stall the others (SSE and NDI both have bounded per-client queues), tokens gate
+the network, the renderer can no longer read the filesystem, and the soak
+harness caught a recording-truncating signal bug that inspection had missed.
+The audio input now survives a USB interface being unplugged, applies the sync
+offset in every encoder mode, and reports drift before it becomes audible. The
+output now has true two-frame transitions (including a wipe), scenes can be
+edited with clipboard, snapping and alignment tools, and a scene multiview is
+available beside the program monitors. Lower thirds remain the original fixed
+ticker bar. The remaining gaps are real (native audio mixing, NDI audio,
+GPU compositing, Wayland, long soak, authenticated provider publishing) and are
+listed rather than papered over. SQLite was excluded at your request. The
+existing Live Psalms look, workflows and church-facing features are intact.

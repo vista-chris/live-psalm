@@ -37,6 +37,7 @@
 #include "ndi/include/Processing.NDI.Lib.h"
 #include "ndi/include/Processing.NDI.DynamicLoad.h"
 #include "third_party/jpeg/jpeglib.h"
+#include "frame_hub.h"
 
 #define NDI_RECEIVER_VERSION "1.0.0"
 #define MJPEG_MAX_CLIENTS 16
@@ -144,208 +145,49 @@ static void ndi_unload(void) {
   }
 }
 
-/* ── Local MJPEG fan-out ───────────────────────────────────────────────── */
+/* ── Local MJPEG fan-out ─────────────────────────────────────────────────
+ *
+ * The frame fan-out lives in frame_hub.c so the NDI receiver and the MJPEG
+ * bridge share one bounded, non-blocking implementation.  The old in-file hub
+ * held a single mutex while sending to every client, so one slow tablet
+ * stalled frame reception for everyone (and stalled NDI itself once the
+ * runtime's frame queue overflowed).  frame_hub gives every client its own
+ * sender thread and a single latest-frame slot.
+ */
 
-typedef struct {
-  pthread_mutex_t mu;
-  pthread_t accept_thread;
-  volatile sig_atomic_t stop;
-  int listen_fd;
-  int clients[MJPEG_MAX_CLIENTS];
-  uint8_t* latest_frame;
-  size_t latest_len;
-  size_t latest_cap;
-} mjpeg_hub_t;
+/* ── Scaling ───────────────────────────────────────────────────────────── */
 
-static int send_nonblock_all(int fd, const uint8_t* data, size_t len) {
-  size_t off = 0;
-  int retries = 0;
-  while (off < len) {
-    ssize_t n = send(fd, data + off, len - off, MSG_NOSIGNAL);
-    if (n > 0) {
-      off += (size_t)n;
-      retries = 0;
-      continue;
-    }
-    if (n < 0 && errno == EINTR) continue;
-    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-      if (off == 0) return 1;
-      if (++retries > 50) return -1;
-      struct timespec ts = { 0, 1000000 };
-      nanosleep(&ts, NULL);
-      continue;
-    }
-    return -1;
-  }
-  return 0;
-}
-
-static void hub_broadcast(mjpeg_hub_t* hub, const uint8_t* frame, size_t frame_len) {
-  char part_header[160];
-  int header_len = snprintf(
-    part_header, sizeof(part_header),
-    "--lpframe\r\nContent-Type: image/jpeg\r\nContent-Length: %zu\r\n\r\n",
-    frame_len
-  );
-  if (header_len <= 0) return;
-
-  pthread_mutex_lock(&hub->mu);
-  if (frame_len > hub->latest_cap) {
-    uint8_t* next = (uint8_t*)realloc(hub->latest_frame, frame_len);
-    if (next) {
-      hub->latest_frame = next;
-      hub->latest_cap = frame_len;
-    }
-  }
-  if (hub->latest_frame && frame_len <= hub->latest_cap) {
-    memcpy(hub->latest_frame, frame, frame_len);
-    hub->latest_len = frame_len;
-  }
-
-  for (int i = 0; i < MJPEG_MAX_CLIENTS; ++i) {
-    int client = hub->clients[i];
-    if (client < 0) continue;
-    int result = send_nonblock_all(client, (const uint8_t*)part_header, (size_t)header_len);
-    if (result == 0) result = send_nonblock_all(client, frame, frame_len);
-    if (result == 0) result = send_nonblock_all(client, (const uint8_t*)"\r\n", 2);
-    if (result < 0) {
-      close(client);
-      hub->clients[i] = -1;
-    }
-  }
-  pthread_mutex_unlock(&hub->mu);
-}
-
-static void* hub_accept_loop(void* arg) {
-  mjpeg_hub_t* hub = (mjpeg_hub_t*)arg;
-  while (!hub->stop && !g_stop) {
-    fd_set read_fds;
-    FD_ZERO(&read_fds);
-    FD_SET(hub->listen_fd, &read_fds);
-    struct timeval timeout = { 0, 200000 };
-    int selected = select(hub->listen_fd + 1, &read_fds, NULL, NULL, &timeout);
-    if (selected <= 0) continue;
-
-    int client = accept(hub->listen_fd, NULL, NULL);
-    if (client < 0) continue;
-
-    int no_delay = 1;
-    setsockopt(client, IPPROTO_TCP, TCP_NODELAY, &no_delay, sizeof(no_delay));
-    int send_buffer = 512 * 1024;
-    setsockopt(client, SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof(send_buffer));
-
-    char request[1024];
-    (void)recv(client, request, sizeof(request), 0);
-
-    const char* response =
-      "HTTP/1.1 200 OK\r\n"
-      "Content-Type: multipart/x-mixed-replace; boundary=lpframe\r\n"
-      "Cache-Control: no-cache, no-store, must-revalidate\r\n"
-      "Pragma: no-cache\r\n"
-      "Connection: close\r\n"
-      "Access-Control-Allow-Origin: *\r\n\r\n";
-
-    int flags = fcntl(client, F_GETFL, 0);
-    if (flags >= 0) fcntl(client, F_SETFL, flags | O_NONBLOCK);
-    if (send_nonblock_all(client, (const uint8_t*)response, strlen(response)) != 0) {
-      close(client);
-      continue;
-    }
-
-    pthread_mutex_lock(&hub->mu);
-    int slot = -1;
-    for (int i = 0; i < MJPEG_MAX_CLIENTS; ++i) {
-      if (hub->clients[i] < 0) {
-        slot = i;
-        break;
+/*
+ * Bilinear RGB downscale.  NDI cameras commonly deliver 1080p or 4K; the
+ * operator preview and most scene tiles only ever show a few hundred pixels,
+ * so encoding the native raster wastes CPU in the receiver thread and in every
+ * browser decoder.  Bilinear is cheap and good enough for a monitoring feed.
+ */
+static void resize_rgb_bilinear(const uint8_t* src, int sw, int sh,
+                                uint8_t* dst, int dw, int dh) {
+  for (int y = 0; y < dh; ++y) {
+    double sy = ((double)y + 0.5) * (double)sh / (double)dh - 0.5;
+    if (sy < 0) sy = 0;
+    int y0 = (int)sy;
+    int y1 = y0 + 1 < sh ? y0 + 1 : y0;
+    double fy = sy - (double)y0;
+    const uint8_t* row0 = src + (size_t)y0 * (size_t)sw * 3;
+    const uint8_t* row1 = src + (size_t)y1 * (size_t)sw * 3;
+    uint8_t* out = dst + (size_t)y * (size_t)dw * 3;
+    for (int x = 0; x < dw; ++x) {
+      double sx = ((double)x + 0.5) * (double)sw / (double)dw - 0.5;
+      if (sx < 0) sx = 0;
+      int x0 = (int)sx;
+      int x1 = x0 + 1 < sw ? x0 + 1 : x0;
+      double fx = sx - (double)x0;
+      for (int c = 0; c < 3; ++c) {
+        double top = (double)row0[x0 * 3 + c] * (1.0 - fx) + (double)row0[x1 * 3 + c] * fx;
+        double bottom = (double)row1[x0 * 3 + c] * (1.0 - fx) + (double)row1[x1 * 3 + c] * fx;
+        int value = (int)(top * (1.0 - fy) + bottom * fy + 0.5);
+        out[x * 3 + c] = (uint8_t)(value < 0 ? 0 : (value > 255 ? 255 : value));
       }
     }
-    if (slot < 0) {
-      close(client);
-    } else {
-      hub->clients[slot] = client;
-      if (hub->latest_frame && hub->latest_len > 0) {
-        char part_header[160];
-        int header_len = snprintf(
-          part_header, sizeof(part_header),
-          "--lpframe\r\nContent-Type: image/jpeg\r\nContent-Length: %zu\r\n\r\n",
-          hub->latest_len
-        );
-        if (header_len > 0) {
-          int result = send_nonblock_all(client, (const uint8_t*)part_header, (size_t)header_len);
-          if (result == 0) result = send_nonblock_all(client, hub->latest_frame, hub->latest_len);
-          if (result == 0) result = send_nonblock_all(client, (const uint8_t*)"\r\n", 2);
-          if (result < 0) {
-            close(client);
-            hub->clients[slot] = -1;
-          }
-        }
-      }
-    }
-    pthread_mutex_unlock(&hub->mu);
   }
-  return NULL;
-}
-
-static int hub_start(mjpeg_hub_t* hub, int* port_out) {
-  memset(hub, 0, sizeof(*hub));
-  hub->listen_fd = -1;
-  for (int i = 0; i < MJPEG_MAX_CLIENTS; ++i) hub->clients[i] = -1;
-  pthread_mutex_init(&hub->mu, NULL);
-
-  int fd = socket(AF_INET, SOCK_STREAM, 0);
-  if (fd < 0) return 1;
-  int reuse = 1;
-  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
-
-  struct sockaddr_in address;
-  memset(&address, 0, sizeof(address));
-  address.sin_family = AF_INET;
-  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  address.sin_port = 0;
-  if (bind(fd, (struct sockaddr*)&address, sizeof(address)) != 0 || listen(fd, 16) != 0) {
-    close(fd);
-    return 1;
-  }
-
-  socklen_t address_len = sizeof(address);
-  if (getsockname(fd, (struct sockaddr*)&address, &address_len) != 0) {
-    close(fd);
-    return 1;
-  }
-  hub->listen_fd = fd;
-  *port_out = ntohs(address.sin_port);
-
-  if (pthread_create(&hub->accept_thread, NULL, hub_accept_loop, hub) != 0) {
-    close(fd);
-    hub->listen_fd = -1;
-    return 1;
-  }
-  return 0;
-}
-
-static void hub_stop(mjpeg_hub_t* hub) {
-  hub->stop = 1;
-  if (hub->listen_fd >= 0) {
-    shutdown(hub->listen_fd, SHUT_RDWR);
-    close(hub->listen_fd);
-    hub->listen_fd = -1;
-  }
-  pthread_join(hub->accept_thread, NULL);
-
-  pthread_mutex_lock(&hub->mu);
-  for (int i = 0; i < MJPEG_MAX_CLIENTS; ++i) {
-    if (hub->clients[i] >= 0) {
-      close(hub->clients[i]);
-      hub->clients[i] = -1;
-    }
-  }
-  free(hub->latest_frame);
-  hub->latest_frame = NULL;
-  hub->latest_len = 0;
-  hub->latest_cap = 0;
-  pthread_mutex_unlock(&hub->mu);
-  pthread_mutex_destroy(&hub->mu);
 }
 
 /* ── JPEG encoding ─────────────────────────────────────────────────────── */
@@ -569,7 +411,7 @@ static int find_source(
 
 /* ── Serve ─────────────────────────────────────────────────────────────── */
 
-static int cmd_serve(const char* wanted_source, int quality) {
+static int cmd_serve(const char* wanted_source, int quality, int target_fps, int max_width) {
   char error[512];
   if (ndi_load(error, sizeof(error)) != 0) {
     printf("{\"ok\":false,\"error\":");
@@ -583,8 +425,12 @@ static int cmd_serve(const char* wanted_source, int quality) {
   char source_url[2048] = { 0 };
   int found = find_source(wanted_source, source_name, sizeof(source_name), source_url, sizeof(source_url), 10000);
   if (found != 0) {
-    snprintf(error, sizeof(error), "NDI source not found: %s", wanted_source);
-    print_error(error);
+    if (found == 2) {
+      print_error("Could not create the NDI finder. Restart the NDI runtime and try again.");
+    } else {
+      snprintf(error, sizeof(error), "NDI source not found: %s", wanted_source);
+      print_error(error);
+    }
     ndi_unload();
     return 2;
   }
@@ -605,9 +451,12 @@ static int cmd_serve(const char* wanted_source, int quality) {
     return 2;
   }
 
-  mjpeg_hub_t hub;
+  frame_hub_config_t hub_config;
+  memset(&hub_config, 0, sizeof(hub_config));
+  hub_config.boundary = "lpframe";
+  frame_hub_t *hub = NULL;
   int port = 0;
-  if (hub_start(&hub, &port) != 0) {
+  if (frame_hub_start(&hub, &port, &hub_config) != 0) {
     print_error("Could not start the local MJPEG server.");
     g_ndi->recv_destroy(receiver);
     ndi_unload();
@@ -624,12 +473,19 @@ static int cmd_serve(const char* wanted_source, int quality) {
 
   uint8_t* rgb = NULL;
   size_t rgb_capacity = 0;
+  uint8_t* scaled = NULL;
+  size_t scaled_capacity = 0;
   jpeg_buffer_t jpeg = { 0 };
   int last_width = 0;
   int last_height = 0;
+  int last_jpeg_width = 0;
+  int last_jpeg_height = 0;
   unsigned long long frames = 0;
   unsigned long long frames_since_stats = 0;
+  unsigned long long frames_dropped = 0;
   double last_stats = now_ms();
+  double last_publish = 0;
+  double min_publish_interval_ms = 1000.0 / (double)(target_fps > 0 ? target_fps : 30);
 
   while (!g_stop) {
     NDIlib_video_frame_v2_t video;
@@ -650,10 +506,44 @@ static int cmd_serve(const char* wanted_source, int quality) {
         }
         if (rgb && needed <= rgb_capacity) {
           frame_to_rgb(&video, rgb);
-          if (encode_jpeg(rgb, width, height, quality, &jpeg) && jpeg.length > 0) {
-            hub_broadcast(&hub, jpeg.data, jpeg.length);
-            frames += 1;
-            frames_since_stats += 1;
+
+          double now = now_ms();
+          if (last_publish > 0 && now - last_publish < min_publish_interval_ms) {
+            frames_dropped += 1;
+          } else {
+            last_publish = now;
+            /* Downscale before JPEG: the renderer shows NDI in a tile or a
+             * 1080p scene, so encoding the camera's full 4K raster would burn
+             * CPU for pixels that are never displayed. */
+            const uint8_t* jpeg_source = rgb;
+            int jpeg_width = width;
+            int jpeg_height = height;
+            if (max_width > 0 && width > max_width) {
+              int dst_width = max_width & ~1;
+              int dst_height = (int)((double)height * (double)dst_width / (double)width) & ~1;
+              if (dst_height < 2) dst_height = 2;
+              size_t dst_bytes = (size_t)dst_width * (size_t)dst_height * 3;
+              if (dst_bytes > scaled_capacity) {
+                uint8_t* next = (uint8_t*)realloc(scaled, dst_bytes);
+                if (next) {
+                  scaled = next;
+                  scaled_capacity = dst_bytes;
+                }
+              }
+              if (scaled && dst_bytes <= scaled_capacity) {
+                resize_rgb_bilinear(rgb, width, height, scaled, dst_width, dst_height);
+                jpeg_source = scaled;
+                jpeg_width = dst_width;
+                jpeg_height = dst_height;
+              }
+            }
+            if (encode_jpeg(jpeg_source, jpeg_width, jpeg_height, quality, &jpeg) && jpeg.length > 0) {
+              frame_hub_publish(hub, jpeg.data, jpeg.length);
+              last_jpeg_width = jpeg_width;
+              last_jpeg_height = jpeg_height;
+              frames += 1;
+              frames_since_stats += 1;
+            }
           }
           if (width != last_width || height != last_height) {
             printf(
@@ -678,11 +568,16 @@ static int cmd_serve(const char* wanted_source, int quality) {
     if (current - last_stats >= 2000.0) {
       double elapsed = (current - last_stats) / 1000.0;
       printf(
-        "{\"event\":\"stats\",\"fps\":%.1f,\"frames\":%llu,\"width\":%d,\"height\":%d}\n",
+        "{\"event\":\"stats\",\"fps\":%.1f,\"frames\":%llu,\"width\":%d,\"height\":%d,"
+        "\"jpegWidth\":%d,\"jpegHeight\":%d,\"clients\":%d,\"fpsCapped\":%llu}\n",
         elapsed > 0 ? (double)frames_since_stats / elapsed : 0.0,
         frames,
         last_width,
-        last_height
+        last_height,
+        last_jpeg_width,
+        last_jpeg_height,
+        frame_hub_client_count(hub),
+        frames_dropped
       );
       fflush(stdout);
       last_stats = current;
@@ -691,8 +586,9 @@ static int cmd_serve(const char* wanted_source, int quality) {
   }
 
   free(rgb);
+  free(scaled);
   free(jpeg.data);
-  hub_stop(&hub);
+  frame_hub_stop(hub);
   g_ndi->recv_destroy(receiver);
   ndi_unload();
   return 0;
@@ -716,16 +612,30 @@ int main(int argc, char** argv) {
 
   if (strcmp(mode, "--serve") == 0) {
     if (argc < 3) {
-      print_error("Usage: ndi_receiver --serve \"<source name>\" [--quality 1-100]");
+      print_error("Usage: ndi_receiver --serve \"<source name>\" "
+                  "[--quality 1-100] [--fps 1-60] [--max-width px]");
       return 2;
     }
     int quality = 80;
+    int target_fps = 30;
+    int max_width = 1280;
     for (int i = 3; i < argc; ++i) {
       if (strcmp(argv[i], "--quality") == 0 && i + 1 < argc) {
         quality = atoi(argv[++i]);
+        if (quality < 1) quality = 1;
+        if (quality > 100) quality = 100;
+      } else if (strcmp(argv[i], "--fps") == 0 && i + 1 < argc) {
+        target_fps = atoi(argv[++i]);
+        if (target_fps < 1) target_fps = 1;
+        if (target_fps > 60) target_fps = 60;
+      } else if (strcmp(argv[i], "--max-width") == 0 && i + 1 < argc) {
+        max_width = atoi(argv[++i]);
+        /* 0 disables downscaling. */
+        if (max_width < 0) max_width = 0;
+        if (max_width > 3840) max_width = 3840;
       }
     }
-    return cmd_serve(argv[2], quality);
+    return cmd_serve(argv[2], quality, target_fps, max_width);
   }
 
   fprintf(
@@ -733,7 +643,7 @@ int main(int argc, char** argv) {
     "ndi_receiver %s\n"
     "Usage:\n"
     "  ndi_receiver --list [timeout_ms]\n"
-    "  ndi_receiver --serve \"<source name>\" [--quality 1-100]\n",
+    "  ndi_receiver --serve \"<source name>\" [--quality 1-100] [--fps 1-60] [--max-width px]\n",
     NDI_RECEIVER_VERSION
   );
   return 2;

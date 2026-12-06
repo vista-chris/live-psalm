@@ -45,6 +45,7 @@ import { audioMonitor } from '../services/audioMonitor';
 import { useBroadcastResolution } from '../services/broadcastOutput';
 import { SceneCanvas } from '../scene/SceneCanvas';
 import { ScenePanel } from '../scene/ScenePanel';
+import { SceneMultiview } from '../scene/SceneMultiview';
 import { getActiveScene, getPreviewScene, sceneLibrary, useSceneLibrary } from '../scene/store';
 import { setSceneCanvas } from '../services/sceneCanvas';
 
@@ -556,6 +557,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
   const previewScene = getPreviewScene(sceneState) || sceneState.scenes[0] || null;
   const liveScene = getActiveScene(sceneState) || sceneState.scenes[0] || null;
   const [previewKind, setPreviewKind] = useState<'slide' | 'scene'>('slide');
+  const [isMultiviewOpen, setIsMultiviewOpen] = useState(false);
   const selectSlidePreview = React.useCallback(
     (slide: Slide) => {
       setPreviewKind('slide');
@@ -988,6 +990,15 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
                 : previewSlide?.content?.slice(0, 64) || 'Choose an item in the service'}
             </span>
             <div className="flex shrink-0 items-center gap-1">
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => setIsMultiviewOpen(true)}
+                title="Open the scene multiview"
+              >
+                <LayoutGrid className="size-3" aria-hidden />
+                Multiview
+              </Button>
               <div className="flex rounded-sm border border-border bg-background/60 p-0.5">
                 <button
                   type="button"
@@ -1064,7 +1075,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
               'relative mx-auto w-full max-w-[calc(26vh*16/9)] overflow-hidden rounded border bg-black',
               liveSlide || audienceShowBroadcast ? 'border-live/60' : 'border-border'
             )}
-            style={{ aspectRatio: '16/9', containerType: 'size' }}
+            style={{ aspectRatio: '16/9', containerType: 'size', viewTransitionName: 'lp-program' }}
             title="Drop a background here to set the live layer background for every slide"
           >
             {audienceShowBroadcast && liveScene ? (
@@ -1879,6 +1890,15 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
           />
         )}
       </div>
+
+      <SceneMultiview
+        isOpen={isMultiviewOpen}
+        onClose={() => setIsMultiviewOpen(false)}
+        liveSlide={liveSlide}
+        previewSlide={previewSlide}
+        theme={activeTheme}
+        mediaList={mediaList}
+      />
     </main>
   );
 };

@@ -1,4 +1,4 @@
-name: Build & Update Release Assets
+name: Build, Test & Update Release Assets
 
 on:
   push:
@@ -13,27 +13,7 @@ env:
   NODE_OPTIONS: --max-old-space-size=8192
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-      - run: npm ci
-      - run: npx tsc && npx vite build && npx electron-builder --win --publish never
-      - name: Upload Windows Assets to v1.1.0 Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.1.0
-          name: Live Psalms v1.1.0
-          make_latest: true
-          files: |
-            dist_electron/LivePsalms-Setup.exe
-            dist_electron/LivePsalms-Windows-Portable.exe
-
-  build-ubuntu:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,13 +22,63 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - run: make -C native
-      - run: npx tsc && npx vite build && npx electron-builder --linux deb --publish never
-      - name: Upload Ubuntu .deb Asset to v1.1.0 Release
+      # libjpeg backs the NDI MJPEG bridge; ffmpeg is needed by the native tests.
+      - run: sudo apt-get update && sudo apt-get install -y libjpeg-turbo8 ffmpeg
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests (renderer + Electron modules)
+        run: npm test
+      - name: OBS protocol tests
+        run: npm run test:node
+      - name: Native engine regression tests
+        run: npm run test:native
+
+  build-windows:
+    runs-on: windows-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - id: version
+        shell: bash
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+      # The native C engine is Linux-only for now; the Windows build streams
+      # through the FFmpeg paths and does not advertise capture/NDI features.
+      - run: npx tsc && npx vite build && npx electron-builder --win --publish never
+      - name: Upload Windows Assets
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.0
-          name: Live Psalms v1.1.0
+          tag_name: v${{ steps.version.outputs.version }}
+          name: Live Psalms v${{ steps.version.outputs.version }}
+          make_latest: true
+          files: |
+            dist_electron/LivePsalms-Setup.exe
+            dist_electron/LivePsalms-Windows-Portable.exe
+
+  build-ubuntu:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update && sudo apt-get install -y libjpeg-turbo8
+      - id: version
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+      - run: make -C native
+      - run: npx tsc && npx vite build && npx electron-builder --linux deb --publish never
+      - name: Upload Ubuntu .deb Asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          name: Live Psalms v${{ steps.version.outputs.version }}
           make_latest: true
           files: |
             dist_electron/LivePsalms-Ubuntu-amd64.deb

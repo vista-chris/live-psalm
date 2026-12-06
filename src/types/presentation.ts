@@ -220,7 +220,7 @@ export interface EmergencyState {
   isStopMedia: boolean;
 }
 
-export type TransitionType = 'cut' | 'fade' | 'dissolve' | 'slide' | 'zoom';
+export type TransitionType = 'cut' | 'fade' | 'dissolve' | 'wipe' | 'slide' | 'zoom';
 
 export interface TransitionSettings {
   type: TransitionType;

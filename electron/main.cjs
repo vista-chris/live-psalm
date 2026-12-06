@@ -1,15 +1,134 @@
-const { app, BrowserWindow, ipcMain, screen, Menu, dialog, session } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Menu, dialog, session, shell } = require('electron');
 const path = require('path');
-
-// Prevent Chromium zygote/sandbox crash on Linux (e.g., Ubuntu 24.04 AppArmor & space-in-path /opt/Live Psalms)
-if (process.platform === 'linux') {
-  app.commandLine.appendSwitch('no-sandbox');
-}
 const fs = require('fs');
 const http = require('http');
 const net = require('net');
 const os = require('os');
-const { execFile, execFileSync, spawn } = require('child_process');
+const { fileURLToPath } = require('url');
+const { execFile, spawn } = require('child_process');
+const {
+  LocalAuth,
+  RateLimiter,
+  extractToken,
+  BROADCAST_MESSAGE_ROLES
+} = require('./local-auth.cjs');
+const { ObsService } = require('./obs-service.cjs');
+const { SseHub } = require('./sse-hub.cjs');
+const { normalizeStreamSettings, scaleFilter, videoCodecArgs } = require('./encoder-config.cjs');
+
+/*
+ * Chromium's OS sandbox needs either a setuid-root `chrome-sandbox` helper or
+ * permission to create unprivileged user namespaces.  Ubuntu 23.10+ restricts
+ * the latter through AppArmor, and the dev build in node_modules ships a
+ * non-setuid helper, so Electron aborts before any JavaScript runs:
+ *
+ *   FATAL:setuid_sandbox_host.cc: The SUID sandbox helper binary was found,
+ *   but is not configured correctly.
+ *
+ * `app.commandLine.appendSwitch('no-sandbox')` cannot fix that — the check
+ * happens before this file is evaluated.  The launcher in
+ * scripts/start-electron.cjs inspects the same facts and passes --no-sandbox
+ * on the command line when needed, while a packaged .deb gets a 4755 helper
+ * from electron-builder and keeps the sandbox.  We still append the switch
+ * here as a best-effort for hosts where the check is later, and log exactly
+ * what was found so the operator can act on it.
+ */
+function inspectLinuxSandbox() {
+  if (process.platform !== 'linux') return { available: true, reason: '' };
+  const helper = path.join(path.dirname(process.execPath), 'chrome-sandbox');
+  try {
+    if (fs.existsSync(helper)) {
+      const stats = fs.statSync(helper);
+      const setuidRoot = stats.uid === 0 && (stats.mode & 0o4000) !== 0;
+      return setuidRoot
+        ? { available: true, reason: 'chrome-sandbox is setuid root' }
+        : {
+            available: false,
+            reason: `chrome-sandbox is not setuid root (uid=${stats.uid}, mode=${(stats.mode & 0o7777).toString(8)})`
+          };
+    }
+  } catch (error) {
+    return { available: false, reason: `could not inspect chrome-sandbox: ${error.message}` };
+  }
+  // No helper: Chromium falls back to unprivileged user namespaces.
+  try {
+    const restricted = fs
+      .readFileSync('/proc/sys/kernel/apparmor_restrict_unprivileged_userns', 'utf8')
+      .trim();
+    if (restricted === '1') {
+      return {
+        available: false,
+        reason: 'AppArmor restricts unprivileged user namespaces and no chrome-sandbox helper exists'
+      };
+    }
+  } catch {
+    /* kernel does not expose the setting */
+  }
+  return { available: true, reason: 'no helper needed' };
+}
+
+const linuxSandbox = inspectLinuxSandbox();
+if (!linuxSandbox.available) {
+  console.warn(
+    `[security] Chromium's OS sandbox is unavailable (${linuxSandbox.reason}). ` +
+      'Launch with `npm start` (which adds --no-sandbox only in this case) or install ' +
+      'an AppArmor profile / package the app as a .deb so chrome-sandbox is setuid root. ' +
+      'See docs/BUILD_AND_RELEASE.md. The renderer still runs with sandbox:true, ' +
+      'contextIsolation:true and nodeIntegration:false.'
+  );
+  app.commandLine.appendSwitch('no-sandbox');
+}
+
+/** Session tokens for the LAN output/control server. */
+const localAuth = new LocalAuth();
+/** One OBS Studio bridge for the whole app (see electron/obs-service.cjs). */
+let obsService = null;
+const lanRateLimiter = new RateLimiter({ limit: 120, windowMs: 60_000 });
+const broadcastRateLimiter = new RateLimiter({ limit: 60, windowMs: 60_000 });
+const MAX_BROADCAST_BODY_BYTES = 512 * 1024;
+
+/**
+ * True when an IPC message comes from one of our own windows (packaged app
+ * files or the Vite dev server).  Every handler goes through this gate so a
+ * webview or a navigated page cannot reach privileged IPC.
+ */
+function isTrustedSender(event) {
+  try {
+    const frame = event?.senderFrame;
+    if (!frame || !frame.url) return false;
+    const url = frame.url;
+    if (url.startsWith('file://')) {
+      const distDir = path.join(__dirname, '..', 'dist');
+      const filePath = fileURLToPath(url);
+      const relative = path.relative(distDir, filePath);
+      return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+    }
+    if (url.startsWith('http://localhost:3000') || url.startsWith('http://127.0.0.1:3000')) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/** ipcMain.handle with sender validation. */
+function registerHandle(channel, handler) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!isTrustedSender(event)) {
+      throw new Error(`Blocked IPC request on "${channel}" from an untrusted frame.`);
+    }
+    return handler(event, ...args);
+  });
+}
+
+/** ipcMain.on with sender validation (invalid senders are ignored). */
+function registerOn(channel, handler) {
+  ipcMain.on(channel, (event, ...args) => {
+    if (!isTrustedSender(event)) return;
+    handler(event, ...args);
+  });
+}
 
 function getIconPath() {
   const file = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
@@ -56,17 +175,49 @@ function closeWebcodecsOutput() {
   webcodecsOutput = null;
 }
 
-/** Stop the encoder feeding the live stream (used by the Quit guard too). */
-function stopActiveStream() {
+/**
+ * Stops the encoder feeding the live stream (used by the Quit guard too).
+ *
+ * The old version fired SIGINT and forgot about the process, so a wedged
+ * encoder (or one stuck in a network write) could outlive the app and keep the
+ * stream key open.  This waits for the graceful exit and escalates to SIGKILL.
+ */
+function stopActiveStream({ timeoutMs = 7000 } = {}) {
   streamStopRequested = true;
   closeWebcodecsOutput();
-  if (activeStreamProcess) {
+  const proc = activeStreamProcess;
+  activeStreamProcess = null;
+  if (!proc) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    let killTimer = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (killTimer) clearTimeout(killTimer);
+      resolve();
+    };
+    proc.once('close', finish);
+    proc.once('exit', finish);
     try {
-      activeStreamProcess.stdin?.end();
-      activeStreamProcess.kill('SIGINT');
-    } catch (e) {}
-    activeStreamProcess = null;
-  }
+      proc.stdin?.end();
+    } catch {
+      /* already closed */
+    }
+    try {
+      proc.kill('SIGINT');
+    } catch {
+      /* already gone */
+    }
+    killTimer = setTimeout(() => {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        /* already gone */
+      }
+      setTimeout(finish, 1000);
+    }, timeoutMs);
+  });
 }
 
 // Default directory for Direct OBS File Output (Text GDI+ Read-from-file integration)
@@ -111,23 +262,15 @@ function writeObsDirectFiles(data = {}) {
   }
 }
 
-// Connected SSE network clients + latest state cache for instant initial sync
-const sseClients = new Set();
-const cachedBroadcastPayloads = new Map();
+// Bounded SSE fan-out with a replay cache for newly connected displays.
+// See electron/sse-hub.cjs: a slow client can no longer grow the app's memory.
+const sseHub = new SseHub({
+  log: (message) => console.warn(`[sse] ${message}`)
+});
+sseHub.start();
 
 function broadcastToSseClients(payload) {
-  if (!payload || !payload.type) return;
-  if (payload.type !== 'REQUEST_INITIAL_STATE') {
-    cachedBroadcastPayloads.set(payload.type, payload);
-  }
-  const dataStr = `data: ${JSON.stringify(payload)}\n\n`;
-  for (const clientRes of sseClients) {
-    try {
-      clientRes.write(dataStr);
-    } catch (e) {
-      sseClients.delete(clientRes);
-    }
-  }
+  sseHub.broadcast(payload);
 }
 
 function getLocalIpAddresses() {
@@ -145,14 +288,98 @@ function getLocalIpAddresses() {
 
 let localNetworkPort = 8080;
 
+function sendJson(res, status, body) {
+  try {
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': 'Content-Type, X-LP-Token',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS'
+    });
+    res.end(JSON.stringify(body));
+  } catch {
+    /* client already gone */
+  }
+}
+
+/** Reads a JSON body with a hard size cap.  Calls back with (err, value). */
+function readJsonBody(req, res, limitBytes, callback) {
+  let body = '';
+  let received = 0;
+  let exceeded = false;
+  req.on('data', (chunk) => {
+    if (exceeded) return;
+    received += chunk.length;
+    if (received > limitBytes) {
+      exceeded = true;
+      sendJson(res, 413, { ok: false, error: 'Request body too large.' });
+      req.destroy();
+      return;
+    }
+    body += chunk.toString('utf8');
+  });
+  req.on('end', () => {
+    if (exceeded) return;
+    if (!body) return callback(null, {});
+    try {
+      callback(null, JSON.parse(body));
+    } catch {
+      sendJson(res, 400, { ok: false, error: 'Invalid JSON body.' });
+    }
+  });
+}
+
+/** Returns true when the request carries a token for the role; replies when not. */
+function ensureRole(req, res, parsedUrl, role) {
+  const auth = localAuth.verify(extractToken(req, parsedUrl), role);
+  if (auth.ok) return true;
+  sendJson(res, auth.reason === 'insufficient-role' ? 403 : 401, {
+    ok: false,
+    error:
+      auth.reason === 'insufficient-role'
+        ? 'This token is read-only.'
+        : 'Missing or expired token.'
+  });
+  return false;
+}
+
+function tokenByLabel(label) {
+  for (const [token, entry] of localAuth.tokens) {
+    if (entry.label === label) return token;
+  }
+  return '';
+}
+
+/** Tokenised URLs for the operator screen (Settings -> OBS and network). */
+function getPairingInfo() {
+  const byLabel = tokenByLabel;
+  const host = getLocalIpAddresses()[0] || '127.0.0.1';
+  const base = `http://${host}:${localNetworkPort}`;
+  const monitor = byLabel('Displays');
+  const operator = byLabel('Remote control');
+  return {
+    baseUrl: base,
+    port: localNetworkPort,
+    expiresAt: localAuth.describe().expiresAt,
+    displays: {
+      audience: `${base}/?output=audience&token=${encodeURIComponent(monitor)}`,
+      stage: `${base}/?output=stage&token=${encodeURIComponent(monitor)}`,
+      led: `${base}/?output=led&token=${encodeURIComponent(monitor)}`
+    },
+    remoteControl: `${base}/?output=audience&remote=1&token=${encodeURIComponent(operator)}`
+  };
+}
+
 function startLocalNetworkServer() {
   const CANDIDATE_PORTS = [8080, 8081, 8082, 8090];
   let portIdx = 0;
 
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     try {
       const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = parsedUrl.pathname;
+      const clientIp = (req.socket && req.socket.remoteAddress) || 'unknown';
 
       if (req.method === 'OPTIONS') {
         res.writeHead(204, {
@@ -162,6 +389,31 @@ function startLocalNetworkServer() {
         });
         res.end();
         return;
+      }
+
+      let apiAuth = { ok: false, role: 'monitor' };
+      if (pathname.startsWith('/api/')) {
+        if (!lanRateLimiter.take(clientIp)) {
+          sendJson(res, 429, { ok: false, error: 'Too many requests. Slow down and try again.' });
+          return;
+        }
+        // A display needs read access; changing the service needs operator.
+        const requiredRole = pathname === '/api/broadcast' ? 'operator' : 'monitor';
+        apiAuth = localAuth.verify(extractToken(req, parsedUrl), requiredRole);
+        if (!apiAuth.ok) {
+          sendJson(res, apiAuth.reason === 'insufficient-role' ? 403 : 401, {
+            ok: false,
+            error:
+              apiAuth.reason === 'insufficient-role'
+                ? 'This link is read-only. Use the remote-control link from Live Psalms to control the service.'
+                : 'Missing or expired display token. Open Settings -> OBS and network in Live Psalms and use the links shown there.'
+          });
+          return;
+        }
+        if (pathname === '/api/broadcast' && !broadcastRateLimiter.take(clientIp)) {
+          sendJson(res, 429, { ok: false, error: 'Too many control requests. Slow down.' });
+          return;
+        }
       }
 
       // SSE endpoint for real-time wireless network display sync (Stage tablets, Audience, LED walls, OBS)
@@ -174,64 +426,66 @@ function startLocalNetworkServer() {
           'Access-Control-Allow-Origin': '*'
         });
         if (res.socket) res.socket.setNoDelay(true);
-        sseClients.add(res);
-        // Immediately push all cached state payloads to newly connected wireless device
-        for (const payload of cachedBroadcastPayloads.values()) {
-          res.write(`data: ${JSON.stringify(payload)}\n\n`);
-        }
-        // Also ask the main console to emit a fresh initial state snapshot
+        const client = sseHub.addClient(res, { ip: clientIp, role: apiAuth.role });
+        // Replay the latest authoritative state so a display is correct before
+        // the next change arrives.
+        sseHub.replay(client);
+        // Also ask the main console to emit a fresh initial state snapshot.
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('broadcast-payload', {
             type: 'REQUEST_INITIAL_STATE',
             _msgId: `sse-init-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
           });
         }
-        const keepalive = setInterval(() => {
-          if (res.destroyed || res.writableEnded) {
-            clearInterval(keepalive);
-            sseClients.delete(res);
-            return;
-          }
-          try {
-            res.write(': keepalive\n\n');
-          } catch {
-            clearInterval(keepalive);
-            sseClients.delete(res);
-          }
-        }, 15000);
-        req.on('close', () => {
-          clearInterval(keepalive);
-          sseClients.delete(res);
-        });
+        req.on('close', () => sseHub.removeClient(client, 'request-close'));
         return;
       }
 
       // Wireless client -> Main console broadcast relay (e.g. REQUEST_INITIAL_STATE)
       if (pathname === '/api/broadcast' && req.method === 'POST') {
         let body = '';
+        let received = 0;
+        let rejected = false;
         req.on('data', chunk => {
-          if (body.length < 256 * 1024) body += chunk.toString('utf8');
+          if (rejected) return;
+          received += chunk.length;
+          if (received > MAX_BROADCAST_BODY_BYTES) {
+            rejected = true;
+            sendJson(res, 413, { ok: false, error: 'Broadcast payload too large.' });
+            req.destroy();
+            return;
+          }
+          body += chunk.toString('utf8');
         });
         req.on('end', () => {
+          if (rejected) return;
+          let payload;
           try {
-            const payload = JSON.parse(body);
-            if (payload && payload.type) {
-              if (payload.type !== 'REQUEST_INITIAL_STATE') {
-                broadcastToSseClients(payload);
-              }
-              const allWindows = [mainWindow, audienceWindow, stageWindow, ledWindow];
-              for (const win of allWindows) {
-                if (win && !win.isDestroyed()) {
-                  win.webContents.send('broadcast-payload', payload);
-                }
-              }
+            payload = JSON.parse(body);
+          } catch {
+            sendJson(res, 400, { ok: false, error: 'Invalid JSON body.' });
+            return;
+          }
+          if (!payload || typeof payload.type !== 'string' || !BROADCAST_MESSAGE_ROLES[payload.type]) {
+            sendJson(res, 400, { ok: false, error: 'Unknown broadcast message type.' });
+            return;
+          }
+          const required = BROADCAST_MESSAGE_ROLES[payload.type];
+          const auth = localAuth.verify(extractToken(req, parsedUrl), required);
+          if (!auth.ok) {
+            sendJson(res, 403, { ok: false, error: 'This token cannot send that command.' });
+            return;
+          }
+          if (payload.type !== 'REQUEST_INITIAL_STATE') {
+            broadcastToSseClients(payload);
+          }
+          const allWindows = [mainWindow, audienceWindow, stageWindow, ledWindow];
+          for (const win of allWindows) {
+            if (win && !win.isDestroyed()) {
+              win.webContents.send('broadcast-payload', payload);
             }
-          } catch {}
-          res.writeHead(200, {
-            'Content-Type': 'application/json',
-            'Access-Control-Allow-Origin': '*'
-          });
-          res.end('{"ok":true}');
+          }
+          sendJson(res, 200, { ok: true });
         });
         return;
       }
@@ -253,9 +507,73 @@ function startLocalNetworkServer() {
         return;
       }
 
+      if (pathname === '/api/obs/connect' && req.method === 'POST') {
+        if (!ensureRole(req, res, parsedUrl, 'operator')) return;
+        readJsonBody(req, res, 16 * 1024, async (_err, data = {}) => {
+          if (!obsService) {
+            sendJson(res, 503, { connected: false, error: 'OBS bridge is not available.' });
+            return;
+          }
+          const url = typeof data.url === 'string' && data.url ? data.url : 'ws://127.0.0.1:4455';
+          const password = typeof data.password === 'string' ? data.password : '';
+          try {
+            const result = await obsService.connect({ url, password, persist: true });
+            sendJson(res, 200, result);
+          } catch (error) {
+            sendJson(res, 200, { connected: false, error: error.message });
+          }
+        });
+        return;
+      }
+
+      if (pathname === '/api/obs/disconnect' && req.method === 'POST') {
+        if (!ensureRole(req, res, parsedUrl, 'operator')) return;
+        if (obsService) await obsService.disconnect();
+        sendJson(res, 200, { connected: false });
+        return;
+      }
+
+      if (pathname === '/api/obs/sync' && req.method === 'POST') {
+        if (!ensureRole(req, res, parsedUrl, 'operator')) return;
+        readJsonBody(req, res, MAX_BROADCAST_BODY_BYTES, async (_err, data = {}) => {
+          const dir = writeObsDirectFiles(data);
+          if (!obsService) {
+            sendJson(res, 200, { ok: true, dir, obsConnected: false });
+            return;
+          }
+          try {
+            const result = await obsService.push(data);
+            sendJson(res, 200, { ok: true, dir, obsConnected: result.connected });
+          } catch (error) {
+            sendJson(res, 200, { ok: false, dir, obsConnected: false, error: error.message });
+          }
+        });
+        return;
+      }
+
+      if (pathname === '/api/obs/info' && req.method === 'GET') {
+        if (!ensureRole(req, res, parsedUrl, 'monitor')) return;
+        sendJson(res, 200, {
+          obsOutputDir: getObsOutputDir(),
+          networkIps: getLocalIpAddresses(),
+          obsConnected: Boolean(obsService && obsService.status().connected),
+          obsState: obsService ? obsService.status().state : 'unavailable',
+          obsError: obsService ? obsService.status().error || null : null
+        });
+        return;
+      }
+
       const distDir = path.join(__dirname, '../dist');
       const safeRel = pathname.replace(/^\/+/, '');
-      let filePath = path.join(distDir, safeRel);
+      let filePath = path.resolve(distDir, safeRel);
+      // Refuse anything that resolves outside dist (encoded dot segments,
+      // symlinks in a tampered install, platform separators in the path).
+      const relativeToDist = path.relative(distDir, filePath);
+      if (relativeToDist.startsWith('..') || path.isAbsolute(relativeToDist)) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Not found');
+        return;
+      }
 
       if (pathname === '/' || pathname.startsWith('/output')) {
         filePath = path.join(distDir, 'index.html');
@@ -304,8 +622,12 @@ function startLocalNetworkServer() {
         });
       });
     } catch (e) {
-      res.writeHead(500);
-      res.end('Error');
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Error');
+      } else if (!res.writableEnded) {
+        res.end();
+      }
     }
   });
 
@@ -339,6 +661,42 @@ function loadAppOutputUrl(win, outputQuery) {
   }
 }
 
+/** Same-origin check for our own app documents. */
+function isAppUrl(rawUrl) {
+  try {
+    const url = new URL(rawUrl);
+    if (url.protocol === 'file:') {
+      const distDir = path.join(__dirname, '..', 'dist');
+      const relative = path.relative(distDir, fileURLToPath(url));
+      return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+    }
+    if (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1')) {
+      return url.port === '3000';
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Browser sources are rendered in <webview>.  Strip any node/preload access
+ * they might ask for and restrict them to http(s), so a scene URL cannot turn
+ * into a filesystem reader.
+ */
+function guardWebviewAttach(win) {
+  win.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    delete webPreferences.preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+    webPreferences.webSecurity = true;
+    if (!/^https?:\/\//i.test(params.src || '')) {
+      event.preventDefault();
+    }
+  });
+}
+
 function createMainWindow() {
   isStreamingActive = false;
   allowWindowClose = false;
@@ -351,9 +709,14 @@ function createMainWindow() {
     icon: getIconPath(),
     autoHideMenuBar: true,
     webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false,
-      webSecurity: false,
+      preload: path.join(__dirname, 'preload.cjs'),
+      // The renderer is sandboxed and isolated; everything privileged goes
+      // through the allow-listed IPC surface in electron/preload.cjs.
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
       webviewTag: true,
       // The scene canvas is composed in a window; pausing it when occluded
       // would freeze the stream.
@@ -365,21 +728,22 @@ function createMainWindow() {
   mainWindow.setMenuBarVisibility(false);
   mainWindow.setMenu(null);
 
-  mainWindow.webContents.setWindowOpenHandler(() => ({
-    action: 'allow',
-    overrideBrowserWindowOptions: {
-      frame: false,
-      autoHideMenuBar: true,
-      fullscreen: true,
-      webPreferences: {
-        nodeIntegration: true,
-        contextIsolation: false,
-        webSecurity: false,
-      webviewTag: true,
-        backgroundThrottling: false
-      }
+  // Output windows are created through IPC, never through window.open().
+  // Anything else that tries to open a window is a navigation attempt: send
+  // real web links to the OS browser and refuse everything else.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      void shell.openExternal(url).catch(() => {});
     }
-  }));
+    return { action: 'deny' };
+  });
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!isAppUrl(url)) {
+      event.preventDefault();
+      if (/^https?:\/\//i.test(url)) void shell.openExternal(url).catch(() => {});
+    }
+  });
+  guardWebviewAttach(mainWindow);
 
   loadAppOutputUrl(mainWindow, null);
 
@@ -534,9 +898,12 @@ function createOutputDisplayWindow({ existingWin, outputType, title, bgColor, ex
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false,
-      webSecurity: false,
+      preload: path.join(__dirname, 'preload.cjs'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
       webviewTag: true,
       // The scene canvas is composed in a window; pausing it when occluded
       // would freeze the stream.
@@ -563,31 +930,65 @@ function createOutputDisplayWindow({ existingWin, outputType, title, bgColor, ex
 }
 
 // IPC Listener to query connected physical screens & network IPs
-ipcMain.handle('get-connected-displays', async () => {
+registerHandle('get-connected-displays', async () => {
   return getConnectedDisplaysList();
 });
 
-ipcMain.handle('get-network-ip', () => {
+registerHandle('get-network-ip', () => {
   return getLocalIpAddresses();
 });
 
-ipcMain.handle('get-network-port', () => {
+registerHandle('get-network-port', () => {
   return localNetworkPort;
 });
 
-ipcMain.handle('get-window-status', () => ({
+registerHandle('get-pairing-info', () => getPairingInfo());
+
+registerHandle('regenerate-pairing-tokens', () => {
+  localAuth.rotate();
+  return getPairingInfo();
+});
+
+registerHandle('get-obs-status', () =>
+  obsService ? obsService.status() : { connected: false, state: 'unavailable' }
+);
+
+registerHandle('obs-connect', async (_event, options = {}) => {
+  if (!obsService) return { connected: false, error: 'OBS bridge is not available.' };
+  const url = typeof options.url === 'string' && options.url ? options.url : 'ws://127.0.0.1:4455';
+  const password = typeof options.password === 'string' ? options.password : '';
+  return obsService.connect({ url, password, persist: true });
+});
+
+registerHandle('obs-disconnect', async () => {
+  if (!obsService) return { connected: false };
+  return obsService.disconnect();
+});
+
+registerHandle('obs-sync', async (_event, data = {}) => {
+  writeObsDirectFiles(data);
+  if (!obsService) return { ok: true, obsConnected: false };
+  try {
+    const result = await obsService.push(data);
+    return { ok: true, obsConnected: result.connected };
+  } catch (error) {
+    return { ok: false, error: error.message, obsConnected: false };
+  }
+});
+
+registerHandle('get-window-status', () => ({
   audience: !!(audienceWindow && !audienceWindow.isDestroyed()),
   stage: !!(stageWindow && !stageWindow.isDestroyed()),
   led: !!(ledWindow && !ledWindow.isDestroyed())
 }));
 
 // Renderer tells us when a live stream is on air so window close can warn.
-ipcMain.on('streaming-state', (_event, active) => {
+registerOn('streaming-state', (_event, active) => {
   isStreamingActive = Boolean(active);
 });
 
 // Relay broadcast payloads across all open Electron windows + SSE network clients
-ipcMain.on('broadcast-payload', (event, payload) => {
+registerOn('broadcast-payload', (event, payload) => {
   broadcastToSseClients(payload);
   const allWindows = [mainWindow, audienceWindow, stageWindow, ledWindow];
   for (const win of allWindows) {
@@ -598,7 +999,7 @@ ipcMain.on('broadcast-payload', (event, payload) => {
 });
 
 // IPC Listeners to launch or close secondary & tertiary display windows
-ipcMain.on('open-audience-window', (_event, opts) => {
+registerOn('open-audience-window', (_event, opts) => {
   audienceWindow = createOutputDisplayWindow({
     existingWin: audienceWindow,
     outputType: 'audience',
@@ -610,14 +1011,14 @@ ipcMain.on('open-audience-window', (_event, opts) => {
   audienceWindow.once('closed', () => { audienceWindow = null; });
 });
 
-ipcMain.on('close-audience-window', () => {
+registerOn('close-audience-window', () => {
   if (audienceWindow && !audienceWindow.isDestroyed()) {
     audienceWindow.close();
   }
   audienceWindow = null;
 });
 
-ipcMain.on('open-stage-window', (_event, opts) => {
+registerOn('open-stage-window', (_event, opts) => {
   stageWindow = createOutputDisplayWindow({
     existingWin: stageWindow,
     outputType: 'stage',
@@ -629,14 +1030,14 @@ ipcMain.on('open-stage-window', (_event, opts) => {
   stageWindow.once('closed', () => { stageWindow = null; });
 });
 
-ipcMain.on('close-stage-window', () => {
+registerOn('close-stage-window', () => {
   if (stageWindow && !stageWindow.isDestroyed()) {
     stageWindow.close();
   }
   stageWindow = null;
 });
 
-ipcMain.on('open-led-window', (_event, opts) => {
+registerOn('open-led-window', (_event, opts) => {
   ledWindow = createOutputDisplayWindow({
     existingWin: ledWindow,
     outputType: 'led',
@@ -648,7 +1049,7 @@ ipcMain.on('open-led-window', (_event, opts) => {
   ledWindow.once('closed', () => { ledWindow = null; });
 });
 
-ipcMain.on('move-output-window', (_event, { outputType, displayId }) => {
+registerOn('move-output-window', (_event, { outputType, displayId }) => {
   const winMap = { audience: audienceWindow, stage: stageWindow, led: ledWindow };
   const extIdxMap = { audience: 0, stage: 1, led: 2 };
   const win = winMap[outputType];
@@ -658,7 +1059,7 @@ ipcMain.on('move-output-window', (_event, { outputType, displayId }) => {
   }
 });
 
-ipcMain.on('close-led-window', () => {
+registerOn('close-led-window', () => {
   if (ledWindow && !ledWindow.isDestroyed()) {
     ledWindow.close();
   }
@@ -666,7 +1067,7 @@ ipcMain.on('close-led-window', () => {
 });
 
 // Direct OBS File Feed IPC Handlers
-ipcMain.handle('get-obs-output-dir', () => {
+registerHandle('get-obs-output-dir', () => {
   const dir = getObsOutputDir();
   if (!fs.existsSync(dir)) {
     try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {}
@@ -674,7 +1075,7 @@ ipcMain.handle('get-obs-output-dir', () => {
   return dir;
 });
 
-ipcMain.on('write-obs-files', (_event, data) => {
+registerOn('write-obs-files', (_event, data) => {
   writeObsDirectFiles(data);
 });
 
@@ -726,17 +1127,21 @@ function findFfmpegInTree(root, depth) {
 }
 
 function findFfmpegOnPath() {
-  try {
-    const finder = process.platform === 'win32' ? 'where.exe' : 'which';
-    const output = execFileSync(finder, ['ffmpeg'], { encoding: 'utf8', timeout: 5000, windowsHide: true });
-    const first = output
-      .split(/\r?\n/)
-      .map(line => line.trim())
-      .find(Boolean);
-    return first && fs.existsSync(first) ? first : null;
-  } catch {
-    return null;
+  // Scanning PATH is a handful of stat() calls; spawning `where`/`which` used
+  // to block the main process for up to five seconds (and froze every window).
+  const names = process.platform === 'win32' ? ['ffmpeg.exe', 'ffmpeg'] : ['ffmpeg'];
+  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+    if (!dir) continue;
+    for (const name of names) {
+      const candidate = path.join(dir, name);
+      try {
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+      } catch {
+        /* unreadable PATH entry */
+      }
+    }
   }
+  return null;
 }
 
 function ffmpegCandidates() {
@@ -817,11 +1222,11 @@ function probeFfmpeg() {
   });
 }
 
-ipcMain.handle('check-ffmpeg', () => probeFfmpeg());
+registerHandle('check-ffmpeg', () => probeFfmpeg());
 
 // Lets the operator point at ffmpeg.exe once, which also fixes a stale PATH.
   // Scene sources: enumerate screens and windows for display/window capture.
-  ipcMain.handle('get-desktop-sources', async (_event, kind) => {
+  registerHandle('get-desktop-sources', async (_event, kind) => {
     try {
       const isWayland =
         process.platform === 'linux' &&
@@ -855,7 +1260,7 @@ ipcMain.handle('check-ffmpeg', () => probeFfmpeg());
       return { error: error instanceof Error ? error.message : String(error) };
     }
   });
-ipcMain.handle('test-stream-target', async (_event, { url }) => {
+registerHandle('test-stream-target', async (_event, { url }) => {
   const ffmpegPath = resolveFfmpegBinary();
   if (!ffmpegPath) return { ok: false, error: 'ffmpeg was not found.' };
   if (!url || typeof url !== 'string') return { ok: false, error: 'No stream URL.' };
@@ -879,7 +1284,7 @@ ipcMain.handle('test-stream-target', async (_event, { url }) => {
     });
   });
 });
-ipcMain.handle('browse-lut', async () => {
+registerHandle('browse-lut', async () => {
   const result = await dialog.showOpenDialog({
     title: 'Choose a 3D LUT',
     properties: ['openFile'],
@@ -888,7 +1293,7 @@ ipcMain.handle('browse-lut', async () => {
   if (result.canceled || result.filePaths.length === 0) return null;
   return result.filePaths[0];
 });
-ipcMain.handle('browse-ffmpeg', async () => {
+registerHandle('browse-ffmpeg', async () => {
   const options = {
     title: 'Locate ffmpeg',
     properties: ['openFile'],
@@ -1002,23 +1407,18 @@ function attachStreamLogging() {
 }
 
 /** Scene frames arrive from the renderer as WebM chunks. */
-ipcMain.on('stream-data', (_event, chunk) => {
-  const process = activeStreamProcess;
-  if (!process || !process.stdin) return;
-  if (process.stdin.destroyed || process.stdin.writableEnded || !process.stdin.writable) return;
-  try {
-    process.stdin.write(Buffer.from(chunk));
-  } catch {
-    /* the encoder has already gone away */
-  }
+registerOn('stream-data', (_event, chunk) => {
+  writeEncoderChunk(activeStreamProcess, chunk, { kind: 'stream', hardLimitBytes: 8 * 1024 * 1024 });
 });
 
 /** WebCodecs engine: encoded H.264 and AAC arrive as separate live streams. */
-ipcMain.on('stream-video-chunk', (_event, bytes, isKey) => {
+registerOn('stream-video-chunk', (_event, bytes, isKey) => {
   const response = webcodecsOutput?.videoRes;
   if (!response || response.writableEnded) return;
-  // Under backpressure keep only keyframes; they carry the sequence headers.
-  if (!isKey && response.writableLength > 4 * 1024 * 1024) return;
+  // The renderer already bounds its encoder queue; this is the last-resort
+  // guard on the socket side.  Keyframes are kept because dropping one would
+  // make the receiver wait for the next IDR anyway.
+  if (!isKey && response.writableLength > 2 * 1024 * 1024) return;
   try {
     response.write(Buffer.from(bytes));
   } catch {
@@ -1026,9 +1426,10 @@ ipcMain.on('stream-video-chunk', (_event, bytes, isKey) => {
   }
 });
 
-ipcMain.on('stream-audio-chunk', (_event, bytes) => {
+registerOn('stream-audio-chunk', (_event, bytes) => {
   const response = webcodecsOutput?.audioRes;
   if (!response || response.writableEnded) return;
+  if (response.writableLength > 512 * 1024) return;
   try {
     response.write(Buffer.from(bytes));
   } catch {
@@ -1057,42 +1458,39 @@ function getStreamCaptureRegion() {
 
 // A hardware encoder can be listed by ffmpeg yet fail to initialise when the
 // machine has no matching GPU, so prove it works with a tiny encode first.
+// The probe is asynchronous: running it synchronously blocked the main process
+// (and therefore every window) for up to 15 seconds per candidate.
+const encoderProbeCache = new Map();
+
 function encoderUsable(ffmpegPath, encoder) {
-  if (!encoder || encoder === 'libx264') return true;
-  try {
-    execFileSync(
-      ffmpegPath,
-      ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=320x240:r=10',
-        '-t', '0.3', '-c:v', encoder, '-f', 'null', '-'],
-      { timeout: 15000, windowsHide: true, stdio: 'ignore' }
-    );
-    return true;
-  } catch {
-    return false;
-  }
+  if (!encoder || encoder === 'libx264') return Promise.resolve(true);
+  const key = `${ffmpegPath}|${encoder}`;
+  const cached = encoderProbeCache.get(key);
+  if (cached && Date.now() - cached.at < 5 * 60_000) return Promise.resolve(cached.usable);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (usable) => {
+      if (settled) return;
+      settled = true;
+      encoderProbeCache.set(key, { usable, at: Date.now() });
+      resolve(usable);
+    };
+    try {
+      const child = execFile(
+        ffmpegPath,
+        ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=320x240:r=10',
+          '-t', '0.3', '-c:v', encoder, '-f', 'null', '-'],
+        { timeout: 8000, windowsHide: true },
+        (error) => finish(!error)
+      );
+      child.on('error', () => finish(false));
+    } catch {
+      finish(false);
+    }
+  });
 }
 
-// Encoder-specific arguments. NVENC/QSV/AMF are hardware H.264 encoders.
-function videoCodecArgs(encoder, bitrate, fps) {
-  const rate = `${bitrate}k`;
-  switch (String(encoder || '').toLowerCase()) {
-    case 'h264_nvenc':
-      return ['-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'll', '-rc', 'cbr', '-profile:v', 'high', '-b:v', rate,
-        '-maxrate', rate, '-bufsize', rate, '-pix_fmt', 'yuv420p', '-g', String(fps * 2), '-r', String(fps)];
-    case 'h264_qsv':
-      return ['-c:v', 'h264_qsv', '-preset', 'veryfast', '-profile:v', 'high', '-b:v', rate, '-maxrate', rate,
-        '-bufsize', rate, '-pix_fmt', 'nv12', '-g', String(fps * 2), '-r', String(fps)];
-    case 'h264_amf':
-      return ['-c:v', 'h264_amf', '-quality', 'speed', '-rc', 'cbr', '-profile:v', 'high', '-b:v', rate, '-maxrate', rate,
-        '-bufsize', rate, '-pix_fmt', 'yuv420p', '-g', String(fps * 2), '-r', String(fps)];
-    case 'libx264':
-    default:
-      return ['-c:v', 'libx264', '-preset', 'veryfast', '-threads', '0', '-profile:v', 'high',
-        '-b:v', rate, '-minrate', rate, '-maxrate', rate, '-bufsize', rate,
-        '-x264-params', 'nal-hrd=cbr:force-cfr=1:filler=1:sliced-threads=0', '-pix_fmt', 'yuv420p', '-g', String(fps * 2), '-r', String(fps)];
-  }
-}
-/** Parses structured JSON telemetry lines emitted on stdout by native/live_psalms_engine.c */
 function attachNativeEngineLogging() {
   const proc = activeStreamProcess;
   if (!proc) return;
@@ -1146,10 +1544,63 @@ function attachNativeEngineLogging() {
   });
 }
 
-ipcMain.handle('start-stream', async (_event, { rtmpUrl, resolution = '1920x1080', fps = 30, bitrate = 4500, audio = {}, mode, lut = '', encoder = 'libx264', codec = 'vp8', reencode = false, hardwareEncoder = 'auto', useMediaPipe = false, hasVideo = true, hasAudio = true }) => {
+/**
+ * Bounded writer for encoder stdin.
+ *
+ * The renderer already applies backpressure in the WebCodecs path, but the
+ * MediaRecorder path sends arbitrary chunks over IPC.  If the encoder stalls
+ * (slow disk, congested network) `stdin.write()` would buffer without limit in
+ * the main process.  This keeps a hard ceiling and reports the loss instead of
+ * growing until the app is killed.
+ */
+const encoderPumpStats = new WeakMap();
+
+function writeEncoderChunk(proc, chunk, { kind, hardLimitBytes, onOverflow }) {
+  if (!proc || !proc.stdin || proc.stdin.destroyed || proc.stdin.writableEnded || !proc.stdin.writable) {
+    return false;
+  }
+  let stats = encoderPumpStats.get(proc);
+  if (!stats) {
+    stats = { droppedBytes: 0, warnedAt: 0, overflowed: false };
+    encoderPumpStats.set(proc, stats);
+  }
+  const backlog = proc.stdin.writableLength;
+  if (backlog > hardLimitBytes) {
+    stats.droppedBytes += Buffer.byteLength(chunk);
+    stats.overflowed = true;
+    if (Date.now() - stats.warnedAt > 5000) {
+      stats.warnedAt = Date.now();
+      const message =
+        `${kind} encoder is behind (${Math.round(backlog / 1024)} KiB queued); ` +
+        `dropping input to protect memory (${Math.round(stats.droppedBytes / 1024)} KiB dropped).`;
+      console.warn(`[${kind}] ${message}`);
+      if (kind === 'stream') sendStreamEvent('stream-log', message);
+      if (onOverflow) onOverflow(stats);
+    }
+    return false;
+  }
+  try {
+    return proc.stdin.write(Buffer.from(chunk));
+  } catch {
+    return false;
+  }
+}
+
+registerHandle('start-stream', async (_event, { rtmpUrl, resolution = '1920x1080', fps = 30, bitrate = 4500, audio = {}, mode, lut = '', encoder = 'libx264', codec = 'vp8', reencode = false, hardwareEncoder = 'auto', useMediaPipe = false, hasVideo = true, hasAudio = true }) => {
   if (activeStreamProcess) {
     return { success: false, error: 'A stream is already running.' };
   }
+
+  // Validate before touching a process so an impossible request is reported
+  // instead of being silently clamped to different settings.
+  const normalized = normalizeStreamSettings({ resolution, fps, bitrate });
+  if (!normalized.ok) {
+    return { success: false, error: normalized.error };
+  }
+  resolution = normalized.settings.resolution;
+  fps = normalized.settings.fps;
+  bitrate = normalized.settings.bitrateKbps;
+
   try {
     const nativeBin = getNativeEnginePath();
     const ffmpegPath = resolveFfmpegBinary();
@@ -1181,10 +1632,8 @@ ipcMain.handle('start-stream', async (_event, { rtmpUrl, resolution = '1920x1080
       if (!ffmpegPath) {
         return { success: false, error: 'ffmpeg was not found. Use Locate ffmpeg in stream setup.' };
       }
-        const [w, h] = String(resolution).split('x');
-        const vfScale = w && h
-          ? `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,fps=${fps}`
-          : `fps=${fps}`;
+        const [w, h] = resolution.split('x').map(Number);
+        const vfScale = scaleFilter(w, h, fps);
 
         let args;
         if (useMediaPipe) {
@@ -1322,12 +1771,19 @@ ipcMain.handle('start-stream', async (_event, { rtmpUrl, resolution = '1920x1080
       const audioArgs = delayMs > 0 ? ['-af', `adelay=${delayMs}|${delayMs}`] : [];
       // Pick the fastest encoder that actually initialises: hardware keeps the
       // CPU free and still honours CBR, which is what OBS relies on.
-      const hardwareCandidates = ['h264_qsv', 'h264_nvenc', 'h264_amf'];
+      const hardwareCandidates = ['h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_vaapi'];
       let effectiveEncoder = 'libx264';
-      if (String(hardwareEncoder) !== 'auto' && encoderUsable(ffmpegPath, hardwareEncoder)) {
-        effectiveEncoder = hardwareEncoder;
-      } else if (String(hardwareEncoder) === 'auto') {
-        effectiveEncoder = hardwareCandidates.find((name) => encoderUsable(ffmpegPath, name)) || 'libx264';
+      if (String(hardwareEncoder) !== 'auto') {
+        if (await encoderUsable(ffmpegPath, hardwareEncoder)) {
+          effectiveEncoder = hardwareEncoder;
+        }
+      } else {
+        for (const candidate of hardwareCandidates) {
+          if (await encoderUsable(ffmpegPath, candidate)) {
+            effectiveEncoder = candidate;
+            break;
+          }
+        }
       }
       if (reencode && effectiveEncoder === 'libx264' && String(hardwareEncoder) !== 'auto') {
         sendStreamEvent('stream-log', `${hardwareEncoder} could not start; using x264.`);
@@ -1371,14 +1827,7 @@ ipcMain.handle('start-stream', async (_event, { rtmpUrl, resolution = '1920x1080
       };
     }
 
-    const [targetWidth, targetHeight] = String(resolution)
-      .split('x')
-      .map((value) => Number(value) || 0);
-    const scaleFilter =
-      targetWidth && targetHeight
-        ? `scale=${targetWidth}:${targetHeight}:force_original_aspect_ratio=decrease,` +
-          `pad=${targetWidth}:${targetHeight}:(ow-iw)/2:(oh-ih)/2:color=black`
-        : null;
+    const [targetWidth, targetHeight] = resolution.split('x').map((value) => Number(value) || 0);
 
     const screenInputArgs = [];
     if (process.platform === 'win32') {
@@ -1407,7 +1856,7 @@ ipcMain.handle('start-stream', async (_event, { rtmpUrl, resolution = '1920x1080
       ...screenInputArgs,
       ...audioInputArgs,
       ...(audioFilter ? ['-af', audioFilter] : []),
-      ...(scaleFilter ? ['-vf', scaleFilter] : []),
+      '-vf', scaleFilter(targetWidth, targetHeight, fps),
       '-c:v', 'libx264',
       '-preset', 'veryfast',
       '-tune', 'zerolatency',
@@ -1443,9 +1892,9 @@ ipcMain.handle('start-stream', async (_event, { rtmpUrl, resolution = '1920x1080
 });
 
 
-ipcMain.handle('stop-stream', async () => {
+registerHandle('stop-stream', async () => {
   isStreamingActive = false;
-  stopActiveStream();
+  await stopActiveStream();
   return { success: true };
 });
 
@@ -1458,11 +1907,24 @@ function getDefaultRecordingDir() {
   }
 }
 
-ipcMain.handle('get-default-recording-dir', () => {
+registerHandle('get-default-recording-dir', () => {
   return getDefaultRecordingDir();
 });
 
-ipcMain.handle('detect-encoders', async () => {
+registerHandle('probe-encoder', async (_event, { encoder = 'libx264' } = {}) => {
+  const ffmpegPath = resolveFfmpegBinary() || 'ffmpeg';
+  const result = await runNativeEngine(['--probe-encoder', ffmpegPath, String(encoder)], 8000);
+  if (result && typeof result.available === 'boolean') return result;
+  const usable = await encoderUsable(ffmpegPath, encoder);
+  return {
+    encoder,
+    available: usable,
+    hardware: !['libx264', 'libx265', 'aac'].includes(encoder),
+    reason: usable ? 'Encoder initialised successfully.' : 'The encoder could not be initialised.'
+  };
+});
+
+registerHandle('detect-encoders', async () => {
   const ffmpegPath = resolveFfmpegBinary() || 'ffmpeg';
   const cRes = await runNativeEngine(['--detect-encoders', ffmpegPath], 12000);
   if (cRes && Array.isArray(cRes.encoders) && cRes.encoders.length > 0) {
@@ -1483,7 +1945,7 @@ ipcMain.handle('detect-encoders', async () => {
   });
 });
 
-ipcMain.handle('get-system-stats', () => {
+registerHandle('get-system-stats', () => {
   const mem = process.memoryUsage();
   const totalMemMb = Math.round(os.totalmem() / (1024 * 1024));
   const freeMemMb = Math.round(os.freemem() / (1024 * 1024));
@@ -1497,7 +1959,7 @@ ipcMain.handle('get-system-stats', () => {
   };
 });
 
-ipcMain.handle('test-rtmp-connection', async (_event, { rtmpUrl }) => {
+registerHandle('test-rtmp-connection', async (_event, { rtmpUrl }) => {
   if (!rtmpUrl) {
     return { success: false, error: 'Missing server URL or stream key.' };
   }
@@ -1542,7 +2004,7 @@ ipcMain.handle('test-rtmp-connection', async (_event, { rtmpUrl }) => {
   });
 });
 
-ipcMain.handle('start-recording', async (_event, { recordingDir, format = 'mp4', resolution = '1920x1080', fps = 30, bitrate = 6000, audioBitrate = 192 }) => {
+registerHandle('start-recording', async (_event, { recordingDir, format = 'mp4', resolution = '1920x1080', fps = 30, bitrate = 6000, audioBitrate = 192 }) => {
   if (activeRecordProcess) {
     return { success: false, error: 'A recording is already running.' };
   }
@@ -1551,6 +2013,13 @@ ipcMain.handle('start-recording', async (_event, { recordingDir, format = 'mp4',
     if (!fs.existsSync(targetDir)) {
       fs.mkdirSync(targetDir, { recursive: true });
     }
+    const recordingSettings = normalizeStreamSettings({ resolution, fps, bitrate });
+    if (!recordingSettings.ok) {
+      return { success: false, error: recordingSettings.error };
+    }
+    resolution = recordingSettings.settings.resolution;
+    fps = recordingSettings.settings.fps;
+    bitrate = recordingSettings.settings.bitrateKbps;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const ext = ['mp4', 'mkv', 'flv'].includes(format) ? format : 'mp4';
     const filePath = path.join(targetDir, `LivePsalms_${stamp}.${ext}`);
@@ -1569,10 +2038,8 @@ ipcMain.handle('start-recording', async (_event, { recordingDir, format = 'mp4',
         ext
       ], { windowsHide: true });
     } else {
-      const [w, h] = String(resolution).split('x');
-      const vfScale = w && h
-        ? `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,fps=${fps}`
-        : `fps=${fps}`;
+      const [w, h] = resolution.split('x').map(Number);
+      const vfScale = scaleFilter(w, h, fps);
 
       const args = [
         '-fflags', '+genpts',
@@ -1594,11 +2061,47 @@ ipcMain.handle('start-recording', async (_event, { recordingDir, format = 'mp4',
 
       activeRecordProcess = spawn(ffmpegPath, args, { windowsHide: true });
     }
+    // The native recorder writes JSON telemetry to stdout.  Nobody consumed it
+    // before, so the 64 KiB pipe eventually filled and the engine blocked on
+    // its own logging — the recording appeared to freeze after a few minutes.
+    let recordingStdout = '';
+    let recordingErrorTail = '';
+    activeRecordProcess.stdout?.on('data', (chunk) => {
+      recordingStdout += chunk.toString();
+      const lines = recordingStdout.split(/\r?\n/);
+      recordingStdout = lines.pop() || '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const event = JSON.parse(trimmed);
+          if (event.event === 'state' && event.state === 'error') {
+            recordingErrorTail = String(event.error || recordingErrorTail).slice(-2000);
+          }
+        } catch {
+          /* ffmpeg fallback writes plain text, or a partial line */
+        }
+      }
+    });
+    activeRecordProcess.stderr?.on('data', (chunk) => {
+      recordingErrorTail = (recordingErrorTail + chunk.toString()).slice(-2000);
+    });
     activeRecordProcess.stdin.on('error', () => {});
-    activeRecordProcess.on('close', () => {
+    activeRecordProcess.on('close', (code) => {
       activeRecordProcess = null;
+      const failed = typeof code === 'number' && code !== 0;
+      if (failed) {
+        const lastLine = recordingErrorTail.trim().split(/\r?\n/).pop();
+        console.warn(`[recording] encoder exited with code ${code}${lastLine ? `: ${lastLine}` : ''}`);
+      }
       if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('recording-ended', { filePath });
+        mainWindow.webContents.send('recording-ended', {
+          filePath,
+          code,
+          error: failed
+            ? recordingErrorTail.trim().split(/\r?\n/).pop() || `Encoder exited with code ${code}`
+            : undefined
+        });
       }
     });
     return { success: true, filePath, engine: nativeBin ? 'live_psalms_engine.c' : 'ffmpeg' };
@@ -1608,27 +2111,72 @@ ipcMain.handle('start-recording', async (_event, { recordingDir, format = 'mp4',
   }
 });
 
-ipcMain.on('recording-data', (_event, chunk) => {
-  if (activeRecordProcess && activeRecordProcess.stdin && !activeRecordProcess.stdin.destroyed && activeRecordProcess.stdin.writable) {
-    try {
-      activeRecordProcess.stdin.write(Buffer.from(chunk));
-    } catch (e) {}
-  }
+registerOn('recording-data', (_event, chunk) => {
+  writeEncoderChunk(activeRecordProcess, chunk, {
+    kind: 'recording',
+    hardLimitBytes: 16 * 1024 * 1024,
+    onOverflow: () => {
+      // A recording that silently loses media is worse than a stopped one:
+      // stop and tell the operator where the partial file is.
+      if (activeRecordProcess) {
+        const proc = activeRecordProcess;
+        try {
+          proc.stdin?.end();
+        } catch {
+          /* already closed */
+        }
+        setTimeout(() => {
+          try {
+            proc.kill('SIGINT');
+          } catch {
+            /* already gone */
+          }
+        }, 500);
+      }
+    }
+  });
 });
 
-ipcMain.handle('stop-recording', async () => {
-  if (activeRecordProcess) {
+registerHandle('stop-recording', async () => {
+  const proc = activeRecordProcess;
+  activeRecordProcess = null;
+  if (!proc) return { success: true };
+
+  await new Promise((resolve) => {
+    let settled = false;
+    let sigintTimer = null;
+    let killTimer = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(sigintTimer);
+      clearTimeout(killTimer);
+      resolve();
+    };
+    proc.once('close', finish);
+    proc.once('exit', finish);
     try {
-      if (activeRecordProcess.stdin && !activeRecordProcess.stdin.destroyed) {
-        activeRecordProcess.stdin.end();
+      proc.stdin?.end();
+    } catch {
+      /* already closed */
+    }
+    // Let the muxer finish the file (moov/trailer) before interrupting it.
+    sigintTimer = setTimeout(() => {
+      try {
+        proc.kill('SIGINT');
+      } catch {
+        /* already gone */
       }
-    } catch (e) {}
-    const proc = activeRecordProcess;
-    activeRecordProcess = null;
-    setTimeout(() => {
-      try { proc.kill('SIGINT'); } catch (e) {}
-    }, 800);
-  }
+    }, 1200);
+    killTimer = setTimeout(() => {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        /* already gone */
+      }
+      setTimeout(finish, 1000);
+    }, 8000);
+  });
   return { success: true };
 });
 
@@ -1665,9 +2213,13 @@ function runNativeEngine(args = [], timeoutMs = 4000) {
     const bin = getNativeEnginePath();
     if (!bin) return resolve(null);
     execFile(bin, args, { timeout: timeoutMs }, (err, stdout = '') => {
-      if (err || !stdout.trim()) return resolve(null);
+      // --probe-encoder exits non-zero when an encoder is unavailable while
+      // still printing a valid JSON explanation; do not discard it.
+      const output = stdout.trim();
+      if (!output) return resolve(null);
+      if (err && err.killed) return resolve(null);
       try {
-        resolve(JSON.parse(stdout.trim()));
+        resolve(JSON.parse(output));
       } catch {
         resolve(null);
       }
@@ -1675,7 +2227,7 @@ function runNativeEngine(args = [], timeoutMs = 4000) {
   });
 }
 
-ipcMain.handle('get-native-engine-status', async () => {
+registerHandle('get-native-engine-status', async () => {
   const res = await runNativeEngine(['--status'], 2500);
   if (res && res.available) return res;
   return { available: false, engine: 'ffmpeg-fallback' };
@@ -1773,7 +2325,7 @@ function startNdiReceiver(key, sourceName) {
   });
 }
 
-ipcMain.handle('ndi-list-sources', async () => {
+registerHandle('ndi-list-sources', async () => {
   if (process.platform !== 'linux') {
     return { ok: false, available: false, error: 'NDI input is currently supported on the Linux build.' };
   }
@@ -1808,7 +2360,7 @@ ipcMain.handle('ndi-list-sources', async () => {
   });
 });
 
-ipcMain.handle('mjpeg-start', async (_event, payload) => {
+registerHandle('mjpeg-start', async (_event, payload) => {
   const key = payload?.key;
   const urls = Array.isArray(payload?.urls) ? payload.urls : [];
   if (!key || urls.length === 0) return { native: false };
@@ -1877,7 +2429,7 @@ ipcMain.handle('mjpeg-start', async (_event, payload) => {
   });
 });
 
-ipcMain.on('mjpeg-stop', (_event, payload) => {
+registerOn('mjpeg-stop', (_event, payload) => {
   const key = payload?.key;
   if (!key) return;
   const ndi = activeNdiReceivers.get(key);
@@ -1909,7 +2461,7 @@ app.on('before-quit', () => {
   activeNdiReceivers.clear();
 });
 
-ipcMain.handle('benchmark-native-engine', async (_event, opts) => {
+registerHandle('benchmark-native-engine', async (_event, opts) => {
   const w = String(opts?.width || 1920);
   const h = String(opts?.height || 1080);
   const f = String(opts?.frames || 60);
@@ -1918,7 +2470,7 @@ ipcMain.handle('benchmark-native-engine', async (_event, opts) => {
   return { ok: false, error: 'Native C engine binary not built (run: make -C native)' };
 });
 
-ipcMain.handle('get-native-media-devices', async () => {
+registerHandle('get-native-media-devices', async () => {
   const result = { video: [], audio: [] };
   try {
     const cDevices = await runNativeEngine(['--list-devices'], 2500);
@@ -1979,14 +2531,39 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   await getConnectedDisplaysList().catch(() => {});
   try {
-    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-      if (['media', 'mediaKeySystem', 'display-capture', 'audioCapture', 'videoCapture'].includes(permission)) {
-        callback(true);
-      } else {
-        callback(true);
+    // Permissions are granted only to our own app documents, and only for the
+    // capabilities a worship operator actually needs (camera, microphone,
+    // screen share).  The old handler returned true for everything from every
+    // origin, including browser sources loaded in a <webview>.
+    const allowedPermissions = new Set([
+      'media',
+      'mediaKeySystem',
+      'display-capture',
+      'audioCapture',
+      'videoCapture',
+      'fullscreen',
+      'notifications',
+      'clipboard-sanitized-write'
+    ]);
+    const isAppOrigin = (origin) => {
+      if (typeof origin !== 'string' || !origin) return false;
+      if (origin.startsWith('file://')) {
+        try {
+          return isAppUrl(origin.split('#')[0]);
+        } catch {
+          return false;
+        }
       }
+      return isAppUrl(origin.split('#')[0]);
+    };
+
+    session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+      const origin = details?.requestingUrl || webContents?.getURL?.() || '';
+      callback(isAppOrigin(origin) && allowedPermissions.has(permission));
     });
-    session.defaultSession.setPermissionCheckHandler(() => true);
+    session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
+      return isAppOrigin(requestingOrigin) && allowedPermissions.has(permission);
+    });
     if (typeof session.defaultSession.setDisplayMediaRequestHandler === 'function') {
       session.defaultSession.setDisplayMediaRequestHandler(
         (_request, callback) => {
@@ -2006,8 +2583,43 @@ app.whenReady().then(async () => {
       callback({ responseHeaders: headers });
     });
   } catch (e) {}
+
+  obsService = new ObsService({
+    configPath: path.join(app.getPath('userData'), 'obs-connection.json'),
+    overlayUrl: () => {
+      // A Browser source needs a LAN URL, not file://; the OBS output page
+      // reads the event stream and therefore needs the display token.
+      const token = tokenByLabel('Displays');
+      const host = getLocalIpAddresses()[0] || '127.0.0.1';
+      return `http://${host}:${localNetworkPort}/?output=obs&token=${encodeURIComponent(token)}`;
+    }
+  });
+
   createMainWindow();
   startLocalNetworkServer();
+  // Try OBS in the background, but only when something is listening on the
+  // OBS port.  Blindly connecting (the old behaviour) produced a reconnect
+  // loop and log noise on every machine without OBS.
+  setTimeout(() => {
+    const socket = net.connect({ port: 4455, host: '127.0.0.1' });
+    let settled = false;
+    const finish = (open) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      if (open) {
+        try {
+          obsService.autoConnect();
+        } catch {
+          /* OBS is optional */
+        }
+      }
+    };
+    socket.setTimeout(1200);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+  }, 1500);
 
   const broadcastDisplayChange = async () => {
     const list = await getConnectedDisplaysList();
@@ -2024,6 +2636,14 @@ app.whenReady().then(async () => {
       createMainWindow();
     }
   });
+});
+
+app.on('before-quit', () => {
+  try {
+    sseHub.stop();
+  } catch {
+    /* already stopped */
+  }
 });
 
 app.on('window-all-closed', () => {

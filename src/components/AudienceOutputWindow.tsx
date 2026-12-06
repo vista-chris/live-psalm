@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Slide, Theme, EmergencyState, TransitionSettings, AudienceAlert, AudienceViewMode } from '../types/presentation';
 import { BroadcastService, BroadcastPayload } from '../services/broadcast';
+import { runViewTransition, supportsViewTransitions } from '../services/transitions';
 import { StorageService } from '../services/storage';
 import { Flame, Megaphone, Bell } from 'lucide-react';
 import { SlideTextBands } from './SlideTextBands';
@@ -9,7 +10,6 @@ import { FullscreenVideoPlayer } from './FullscreenVideoPlayer';
 import { AudienceCameraLayer } from './AudienceCameraLayer';
 import { SceneCanvas } from '../scene/SceneCanvas';
 import { getActiveScene, useSceneLibrary } from '../scene/store';
-
 function isVideoUrl(url?: string | null, bgType?: Slide['backgroundType']): boolean {
   if (!url) return false;
   if (bgType === 'video') return true;
@@ -170,15 +170,24 @@ export const AudienceOutputWindow: React.FC = () => {
 
   const churchProfile = StorageService.getChurchProfile();
 
+  // The broadcast subscription is created once; keep the current transition
+  // settings in a ref so a slide change uses the latest type and duration.
+  const transitionRef = useRef(transition);
+  useEffect(() => {
+    transitionRef.current = transition;
+  }, [transition]);
+
   const applyLiveSlide = (slide: Slide | null) => {
-    setLiveSlide(slide);
-    if (slide && isVideoUrl(slide.backgroundUrl, slide.backgroundType) && !slide.content) {
-      setFullscreenVideoUrl(slide.backgroundUrl || null);
-      setIsVideoPlaying(true);
-    } else {
-      setFullscreenVideoUrl(null);
-      setIsVideoPlaying(false);
-    }
+    void runViewTransition(() => {
+      setLiveSlide(slide);
+      if (slide && isVideoUrl(slide.backgroundUrl, slide.backgroundType) && !slide.content) {
+        setFullscreenVideoUrl(slide.backgroundUrl || null);
+        setIsVideoPlaying(true);
+      } else {
+        setFullscreenVideoUrl(null);
+        setIsVideoPlaying(false);
+      }
+    }, transitionRef.current, 'root');
   };
 
   // ── Broadcast message handlers ──
@@ -445,6 +454,9 @@ export const AudienceOutputWindow: React.FC = () => {
 
   // Compute transition animation style
   const getTransitionClass = () => {
+    // When the View Transitions API is available the A/B snapshots carry the
+    // motion; an extra entrance animation would fade the new snapshot twice.
+    if (supportsViewTransitions()) return '';
     switch (transition.type) {
       case 'cut':
         return '';

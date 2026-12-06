@@ -51,7 +51,7 @@ interface BottomControlBarProps {
   onOpenStreamSettings?: () => void;
 }
 
-const TRANSITIONS: TransitionType[] = ['fade', 'cut', 'dissolve', 'slide', 'zoom'];
+const TRANSITIONS: TransitionType[] = ['fade', 'cut', 'dissolve', 'wipe', 'slide', 'zoom'];
 
 const BUILTIN_PRESETS = [
   { id: 'service', shortLabel: 'Service', label: 'SERVICE STARTING IN', overtimeLabel: 'SERVICE IN PROGRESS' },

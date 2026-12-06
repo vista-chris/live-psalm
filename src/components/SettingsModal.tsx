@@ -47,6 +47,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger
 } from './ui/dropdown-menu';
+import { getElectronIpc } from '../services/electronBridge';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -86,6 +87,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [displays, setDisplays] = useState<any[]>([]);
   const [networkIps, setNetworkIps] = useState<string[]>([]);
   const [liveNetworkPort, setLiveNetworkPort] = useState<number | null>(null);
+  const [pairing, setPairing] = useState<{
+    displays?: { audience: string; stage: string; led: string };
+    remoteControl?: string;
+    expiresAt?: number;
+  } | null>(null);
   const [obsWsUrl, setObsWsUrl] = useState<string>(
     () => localStorage.getItem('live_psalms_obs_ws_url') || 'ws://127.0.0.1:4455'
   );
@@ -169,11 +175,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     return () => unsub();
   }, []);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const ipc = getElectronIpc();
+    if (!ipc) return;
+    ipc
+      .invoke('get-pairing-info')
+      .then((info: any) => setPairing(info))
+      .catch(() => {});
+  }, [isOpen]);
+
+  const regeneratePairing = async () => {
+    const ipc = getElectronIpc();
+    if (!ipc) return;
+    try {
+      const info = await ipc.invoke('regenerate-pairing-tokens');
+      setPairing(info);
+    } catch {
+      /* keep the previous links */
+    }
+  };
+
   const refreshSystemInfo = async () => {
     try {
-      if ((window as any).require) {
-        const { ipcRenderer } = (window as any).require('electron');
-        ipcRenderer
+      const ipc = getElectronIpc();
+      if (ipc) {
+        ipc
           .invoke('get-connected-displays')
           .then((list: any[]) => {
             if (Array.isArray(list)) {
@@ -184,22 +211,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }
           })
           .catch(() => {});
-        ipcRenderer
+        ipc
           .invoke('get-network-ip')
           .then((ips: string[]) => {
             if (Array.isArray(ips)) setNetworkIps(ips);
           })
           .catch(() => {});
-        ipcRenderer
+        ipc
           .invoke('get-network-port')
           .then((p: number) => {
             if (typeof p === 'number' && p > 0) setLiveNetworkPort(p);
           })
           .catch(() => {});
-        ipcRenderer
+        ipc
           .invoke('get-obs-output-dir')
           .then((dir: string) => {
             if (dir) setObsOutputDir(dir);
+          })
+          .catch(() => {});
+        ipc
+          .invoke('get-obs-status')
+          .then((status: { connected?: boolean }) => {
+            if (status?.connected) setObsConnected(true);
           })
           .catch(() => {});
       } else {
@@ -284,8 +317,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       } catch {}
     };
     try {
-      if ((window as any).require) {
-        ipcRenderer = (window as any).require('electron').ipcRenderer;
+      const bridge = getElectronIpc();
+      if (bridge) {
+        ipcRenderer = bridge;
         ipcRenderer.on('displays-changed', onDisplaysChanged);
       }
     } catch {
@@ -905,6 +939,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {[
                         { id: 'fade', label: 'Fade' },
                         { id: 'dissolve', label: 'Dissolve' },
+                        { id: 'wipe', label: 'Wipe' },
                         { id: 'slide', label: 'Slide' },
                         { id: 'zoom', label: 'Zoom' },
                         { id: 'cut', label: 'Cut' }
@@ -1053,7 +1088,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 setNdiLoading(true);
                 setNdiError('');
                 try {
-                  const ipc = (window as any).require?.('electron')?.ipcRenderer;
+                  const ipc = getElectronIpc();
                   if (!ipc) {
                     setNdiError('NDI discovery requires the Live Psalms desktop app.');
                     return;
@@ -1474,7 +1509,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <AudioMeterRow levels={audioLevels} />
                       </Field>
 
-                      <Field label="Sync offset" hint="Delays streamed audio against video, in milliseconds.">
+                      <Field
+                        label="Sync offset"
+                        hint="Delays streamed audio against video, in milliseconds. Applies to the native and WebCodecs encoders."
+                      >
                         <Input
                           type="number"
                           min={0}
@@ -1893,13 +1931,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <Separator />
 
-                <FieldGroup title="Network links" description={`Server address ${networkBase}`}>
+                <FieldGroup
+                  title="Network links"
+                  description={`Server address ${networkBase} · links include a session token that expires when the app restarts`}
+                >
                   <div>
+                    <div className="mb-2 flex items-center justify-between gap-3">
+                      <p className="text-2xs text-muted-foreground">
+                        Open a display link on the display device. Tokens are required: a device without one
+                        cannot read the service or change a slide. Displays are read-only; the operator
+                        token is only for a remote-control client.
+                      </p>
+                      <Button type="button" variant="outline" size="xs" onClick={regeneratePairing}>
+                        Regenerate links
+                      </Button>
+                    </div>
                     {[
-                      { key: 'aud', label: 'Audience', url: `http://${hostIp}:${port}/?output=audience` },
-                      { key: 'stg', label: 'Stage', url: `http://${hostIp}:${port}/?output=stage` },
-                      { key: 'led', label: 'LED wall', url: `http://${hostIp}:${port}/?output=led` },
-                      { key: 'obs', label: 'OBS state', url: `http://${hostIp}:${port}/api/obs/state` }
+                      {
+                        key: 'aud',
+                        label: 'Audience',
+                        url: pairing?.displays?.audience || `http://${hostIp}:${port}/?output=audience`
+                      },
+                      {
+                        key: 'stg',
+                        label: 'Stage',
+                        url: pairing?.displays?.stage || `http://${hostIp}:${port}/?output=stage`
+                      },
+                      {
+                        key: 'led',
+                        label: 'LED wall',
+                        url: pairing?.displays?.led || `http://${hostIp}:${port}/?output=led`
+                      },
+                      {
+                        key: 'ctl',
+                        label: 'Operator token (remote-control clients)',
+                        url: pairing?.remoteControl || `http://${hostIp}:${port}/?remote=1`
+                      }
                     ].map(link => (
                       <div
                         key={link.key}

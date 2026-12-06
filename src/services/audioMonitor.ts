@@ -79,6 +79,38 @@ class AudioMonitor {
   private levels: AudioLevels = { ...SILENT_LEVELS, connected: false };
   private rebuildToken = 0;
   private unlockBound = false;
+  private deviceChangeBound = false;
+
+  /**
+   * A USB interface that is unplugged ends its track silently. Rebuild the
+   * meter graph when that happens (or when the device set changes and the
+   * selected input is gone) instead of showing a permanently flat meter.
+   */
+  private handleTrackEnded = () => {
+    if (this.retainCount > 0 && this.settings.source === 'device') {
+      void this.rebuild();
+    }
+  };
+
+  private handleDeviceChange = () => {
+    if (this.retainCount === 0 || this.settings.source !== 'device') return;
+    const live = this.micStream?.getAudioTracks().some(track => track.readyState === 'live');
+    if (!live) void this.rebuild();
+  };
+
+  private bindDeviceChange() {
+    if (this.deviceChangeBound || typeof navigator === 'undefined') return;
+    const media = navigator.mediaDevices;
+    if (!media || typeof media.addEventListener !== 'function') return;
+    media.addEventListener('devicechange', this.handleDeviceChange);
+    this.deviceChangeBound = true;
+  }
+
+  private unbindDeviceChange() {
+    if (!this.deviceChangeBound || typeof navigator === 'undefined') return;
+    navigator.mediaDevices?.removeEventListener?.('devicechange', this.handleDeviceChange);
+    this.deviceChangeBound = false;
+  }
 
   // ---------------------------------------------------------------- settings
 
@@ -168,6 +200,7 @@ class AudioMonitor {
     this.retainCount += 1;
     if (this.retainCount > 1) return;
     this.bindUnlock();
+    this.bindDeviceChange();
     void this.rebuild();
     this.startLoop();
   }
@@ -176,6 +209,7 @@ class AudioMonitor {
     this.retainCount = Math.max(0, this.retainCount - 1);
     if (this.retainCount > 0) return;
     this.stopLoop();
+    this.unbindDeviceChange();
     this.teardown();
     this.broadcast({ ...SILENT_LEVELS, connected: false });
   }
@@ -288,7 +322,14 @@ class AudioMonitor {
     this.analyserLeft = null;
     this.analyserRight = null;
     if (this.micStream) {
-      this.micStream.getTracks().forEach(track => track.stop());
+      this.micStream.getAudioTracks().forEach(track => {
+        try {
+          track.removeEventListener('ended', this.handleTrackEnded);
+        } catch {
+          /* not supported */
+        }
+        track.stop();
+      });
       this.micStream = null;
     }
   }
@@ -331,6 +372,13 @@ class AudioMonitor {
           return;
         }
         this.micStream = stream;
+        stream.getAudioTracks().forEach(track => {
+          try {
+            track.addEventListener('ended', this.handleTrackEnded);
+          } catch {
+            /* not supported */
+          }
+        });
         this.sourceNode = context.createMediaStreamSource(stream);
       } else {
         const element = this.programElement;

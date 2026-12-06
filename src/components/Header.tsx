@@ -12,11 +12,11 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger
 } from './ui/dropdown-menu';
+import { getElectronIpc } from '../services/electronBridge';
 
 interface HeaderProps {
   serviceTitle: string;
   onOpenSearch: () => void;
-  onOpenQuickMode: () => void;
   onOpenSermonMode: () => void;
   onOpenSettings: () => void;
   onOpenStreaming?: () => void;
@@ -36,7 +36,6 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   serviceTitle,
   onOpenSearch,
-  onOpenQuickMode,
   onOpenSermonMode,
   onOpenSettings,
   onOpenStreaming,
@@ -57,9 +56,9 @@ export const Header: React.FC<HeaderProps> = ({
 
   const refreshDisplayCount = React.useCallback(async () => {
     try {
-      if ((window as any).require) {
-        const { ipcRenderer } = (window as any).require('electron');
-        const displays = await ipcRenderer.invoke('get-connected-displays');
+      const ipc = getElectronIpc();
+      if (ipc) {
+        const displays = await ipc.invoke('get-connected-displays');
         if (Array.isArray(displays)) setDisplayCount(displays.length);
         return;
       }
@@ -99,8 +98,9 @@ export const Header: React.FC<HeaderProps> = ({
       if (Array.isArray(list)) setDisplayCount(list.length);
     };
     try {
-      if ((window as any).require) {
-        ipcRenderer = (window as any).require('electron').ipcRenderer;
+      const bridge = getElectronIpc();
+      if (bridge) {
+        ipcRenderer = bridge;
         ipcRenderer.on('displays-changed', onDisplaysChanged);
       }
     } catch {
@@ -219,10 +219,6 @@ export const Header: React.FC<HeaderProps> = ({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-60">
             <DropdownMenuLabel>Presenting</DropdownMenuLabel>
-            <DropdownMenuItem onSelect={onOpenQuickMode}>
-              Quick present
-              <DropdownMenuShortcut>Q</DropdownMenuShortcut>
-            </DropdownMenuItem>
             <DropdownMenuItem onSelect={onOpenSermonMode}>Sermon outline</DropdownMenuItem>
             <DropdownMenuItem onSelect={onOpenSlideDesigner}>Slide settings</DropdownMenuItem>
             <DropdownMenuSeparator />

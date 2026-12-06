@@ -12,6 +12,7 @@ import { SceneCanvas } from './SceneCanvas';
 import { sceneLibrary, useSceneLibrary } from './store';
 import { listAudioDevices, listDesktopSources, listVideoDevices } from './sources';
 import { SYSTEM_FONTS, useFontLibrary } from '../services/fontLibrary';
+import { alignFrame, snapMove } from './editing';
 import {
   AudioInputElement,
   BrowserElement,
@@ -76,6 +77,7 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
   const [history, setHistory] = React.useState<SceneDocument[]>(scene ? [scene] : []);
   const [historyIndex, setHistoryIndex] = React.useState(0);
   const [layerDragId, setLayerDragId] = React.useState<string | null>(null);
+  const [clipboard, setClipboard] = React.useState<SceneElement | null>(null);
   const stageRef = React.useRef<HTMLDivElement>(null);
   const stageContainerRef = React.useRef<HTMLDivElement>(null);
   const dragRef = React.useRef<{
@@ -212,7 +214,7 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
   const moveState = React.useRef<{ mode: 'move' | 'resize' | 'rotate'; elementId: string } | null>(null);
 
   const onHandlePointerDown = (event: React.PointerEvent, handle: Handle) => {
-    if (!selected) return;
+    if (!selected || selected.locked) return;
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     const { x, y } = scenePoint(event);
@@ -240,19 +242,20 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
       if (state.mode === 'move') {
         let nextX = snapValue(drag.frame.x + dx, snapEnabled);
         let nextY = snapValue(drag.frame.y + dy, snapEnabled);
-        const centreX = nextX + drag.frame.width / 2;
-        const centreY = nextY + drag.frame.height / 2;
-        const canvasCentreX = draft.canvas.width / 2;
-        const canvasCentreY = draft.canvas.height / 2;
-        const tolerance = 6;
         let guide: { x?: number; y?: number } = {};
-        if (Math.abs(centreX - canvasCentreX) < tolerance) {
-          nextX = canvasCentreX - drag.frame.width / 2;
-          guide.x = canvasCentreX;
-        }
-        if (Math.abs(centreY - canvasCentreY) < tolerance) {
-          nextY = canvasCentreY - drag.frame.height / 2;
-          guide.y = canvasCentreY;
+        if (snapEnabled) {
+          const others = draft.elements.filter(
+            (element) => element.id !== state.elementId && element.visible
+          );
+          const snapped = snapMove(
+            { ...drag.frame, x: nextX, y: nextY },
+            others.map((element) => element.frame),
+            draft.canvas,
+            6
+          );
+          nextX = snapped.x;
+          nextY = snapped.y;
+          guide = snapped.guides;
         }
         setGuides(guide);
         patchFrame(state.elementId, { x: Math.round(nextX), y: Math.round(nextY) });
@@ -329,6 +332,21 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
         redo();
         return;
       }
+      if (modifier && event.key.toLowerCase() === 'c' && selected) {
+        event.preventDefault();
+        copySelected();
+        return;
+      }
+      if (modifier && event.key.toLowerCase() === 'x' && selected) {
+        event.preventDefault();
+        cutSelected();
+        return;
+      }
+      if (modifier && event.key.toLowerCase() === 'v' && clipboard) {
+        event.preventDefault();
+        pasteClipboard();
+        return;
+      }
       if ((event.key === 'Delete' || event.key === 'Backspace') && selected) {
         event.preventDefault();
         apply({ ...draft!, elements: draft!.elements.filter(element => element.id !== selected.id) });
@@ -340,7 +358,7 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
         duplicateElement(selected);
         return;
       }
-      if (selected && event.key.startsWith('Arrow')) {
+      if (selected && !selected.locked && event.key.startsWith('Arrow')) {
         event.preventDefault();
         const step = event.shiftKey ? 10 : 1;
         const frame = { ...selected.frame };
@@ -354,6 +372,41 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
+
+  const cloneElement = (element: SceneElement): SceneElement =>
+    JSON.parse(JSON.stringify(element)) as SceneElement;
+
+  const copySelected = () => {
+    if (selected) setClipboard(cloneElement(selected));
+  };
+
+  const cutSelected = () => {
+    if (!selected || !draft) return;
+    setClipboard(cloneElement(selected));
+    apply({ ...draft, elements: draft.elements.filter((element) => element.id !== selected.id) });
+    setSelectedId(null);
+  };
+
+  const pasteClipboard = () => {
+    if (!draft || !clipboard) return;
+    const maxZ = draft.elements.reduce((max, element) => Math.max(max, element.zIndex), 0);
+    const copy = {
+      ...cloneElement(clipboard),
+      id: `${clipboard.id}-paste-${Math.random().toString(36).slice(2, 6)}`,
+      name: `${clipboard.name} copy`,
+      frame: { ...clipboard.frame, x: clipboard.frame.x + 24, y: clipboard.frame.y + 24 },
+      zIndex: maxZ + 1
+    };
+    apply({ ...draft, elements: [...draft.elements, copy] });
+    setSelectedId(copy.id);
+  };
+
+  const setCanvasSize = (width: number, height: number) => {
+    if (!draft) return;
+    const w = Math.min(7680, Math.max(320, Math.round(width)));
+    const h = Math.min(4320, Math.max(240, Math.round(height)));
+    apply({ ...draft, canvas: { ...draft.canvas, width: w, height: h } });
+  };
 
   const addElement = (element: SceneElement) => {
     if (!draft) return;
@@ -466,6 +519,12 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
             </Button>
             <Button size="xs" variant="ghost" onClick={redo} disabled={historyIndex >= history.length - 1}>
               Redo
+            </Button>
+            <Button size="xs" variant="ghost" onClick={copySelected} disabled={!selected}>
+              Copy
+            </Button>
+            <Button size="xs" variant="ghost" onClick={pasteClipboard} disabled={!clipboard}>
+              Paste
             </Button>
             <span className="mx-1 h-4 w-px bg-border" aria-hidden />
             <label className="flex items-center gap-1.5 text-2xs text-muted-foreground">
@@ -589,6 +648,47 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
 
             {/* Properties */}
             <div className="flex w-64 shrink-0 flex-col gap-2 overflow-y-auto rounded-md border border-border bg-card/60 p-2">
+              <span className="field-label">Canvas</span>
+              <div className="grid grid-cols-4 gap-1">
+                {[
+                  { label: '16:9', width: 1920, height: 1080 },
+                  { label: '9:16', width: 1080, height: 1920 },
+                  { label: '1:1', width: 1080, height: 1080 },
+                  { label: '4:3', width: 1440, height: 1080 }
+                ].map((preset) => (
+                  <Button
+                    key={preset.label}
+                    size="xs"
+                    variant={
+                      draft.canvas.width === preset.width && draft.canvas.height === preset.height
+                        ? 'secondary'
+                        : 'ghost'
+                    }
+                    onClick={() => setCanvasSize(preset.width, preset.height)}
+                    title={`${preset.width} × ${preset.height}`}
+                  >
+                    {preset.label}
+                  </Button>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <Field label="W">
+                  <Input
+                    type="number"
+                    value={draft.canvas.width}
+                    onChange={(event) => setCanvasSize(Number(event.target.value), draft.canvas.height)}
+                    className="h-7 text-2xs"
+                  />
+                </Field>
+                <Field label="H">
+                  <Input
+                    type="number"
+                    value={draft.canvas.height}
+                    onChange={(event) => setCanvasSize(draft.canvas.width, Number(event.target.value))}
+                    className="h-7 text-2xs"
+                  />
+                </Field>
+              </div>
               <span className="field-label">Properties</span>
               {!selected && <p className="text-2xs text-muted-foreground">Select an element on the canvas.</p>}
               {selected && (
@@ -611,6 +711,28 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
                         />
                       </Field>
                     ))}
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <Label>Align to canvas</Label>
+                    <div className="grid grid-cols-3 gap-1">
+                      {([
+                        ['left', 'Left'],
+                        ['center', 'Center'],
+                        ['right', 'Right'],
+                        ['top', 'Top'],
+                        ['middle', 'Middle'],
+                        ['bottom', 'Bottom']
+                      ] as const).map(([edge, label]) => (
+                        <Button
+                          key={edge}
+                          size="xs"
+                          variant="secondary"
+                          onClick={() => patchFrame(selected.id, alignFrame(selected.frame, draft.canvas, edge))}
+                        >
+                          {label}
+                        </Button>
+                      ))}
+                    </div>
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     <Field label="Rotation">
@@ -695,7 +817,7 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
 
         <DialogFooter className="justify-between gap-3">
           <p className="text-2xs text-muted-foreground">
-            Drag to move · handles resize · top handle rotates · arrows nudge · Ctrl+Z undo · Ctrl+D duplicate
+            Drag to move · handles resize · top handle rotates · arrows nudge · Ctrl+C/X/V copy, cut, paste · Ctrl+Z undo · Ctrl+D duplicate
           </p>
           <div className="flex gap-2">
             <Button variant="ghost" size="sm" onClick={onClose}>

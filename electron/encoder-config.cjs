@@ -1,0 +1,128 @@
+'use strict';
+
+/**
+ * encoder-config.cjs — validated stream/recording parameters and the FFmpeg
+ * encoder argument tables.
+ *
+ * Kept separate from main.cjs so it can be unit-tested without starting
+ * Electron, and so the same numbers are used everywhere a stream is described
+ * (native engine arguments, FFmpeg fallback, UI diagnostics).
+ */
+
+/** The resolutions the UI offers, with friendly names. */
+const RESOLUTION_PRESETS = Object.freeze({
+  '480p': { width: 854, height: 480 },
+  '720p': { width: 1280, height: 720 },
+  '1080p': { width: 1920, height: 1080 },
+  '1440p': { width: 2560, height: 1440 },
+  '4k': { width: 3840, height: 2160 }
+});
+
+const SUPPORTED_FPS = Object.freeze([24, 25, 30, 50, 60]);
+
+const MIN_BITRATE_KBPS = 400;
+const MAX_BITRATE_KBPS = 80000;
+const MIN_FPS = 1;
+const MAX_FPS = 120;
+
+/** Parses "1920x1080" into even, in-range dimensions. Returns null if invalid. */
+function parseResolution(value) {
+  if (typeof value !== 'string') return null;
+  const match = /^\s*(\d{3,5})\s*[x×]\s*(\d{3,5})\s*$/i.exec(value);
+  if (!match) return null;
+  const width = Number(match[1]) & ~1;
+  const height = Number(match[2]) & ~1;
+  if (width < 320 || height < 180 || width > 7680 || height > 4320) return null;
+  return { width, height };
+}
+
+/**
+ * Normalises user/UI settings into the values we actually pass to an encoder.
+ * Returns { ok: true, settings } or { ok: false, error } with a message that
+ * can be shown to the operator — never silently substitutes a different
+ * resolution or frame rate.
+ */
+function normalizeStreamSettings({ resolution, fps, bitrate } = {}) {
+  const parsed = parseResolution(resolution);
+  if (!parsed) {
+    return {
+      ok: false,
+      error: `Invalid output resolution "${resolution}". Use WxH between 320x180 and 7680x4320.`
+    };
+  }
+
+  const fpsNumber = Math.round(Number(fps));
+  if (!Number.isFinite(fpsNumber) || fpsNumber < MIN_FPS || fpsNumber > MAX_FPS) {
+    return { ok: false, error: `Invalid frame rate "${fps}". Use ${MIN_FPS}-${MAX_FPS} fps.` };
+  }
+
+  const bitrateNumber = Math.round(Number(bitrate));
+  if (!Number.isFinite(bitrateNumber) || bitrateNumber < MIN_BITRATE_KBPS || bitrateNumber > MAX_BITRATE_KBPS) {
+    return {
+      ok: false,
+      error: `Invalid bitrate "${bitrate}". Use ${MIN_BITRATE_KBPS}-${MAX_BITRATE_KBPS} kbps.`
+    };
+  }
+
+  return {
+    ok: true,
+    settings: {
+      width: parsed.width,
+      height: parsed.height,
+      resolution: `${parsed.width}x${parsed.height}`,
+      fps: fpsNumber,
+      bitrateKbps: bitrateNumber,
+      // Reported by the UI; not an error, but worth surfacing.
+      nonStandardFps: !SUPPORTED_FPS.includes(fpsNumber)
+    }
+  };
+}
+
+/** FFmpeg filter that guarantees the requested geometry and frame rate. */
+function scaleFilter(width, height, fps) {
+  return (
+    `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
+    `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}`
+  );
+}
+
+/**
+ * Encoder-specific FFmpeg arguments.  The tables are the same ones the native
+ * engine builds in C; keeping them in sync matters because the UI reports the
+ * encoder that was actually used.
+ */
+function videoCodecArgs(encoder, bitrate, fps) {
+  const rate = `${bitrate}k`;
+  const gop = String(fps * 2);
+  switch (String(encoder || '').toLowerCase()) {
+    case 'h264_nvenc':
+      return ['-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'll', '-rc', 'cbr', '-profile:v', 'high',
+        '-b:v', rate, '-maxrate', rate, '-bufsize', rate, '-pix_fmt', 'yuv420p', '-g', gop, '-r', String(fps)];
+    case 'h264_qsv':
+      return ['-c:v', 'h264_qsv', '-preset', 'veryfast', '-profile:v', 'high', '-b:v', rate,
+        '-maxrate', rate, '-bufsize', rate, '-pix_fmt', 'nv12', '-g', gop, '-r', String(fps)];
+    case 'h264_amf':
+      return ['-c:v', 'h264_amf', '-quality', 'speed', '-rc', 'cbr', '-profile:v', 'high', '-b:v', rate,
+        '-maxrate', rate, '-bufsize', rate, '-pix_fmt', 'yuv420p', '-g', gop, '-r', String(fps)];
+    case 'h264_vaapi':
+      return ['-c:v', 'h264_vaapi', '-profile:v', 'high', '-b:v', rate, '-maxrate', rate,
+        '-bufsize', rate, '-g', gop, '-r', String(fps)];
+    case 'libx264':
+    default:
+      return ['-c:v', 'libx264', '-preset', 'veryfast', '-threads', '0', '-profile:v', 'high',
+        '-b:v', rate, '-minrate', rate, '-maxrate', rate, '-bufsize', rate,
+        '-x264-params', 'nal-hrd=cbr:force-cfr=1:filler=1:sliced-threads=0',
+        '-pix_fmt', 'yuv420p', '-g', gop, '-r', String(fps)];
+  }
+}
+
+module.exports = {
+  RESOLUTION_PRESETS,
+  SUPPORTED_FPS,
+  MIN_BITRATE_KBPS,
+  MAX_BITRATE_KBPS,
+  parseResolution,
+  normalizeStreamSettings,
+  scaleFilter,
+  videoCodecArgs
+};

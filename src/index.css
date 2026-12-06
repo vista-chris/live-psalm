@@ -394,3 +394,91 @@
     transform: translateX(-100%);
   }
 }
+
+/*
+  Real A/B program transitions (View Transitions API).
+  The outgoing and incoming frames are Chromium snapshots, so every transition
+  is a true two-layer effect rather than an entrance animation on the new slide.
+  --lp-old-animation / --lp-new-animation are set by src/services/transitions.ts.
+*/
+::view-transition-group(root),
+::view-transition-group(lp-program) {
+  animation-duration: var(--lp-transition-ms, 400ms);
+}
+
+::view-transition-old(root),
+::view-transition-new(root),
+::view-transition-old(lp-program),
+::view-transition-new(lp-program) {
+  animation-duration: var(--lp-transition-ms, 400ms);
+  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  animation-fill-mode: both;
+  mix-blend-mode: normal;
+}
+
+/* Fade goes through black; the image pair supplies the backdrop. */
+::view-transition-image-pair(root),
+::view-transition-image-pair(lp-program) {
+  background: #000;
+}
+
+html[data-lp-surface='root']::view-transition-old(root) {
+  animation-name: var(--lp-old-animation, none);
+}
+html[data-lp-surface='root']::view-transition-new(root) {
+  animation-name: var(--lp-new-animation, none);
+}
+html[data-lp-surface='program']::view-transition-old(lp-program) {
+  animation-name: var(--lp-old-animation, none);
+}
+html[data-lp-surface='program']::view-transition-new(lp-program) {
+  animation-name: var(--lp-new-animation, none);
+}
+/* Only the Program monitor animates for an operator Take. */
+html[data-lp-surface='program']::view-transition-old(root),
+html[data-lp-surface='program']::view-transition-new(root) {
+  animation: none !important;
+}
+
+@keyframes lp-fade-out {
+  0% { opacity: 1; }
+  50% { opacity: 0; }
+  100% { opacity: 0; }
+}
+@keyframes lp-fade-in {
+  0% { opacity: 0; }
+  50% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@keyframes lp-dissolve-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes lp-dissolve-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes lp-hold {
+  from { opacity: 1; }
+  to { opacity: 1; }
+}
+@keyframes lp-wipe-in {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+@keyframes lp-slide-out-left {
+  from { transform: translateX(0); }
+  to { transform: translateX(-100%); }
+}
+@keyframes lp-slide-in-right {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+@keyframes lp-zoom-out {
+  from { transform: scale(1); opacity: 1; }
+  to { transform: scale(1.08); opacity: 0; }
+}
+@keyframes lp-zoom-in {
+  from { transform: scale(0.94); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}

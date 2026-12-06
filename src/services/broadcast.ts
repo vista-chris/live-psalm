@@ -1,4 +1,5 @@
 import { Slide, Theme, EmergencyState, StageDisplayState, TransitionSettings, AudienceAlert, AppSettings } from '../types/presentation';
+import { getElectronIpc as getElectronIpcBridge } from './electronBridge';
 
 export type BroadcastMessageType = 
   | 'LIVE_SLIDE_CHANGE'
@@ -86,12 +87,7 @@ export interface BroadcastPayload {
 }
 
 function getElectronIpc(): any {
-  try {
-    if (typeof window !== 'undefined' && (window as any).require) {
-      return (window as any).require('electron').ipcRenderer;
-    }
-  } catch (e) {}
-  return null;
+  return getElectronIpcBridge();
 }
 
 export class BroadcastService {
@@ -172,7 +168,7 @@ export class BroadcastService {
     } else if (!isHighFreq && typeof window !== 'undefined' && typeof fetch === 'function') {
       fetch('/api/broadcast', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.lanHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(stampedPayload)
       }).catch(() => {});
     }
@@ -220,7 +216,9 @@ export class BroadcastService {
     const ipc = getElectronIpc();
     let ipcHandler: ((_evt: any, data: BroadcastPayload) => void) | null = null;
     if (ipc) {
-      ipcHandler = (_evt: any, data: BroadcastPayload) => {
+      // The preload bridge strips Electron's event argument and forwards the
+      // payload only, so the first parameter is the payload.
+      ipcHandler = (data: BroadcastPayload) => {
         if (data) dispatchOnce(data);
       };
       ipc.on('broadcast-payload', ipcHandler);
@@ -234,7 +232,8 @@ export class BroadcastService {
       if (disposed || ipc || typeof window === 'undefined' || !window.location.search.includes('output=')) return;
       try {
         eventSource?.close();
-        eventSource = new EventSource('/api/events');
+        const token = this.lanToken();
+        eventSource = new EventSource(`/api/events${token ? `?token=${encodeURIComponent(token)}` : ''}`);
         eventSource.onopen = () => {
           this.requestInitialState();
         };
@@ -520,18 +519,66 @@ export class BroadcastService {
     return btoa(String.fromCharCode(...new Uint8Array(authBuf)));
   }
 
+  /** Display/control token supplied in the LAN URL (?token=...). */
+  private static lanToken(): string {
+    try {
+      return new URL(window.location.href).searchParams.get('token') || '';
+    } catch {
+      return '';
+    }
+  }
+
+  /** Headers for the token-authenticated LAN endpoints. */
+  private static lanHeaders(extra: Record<string, string> = {}): Record<string, string> {
+    const token = this.lanToken();
+    return token ? { ...extra, 'X-LP-Token': token } : { ...extra };
+  }
+
+  /** Closes only the renderer-side socket (used before reconnecting). */
+  private static closeRendererObsSocket() {
+    if (!this.obsWs) return;
+    try {
+      this.sendObsSetInputSettings('LivePsalms_Slide', { text: '' });
+      this.sendObsSetInputSettings('LivePsalms_Title', { text: '' });
+      this.sendObsSetInputSettings('LivePsalms_Ticker', { text: '' });
+      this.obsWs.close();
+    } catch {
+      /* already closed */
+    }
+    this.obsWs = null;
+  }
+
   public static connectObsWebSocket(url?: string, password = '') {
     const defaultHost = typeof window !== 'undefined' && window.location.hostname ? window.location.hostname : '127.0.0.1';
     const targetUrl = url || localStorage.getItem('live_psalms_obs_ws_url') || `ws://${defaultHost}:4455`;
     const targetPw = password || localStorage.getItem('live_psalms_obs_ws_pw') || '';
 
-    this.disconnectObsWebSocket();
+    this.closeRendererObsSocket();
 
-    // Also trigger server-side OBS WebSocket bridge (works even when browser sandbox blocks direct port 4455)
+    // In the desktop app the main process owns the one OBS connection: it can
+    // authenticate, reconnect with backoff and validate responses.  Opening a
+    // second WebSocket here would race with it and duplicate source updates.
+    const ipc = getElectronIpc();
+    if (ipc) {
+      ipc
+        .invoke('obs-connect', { url: targetUrl, password: targetPw })
+        .then((result: { connected?: boolean; error?: string }) => {
+          if (result?.connected) {
+            this.notifyObsStatus(true);
+            this.syncObsDirectOutput(this.lastObsData);
+          } else {
+            this.notifyObsStatus(false, result?.error || 'OBS did not accept the connection.');
+          }
+        })
+        .catch((error: Error) => this.notifyObsStatus(false, error?.message));
+      return;
+    }
+
+    // Browser dev server: use the same bridge through the Vite middleware.
     if (typeof window !== 'undefined' && typeof fetch === 'function') {
       fetch('/api/obs/connect', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.lanHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ url: targetUrl, password: targetPw })
       })
         .then(r => r.json())
@@ -592,19 +639,13 @@ export class BroadcastService {
   }
 
   public static disconnectObsWebSocket() {
-    if (typeof window !== 'undefined' && typeof fetch === 'function') {
-      fetch('/api/obs/disconnect', { method: 'POST' }).catch(() => {});
+    const ipc = getElectronIpc();
+    if (ipc) {
+      ipc.invoke('obs-disconnect').catch(() => {});
+    } else if (typeof window !== 'undefined' && typeof fetch === 'function') {
+      fetch('/api/obs/disconnect', { method: 'POST', headers: this.lanHeaders() }).catch(() => {});
     }
-    if (this.obsWs) {
-      try {
-        // Clear text on disconnect so stale text isn't left on stream
-        this.sendObsSetInputSettings('LivePsalms_Slide', { text: '' });
-        this.sendObsSetInputSettings('LivePsalms_Title', { text: '' });
-        this.sendObsSetInputSettings('LivePsalms_Ticker', { text: '' });
-        this.obsWs.close();
-      } catch (e) {}
-      this.obsWs = null;
-    }
+    this.closeRendererObsSocket();
     this.notifyObsStatus(false);
   }
 
@@ -719,21 +760,29 @@ export class BroadcastService {
     isClear?: boolean;
   }) {
     this.lastObsData = data;
-    // 1. Write direct local files via Electron IPC or Vite server bridge (for OBS Text Read-from-File sources)
+    // The desktop app owns OBS in the main process: write the Read-from-file
+    // text and push the same data over the single WebSocket connection there.
     const ipc = getElectronIpc();
     if (ipc) {
       try {
         ipc.send('write-obs-files', data);
-      } catch (e) {}
-    } else if (typeof window !== 'undefined' && typeof fetch === 'function') {
+        ipc.invoke('obs-sync', data).catch(() => {});
+      } catch {
+        /* IPC not available after a reload */
+      }
+      return;
+    }
+
+    // Browser dev server: write files and let the Vite bridge talk to OBS.
+    if (typeof window !== 'undefined' && typeof fetch === 'function') {
       fetch('/api/obs/sync', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.lanHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(data)
       }).catch(() => {});
     }
 
-    // 2. Push directly to OBS Studio over WebSocket v5 if connected
+    // Direct WebSocket (browser only), when the dev bridge is unavailable.
     if (this.obsConnected && this.obsWs && this.obsWs.readyState === WebSocket.OPEN) {
       const hidden = !!(data.isBlack || data.isClear);
       const titleText = hidden ? '' : (data.title || '');

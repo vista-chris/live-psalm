@@ -21,6 +21,19 @@ slide and a slide strip for the selected item.
 and an LED wall can each be opened independently. Outputs carry the live slide,
 the countdown, speaker notes to the stage, and lower-third announcements.
 
+**Take it live with a real transition.** Cut, fade, dissolve, wipe, slide or
+zoom between Preview and Program. Both frames are captured, so the outgoing
+slide stays visible during the transition instead of disappearing; the Program
+monitor previews the same motion. Choose the type and duration in the footer.
+
+**Build scenes faster.** The scene editor now copies/cuts/pastes elements,
+snaps to the canvas and to other elements, aligns to any edge or centre, and
+offers 16:9, 9:16, 1:1 and 4:3 canvas presets. Locked elements stay put.
+
+**Watch every scene at once.** **Multiview** beside the Slides/Scenes switch
+shows all scenes in a full-screen grid with PGM/PVW markers; click to preview,
+double-click or Take to broadcast. Cameras are live on the PGM/PVW tiles.
+
 **Read the Bible offline.** 30 translations ship with the app: 28 English
 versions plus Swahili `SUV` and `RSUV`. A second translation can run in parallel
 on the same screen, and full-text search works across the library.
@@ -55,10 +68,39 @@ Live output to YouTube, Facebook or Twitch is driven by ffmpeg, which has to be
 installed on the machine running the app. Live Psalms looks for it on `PATH` and
 in the usual install folders (`winget`, Chocolatey, Scoop, `/usr/local/bin`).
 
+Audio follows the selected microphone or scene audio. If the device is
+unplugged mid-service the stream keeps running, the input reconnects
+automatically, and the log reports it. The **Sync offset** setting delays audio
+against video in every encoder mode.
+
 If the encoder shows as missing right after installing it, the app is probably
 holding the `PATH` it started with. Use **Locate ffmpeg…** in Stream setup to
 pick `ffmpeg.exe` once; the path is remembered. The browser dev preview cannot
 start the encoder at all — use the desktop build for streaming.
+
+The publish path was verified against a local RTMP receiver (H.264 720p30 +
+AAC), and the YouTube and Facebook ingest endpoints are reachable from this
+machine. Authenticated publishing still needs your own stream key. On modest
+hardware, 720p30 is the reliable profile; 1080p30 may drop frames unless the
+VA-API encoder is selected.
+
+## Network outputs and security
+
+Stage tablets, phones and the LED wall can open an output over the local
+network. Every one of those links now carries a session token: display links
+are read-only, and the token expires when the app restarts. A separate operator
+token exists for a remote-control client (the built-in displays never send
+commands).
+
+Copy the links from **Settings → OBS and network**. If a link leaks, press
+**Regenerate links**; every outstanding link stops working immediately. Devices
+that open the server root without a token see the app shell but cannot read the
+service or send a command.
+
+The app binds its display server on all interfaces by default. See
+`docs/BUILD_AND_RELEASE.md` if you need to restrict it to a single interface or
+keep the Chromium sandbox on Ubuntu 23.10+.
+
 ## Keyboard
 
 | Key | Action |
@@ -88,14 +130,42 @@ Windows 10 or later, or a recent 64-bit Linux distribution.
 ## Development
 
 ```bash
-npm install
-npm run dev          # Vite dev server
-npm run build        # Typecheck and build the web assets
+npm ci               # install the locked dependencies
+npm start            # launch the desktop app (keeps the sandbox when possible)
+npm run dev          # Vite dev server only (browser preview)
+npm run build        # typecheck and build the web assets
+npm run build:native # build the Linux native engine and NDI receiver
 npm run build:win    # Windows installer and portable build
 npm run build:deb    # Ubuntu package
 ```
 
-Requires Node.js 20 or later.
+Requires Node.js 20 or later, and `ffmpeg` on `PATH` (or chosen in Stream
+setup) for streaming and recording.
+
+### Tests
+
+```bash
+npm run test:all     # typecheck + unit + OBS protocol + native regression
+npm test             # vitest: renderer and Electron modules
+npm run test:node    # OBS WebSocket v5 protocol (node:test)
+npm run test:native  # builds the engine and exercises the real ffmpeg
+npm run test:soak    # repeated start/encode/stop cycles, leak checks
+```
+
+The native suite includes a deliberate deadlock regression: a fake encoder that
+never reads stdin while flooding stderr must be detected, killed and reaped.
+
+### Documentation
+
+| Document | Purpose |
+| --- | --- |
+| `docs/AUDIT.md` | verified findings, severity, fixes and tests |
+| `docs/ARCHITECTURE.md` | process/thread model, media paths, queues, security model |
+| `docs/IPC_PROTOCOL.md` | renderer↔main channels, engine protocol, LAN API, OBS |
+| `docs/BUILD_AND_RELEASE.md` | platform matrix, sandbox notes, release process |
+| `docs/MIGRATION.md` | 1.0.0 → 1.1.0 behaviour changes (tokens, OBS, streaming) |
+| `docs/IMPLEMENTATION_REPORT.md` | delivery record and remaining work |
+| `docs/design-system.md` | the interface contract (unchanged) |
 
 ## NDI input (Linux)
 

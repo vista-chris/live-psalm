@@ -23,10 +23,11 @@ import { audioMonitor, type AudioSource } from '../services/audioMonitor';
 import { getActiveScene, useSceneLibrary } from '../scene/store';
 import { getSceneAudioTracks } from '../scene/sceneAudio';
 import { WebCodecsStreamer } from '../services/webcodecsStreamer';
+import { AudioInputGraph } from '../services/audioInputGraph';
 import { audioOutputMonitor, loadMonitorSettings, saveMonitorSettings, MonitorSettings } from '../services/audioMonitorOut';
-import { rawAudioConstraints } from '../services/audioConstraints';
 import { getSceneCanvas } from '../services/sceneCanvas';
 import type { Slide, Theme } from '../types/presentation';
+import { getElectronIpc } from '../services/electronBridge';
 
 // Platform configurations
 const PLATFORMS = {
@@ -85,12 +86,7 @@ interface StreamingModalProps {
 }
 
 function getIpc() {
-  try {
-    if ((window as any).require) {
-      return (window as any).require('electron').ipcRenderer;
-    }
-  } catch (e) {}
-  return null;
+  return getElectronIpc();
 }
 
 /** Log lines carry their own level marker; colour is state, never decoration. */
@@ -173,19 +169,17 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
   const recorderRef = useRef<MediaRecorder | null>(null);
   const localRecRecorderRef = useRef<MediaRecorder | null>(null);
   const sceneStreamRef = useRef<MediaStream | null>(null);
-  const micStreamRef = useRef<MediaStream | null>(null);
-  const streamAudioCtxRef = useRef<AudioContext | null>(null);
-  const streamGainRef = useRef<GainNode | null>(null);
+  const audioGraphRef = useRef<AudioInputGraph | null>(null);
 
   React.useEffect(() => {
-    if (streamGainRef.current && streamAudioCtxRef.current) {
-      streamGainRef.current.gain.setTargetAtTime(
-        audio.muted ? 0 : audio.gain,
-        streamAudioCtxRef.current.currentTime,
-        0.015
-      );
-    }
-  }, [audio.gain, audio.muted]);
+    // Live gain/mute for both encoder paths; the delay only applies to the
+    // WebCodecs graph because the native engine delays the encoded output.
+    audioGraphRef.current?.setOptions({
+      gain: audio.gain,
+      muted: audio.muted,
+      delayMs: engine === 'webcodecs' ? audioDelayMs : 0
+    });
+  }, [audio.gain, audio.muted, audioDelayMs, engine]);
   const streamerRef = useRef<WebCodecsStreamer | null>(null);
   const framePumpRef = useRef<number | null>(null);
   const reconnectAttemptRef = useRef(0);
@@ -214,11 +208,8 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
     }
     sceneStreamRef.current?.getTracks().forEach(track => track.stop());
     sceneStreamRef.current = null;
-    micStreamRef.current?.getTracks().forEach(track => track.stop());
-    micStreamRef.current = null;
-    void streamAudioCtxRef.current?.close().catch(() => {});
-    streamAudioCtxRef.current = null;
-    streamGainRef.current = null;
+    void audioGraphRef.current?.dispose();
+    audioGraphRef.current = null;
   };
 
   // Listen to the input only while this dialog is open, so nothing is captured
@@ -321,7 +312,7 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
   // Listen for stream status from main process / C engine
   useEffect(() => {
     if (!ipc) return;
-    const onStreamLog = (_event: any, msg: string) => {
+    const onStreamLog = (msg: string) => {
       setStreamLog(prev => [...prev.slice(-50), msg]);
     };
     const stopLocal = () => {
@@ -334,14 +325,14 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
       stopLocal();
       setStreamLog(prev => [...prev, '— Stream ended —']);
     };
-    const onRecordingEnded = (_event: any, info?: { filePath?: string }) => {
+    const onRecordingEnded = (info?: { filePath?: string }) => {
       setIsRecording(false);
       if (info?.filePath) {
         setLastRecordPath(info.filePath);
         setStreamLog(prev => [...prev, `✅ Scene recording saved: ${info.filePath}`]);
       }
     };
-    const onStreamState = (_event: any, payload: { state?: string; error?: string }) => {
+    const onStreamState = (payload: { state?: string; error?: string }) => {
       if (!payload?.state) return;
       if (payload.state === 'live') {
         streamStatus.markLive();
@@ -379,7 +370,7 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
         }, delayMs);
       }
     };
-    const onStreamStats = (_event: any, stats: Record<string, number>) => {
+    const onStreamStats = (stats: Record<string, number>) => {
       if (stats) streamStatus.applyStats(stats);
     };
     ipc.on('stream-log', onStreamLog);
@@ -464,34 +455,42 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
     if (engine === 'webcodecs') {
       streamStatus.begin(PLATFORMS[activePlatform].name);
       setStreamLog([`Starting WebCodecs stream to ${PLATFORMS[activePlatform].name}...`]);
+      // One stable audio track for the whole stream: scene audio when present,
+      // otherwise the selected microphone. The graph applies gain, mute and the
+      // A/V delay, and recovers the input if the device disappears.
       let audioTrack: MediaStreamTrack | null = null;
       const sceneAudioTracks = getSceneAudioTracks();
-      if (sceneAudioTracks.length > 0) {
-        audioTrack = sceneAudioTracks[0];
-      } else if (audio.source === 'device' && !audio.muted) {
-        try {
-          const mic = await navigator.mediaDevices.getUserMedia({
-            audio: rawAudioConstraints(audio.deviceId || undefined),
-            video: false
-          });
-          micStreamRef.current = mic;
-          const ctx = new AudioContext({ sampleRate: 48000 });
-          const src = ctx.createMediaStreamSource(mic);
-          const gain = ctx.createGain();
-          gain.gain.value = audio.muted ? 0 : audio.gain;
-          const dest = ctx.createMediaStreamDestination();
-          dest.channelCount = 2;
-          src.connect(gain);
-          gain.connect(dest);
-          if (ctx.state === 'suspended') void ctx.resume();
-          streamAudioCtxRef.current = ctx;
-          streamGainRef.current = gain;
-          audioTrack = dest.stream.getAudioTracks()[0] || mic.getAudioTracks()[0] || null;
-        } catch {
-          setStreamLog(prev => [...prev, 'Microphone unavailable; streaming video only.']);
+      const useSceneAudio = sceneAudioTracks.length > 0;
+      if (typeof AudioEncoder !== 'undefined' && (useSceneAudio || audio.source === 'device')) {
+        const graph = new AudioInputGraph({
+          source: useSceneAudio ? 'scene' : 'device',
+          sceneStream: useSceneAudio ? new MediaStream(sceneAudioTracks) : null,
+          deviceId: audio.deviceId,
+          gain: audio.gain,
+          muted: audio.muted,
+          delayMs: audioDelayMs
+        });
+        if (audioGraphRef.current) void audioGraphRef.current.dispose();
+        audioGraphRef.current = graph;
+        let lastAudioMessage = '';
+        graph.onStatus(status => {
+          const message = status.error
+            ? `Audio: ${status.error}${status.active ? '' : ' Retrying in the background.'}`
+            : status.active
+            ? `Audio input active: ${status.source === 'scene' ? 'scene' : 'microphone'}, delay ${status.delayMs} ms`
+            : '';
+          if (message && message !== lastAudioMessage) {
+            lastAudioMessage = message;
+            setStreamLog(prev => [...prev, message]);
+          }
+        });
+        await graph.start();
+        audioTrack = graph.track;
+        if (!graph.status.active) {
+          setStreamLog(prev => [...prev, 'Audio is unavailable; the stream will start with silence and recover automatically.']);
         }
       }
-      const hasAudio = Boolean(audioTrack && typeof AudioEncoder !== 'undefined');
+      const hasAudio = Boolean(audioTrack);
       const result = await ipc.invoke('start-stream', {
         rtmpUrl,
         resolution: quality.res,
@@ -502,6 +501,8 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
         audio: { hasAudio }
       });
       if (!result.success) {
+        void audioGraphRef.current?.dispose();
+        audioGraphRef.current = null;
         streamStatus.finish(result.error || 'Could not start the encoder.');
         setStreamLog(prev => [...prev, `Failed: ${result.error}`]);
         return false;
@@ -527,6 +528,7 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
         setStreamLog(prev => [...prev, 'Stream started (WebCodecs engine).']);
         return true;
       } catch (error) {
+        stopCapture();
         await ipc.invoke('stop-stream').catch(() => {});
         streamStatus.finish(error instanceof Error ? error.message : 'WebCodecs encoder failed.');
         setStreamLog(prev => [...prev, `Failed: ${error instanceof Error ? error.message : 'unknown error'}`]);
@@ -574,38 +576,39 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
       sceneStreamRef.current = sceneStream;
       const tracks: MediaStreamTrack[] = [...sceneStream.getVideoTracks()];
 
+      // Use the same resilient input graph as WebCodecs, but with no renderer
+      // delay: the native engine / ffmpeg applies `audio.delayMs` to the
+      // encoded output, so delaying here as well would double the offset.
       const sceneAudio = getSceneAudioTracks();
-      if (sceneAudio.length > 0) {
-        tracks.push(...sceneAudio);
-      }
-
-      if (audio.source === 'device' && sceneAudio.length === 0) {
-        const micRequest = navigator.mediaDevices
-          .getUserMedia({
-            audio: rawAudioConstraints(audio.deviceId || undefined),
-            video: false
-          })
-          .catch(() => null);
-        const mic = await Promise.race([
-          micRequest,
-          new Promise<null>(resolve => setTimeout(() => resolve(null), 2500))
-        ]);
-        if (mic) {
-          micStreamRef.current = mic;
-          const ctx = new AudioContext({ sampleRate: 48000 });
-          const src = ctx.createMediaStreamSource(mic);
-          const gain = ctx.createGain();
-          gain.gain.value = audio.muted ? 0 : audio.gain;
-          const dest = ctx.createMediaStreamDestination();
-          dest.channelCount = 2;
-          src.connect(gain);
-          gain.connect(dest);
-          if (ctx.state === 'suspended') void ctx.resume();
-          streamAudioCtxRef.current = ctx;
-          streamGainRef.current = gain;
-          tracks.push(...dest.stream.getAudioTracks());
+      if (sceneAudio.length > 0 || audio.source === 'device') {
+        const useSceneAudio = sceneAudio.length > 0;
+        const graph = new AudioInputGraph({
+          source: useSceneAudio ? 'scene' : 'device',
+          sceneStream: useSceneAudio ? new MediaStream(sceneAudio) : null,
+          deviceId: audio.deviceId,
+          gain: audio.gain,
+          muted: audio.muted,
+          delayMs: 0
+        });
+        if (audioGraphRef.current) void audioGraphRef.current.dispose();
+        audioGraphRef.current = graph;
+        let lastAudioMessage = '';
+        graph.onStatus(status => {
+          const message = status.error
+            ? `Audio: ${status.error}${status.active ? '' : ' Retrying in the background.'}`
+            : status.active && status.restarts > 0
+            ? 'Audio input recovered.'
+            : '';
+          if (message && message !== lastAudioMessage) {
+            lastAudioMessage = message;
+            setStreamLog(prev => [...prev, message]);
+          }
+        });
+        await graph.start();
+        const graphTrack = graph.track;
+        if (graphTrack) {
+          tracks.push(graphTrack);
         } else {
-          micRequest.then(late => late?.getTracks().forEach(track => track.stop())).catch(() => {});
           setStreamLog(prev => [...prev, '⚠ Starting without microphone audio.']);
         }
       }

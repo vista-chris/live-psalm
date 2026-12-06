@@ -15,6 +15,7 @@ import {
 import { Slide, MediaAsset, ChurchProfile } from '../types/presentation';
 import { loadBroadcastStudioData, saveBroadcastStudioData } from '../services/broadcastStudioStorage';
 import { renderBroadcastScene } from '../services/broadcastCompositor';
+import { getElectronIpc } from '../services/electronBridge';
 
 interface StreamingStudioModalProps {
   isOpen: boolean;
@@ -31,12 +32,7 @@ interface StreamingStudioModalProps {
 }
 
 function getIpc() {
-  try {
-    if ((window as any).require) {
-      return (window as any).require('electron').ipcRenderer;
-    }
-  } catch {}
-  return null;
+  return getElectronIpc();
 }
 
 function fmtElapsed(secs: number): string {
@@ -200,12 +196,12 @@ export const StreamingStudioModal: React.FC<StreamingStudioModalProps> = ({
   // Listen to stream/recording IPC events
   useEffect(() => {
     if (!ipc) return;
-    const onLog = (_: any, msg: string) => setStreamLogs(prev => [...prev.slice(-40), msg]);
+    const onLog = (msg: string) => setStreamLogs(prev => [...prev.slice(-40), msg]);
     const onEnded = () => {
       setIsStreaming(false);
       setStreamLogs(prev => [...prev, '— Broadcast stream ended —']);
     };
-    const onRecEnded = (_: any, info: { filePath?: string }) => {
+    const onRecEnded = (info: { filePath?: string }) => {
       setIsRecording(false);
       if (info?.filePath) setLastRecordingPath(info.filePath);
     };

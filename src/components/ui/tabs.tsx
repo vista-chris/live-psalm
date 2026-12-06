@@ -52,7 +52,11 @@ const TabsContent = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <TabsPrimitive.Content
     ref={ref}
-    className={cn('flex-1 focus-visible:outline-none', className)}
+    // Radix marks inactive panels with the `hidden` attribute, but a panel that
+    // also carries a display utility (the Bible tab uses `flex`) would win over
+    // the attribute and keep occupying layout space. `!hidden` makes the
+    // inactive state authoritative for every consumer of this primitive.
+    className={cn('flex-1 focus-visible:outline-none data-[state=inactive]:!hidden', className)}
     {...props}
   />
 ));
