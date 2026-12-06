@@ -14,7 +14,7 @@ not built and tested.
 | ffmpeg | 6.x–8.x on `PATH` *or* chosen in Stream setup | required for streaming/recording; the app locates it asynchronously |
 | Build tools | `gcc`, `make` (Linux) | only for the native engine/NDI receiver |
 | libjpeg | runtime `libjpeg.so.8` (Ubuntu) / `libjpeg.so.62` (newer Debian) | link-time dependency of `ndi_receiver` (the header is vendored) |
-| NDI runtime | NDI 6 `libndi.so.6` | optional; only if NDI input is used. `NDI_RUNTIME_DIR` can point at the library |
+| NDI runtime | NDI 6 `libndi.so.6` | optional; only if NDI input is used. The receiver checks `NDI_RUNTIME_DIR`, `~/.local/lib/ndi`, `~/.local/opt/ndi-sdk/lib`, then the system loader path |
 | X11 tools | `xrandr` | optional; display enumeration fallback on Linux |
 
 `ndi_receiver` links `libjpeg` dynamically but does **not** link libndi; the NDI

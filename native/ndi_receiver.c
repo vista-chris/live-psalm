@@ -92,7 +92,13 @@ static int ndi_load(char* error, size_t error_size) {
 
   char env_path6[4096];
   char env_path[4096];
-  const char* candidates[6];
+  char home_lib_path6[4096];
+  char home_lib_path[4096];
+  char home_sdk_path6[4096];
+  char home_sdk_path[4096];
+  char home_legacy_path6[4096];
+  char home_legacy_path[4096];
+  const char* candidates[10];
   int count = 0;
   const char* env_dir = getenv("NDI_RUNTIME_DIR");
   if (env_dir && *env_dir) {
@@ -100,6 +106,30 @@ static int ndi_load(char* error, size_t error_size) {
     snprintf(env_path, sizeof(env_path), "%s/libndi.so", env_dir);
     candidates[count++] = env_path6;
     candidates[count++] = env_path;
+  }
+
+  /* The SDK installer does not need root; accept the common per-user
+     locations as well as the system loader path. */
+  const char* home = getenv("HOME");
+  if (home && *home) {
+    snprintf(home_lib_path6, sizeof(home_lib_path6),
+             "%s/.local/lib/ndi/libndi.so.6", home);
+    snprintf(home_lib_path, sizeof(home_lib_path),
+             "%s/.local/lib/ndi/libndi.so", home);
+    snprintf(home_sdk_path6, sizeof(home_sdk_path6),
+             "%s/.local/opt/ndi-sdk/lib/libndi.so.6", home);
+    snprintf(home_sdk_path, sizeof(home_sdk_path),
+             "%s/.local/opt/ndi-sdk/lib/libndi.so", home);
+    snprintf(home_legacy_path6, sizeof(home_legacy_path6),
+             "%s/NDI SDK for Linux/lib/x86_64-linux-gnu/libndi.so.6", home);
+    snprintf(home_legacy_path, sizeof(home_legacy_path),
+             "%s/NDI SDK for Linux/lib/x86_64-linux-gnu/libndi.so", home);
+    candidates[count++] = home_lib_path6;
+    candidates[count++] = home_lib_path;
+    candidates[count++] = home_sdk_path6;
+    candidates[count++] = home_sdk_path;
+    candidates[count++] = home_legacy_path6;
+    candidates[count++] = home_legacy_path;
   }
   candidates[count++] = "libndi.so.6";
   candidates[count++] = "libndi.so";

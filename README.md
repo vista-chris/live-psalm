@@ -173,15 +173,18 @@ Live Psalms can receive NDI sources (cameras, phones, NDI senders) as scene
 video inputs. NDI input needs the NDI 6 runtime installed on the machine (NDI
 Tools 6.x or the NDI SDK runtime); the runtime is not bundled with the app.
 
-1. Install NDI Tools / the NDI runtime so `libndi.so.6` is available.
+1. Install the NDI 6 runtime so `libndi.so.6` is available. A user-local
+   install under `~/.local/opt/ndi-sdk/lib` works without root; the receiver
+   also checks `~/.local/lib/ndi` and the system loader path.
 2. Build the native bridge: `make -C native` (or `npm run build:native`).
 3. In **Settings → Input & Output → NDI source**, click **Discover**, pick a
    source and click **Add NDI**. The source is added to the target scene.
 
 The receiver bridges the NDI video feed to the existing MJPEG scene-source
 pipeline. NDI audio is not routed yet. NDI input is currently enabled on Linux;
-other platforms report it as unavailable. If the runtime is in a non-standard
-folder, start the app with `NDI_RUNTIME_DIR=/path/to/ndi/lib`.
+other platforms report it as unavailable. If the runtime is somewhere else,
+start the app with `NDI_RUNTIME_DIR=/path/to/ndi/lib`; `~/.local/lib/ndi` and
+`~/.local/opt/ndi-sdk/lib` are checked automatically.
 
 ## Project layout
 

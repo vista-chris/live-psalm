@@ -7,8 +7,10 @@ consumes that URL through the existing browser/MJPEG scene-source pipeline.
 ## Runtime requirement
 
 The receiver loads the NDI runtime dynamically (`libndi.so.6`). Install the NDI
-runtime (NDI Tools 6.x or the NDI SDK runtime) on the machine. If the runtime is
-installed in a non-standard folder, launch the app with:
+runtime (NDI Tools 6.x or the NDI SDK runtime) on the machine. A per-user
+runtime install needs no root: the loader checks `~/.local/lib/ndi` and
+`~/.local/opt/ndi-sdk/lib`, then the system loader path. For any other folder,
+launch the app with:
 
 ```bash
 NDI_RUNTIME_DIR=/path/to/ndi/lib ./LivePsalms
