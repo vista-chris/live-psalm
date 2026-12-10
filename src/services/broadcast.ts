@@ -537,6 +537,40 @@ export class BroadcastService {
     return this.obsConnected;
   }
 
+  /** Master switch for the OBS integration, shared with the desktop bridge. */
+  public static isObsEnabled(): boolean {
+    try {
+      return localStorage.getItem('live_psalms_obs_enabled') !== 'false';
+    } catch {
+      return true;
+    }
+  }
+
+  /**
+   * Turns the OBS integration on or off: persists the choice locally, tells
+   * the main process (which owns the real connection and its restart probe),
+   * and drops the dev-server socket when disabling.
+   */
+  public static async setObsEnabled(enabled: boolean): Promise<void> {
+    try {
+      localStorage.setItem('live_psalms_obs_enabled', String(enabled));
+    } catch {
+      /* storage unavailable */
+    }
+    if (!enabled) {
+      this.closeRendererObsSocket();
+      this.notifyObsStatus(false);
+    }
+    const ipc = getElectronIpc();
+    if (ipc) {
+      try {
+        await ipc.invoke('obs-set-enabled', enabled);
+      } catch {
+        /* the integration is optional */
+      }
+    }
+  }
+
   public static onObsStatusChange(cb: (connected: boolean, error?: string) => void): () => void {
     this.obsStatusListeners.add(cb);
     return () => this.obsStatusListeners.delete(cb);
@@ -585,6 +619,10 @@ export class BroadcastService {
   }
 
   public static connectObsWebSocket(url?: string, password = '') {
+    if (!this.isObsEnabled()) {
+      this.notifyObsStatus(false, 'The OBS integration is disabled in Settings.');
+      return;
+    }
     const defaultHost = typeof window !== 'undefined' && window.location.hostname ? window.location.hostname : '127.0.0.1';
     const targetUrl = url || localStorage.getItem('live_psalms_obs_ws_url') || `ws://${defaultHost}:4455`;
     const targetPw = password || localStorage.getItem('live_psalms_obs_ws_pw') || '';

@@ -100,7 +100,7 @@ export const ScenePanel: React.FC<ScenePanelProps> = ({ className, slide, theme,
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button size="xs" variant="outline" title="Select a configured camera, IP Webcam, or capture input as a scene">
+              <Button size="xs" variant="outline" title="Select a camera, IP Webcam, capture or NDI source as a scene">
                 Video inputs{availableVideoInputs.length > 0 ? ` (${availableVideoInputs.length})` : ''}
               </Button>
             </DropdownMenuTrigger>
@@ -108,7 +108,7 @@ export const ScenePanel: React.FC<ScenePanelProps> = ({ className, slide, theme,
               <DropdownMenuLabel>Select video input as scene</DropdownMenuLabel>
               {availableVideoInputs.length === 0 ? (
                 <div className="px-2 py-1.5 text-2xs text-muted-foreground">
-                  No video inputs configured yet. Add cameras or IP Webcam URLs in Settings → Input &amp; Output.
+                  No video inputs configured yet. Add cameras, IP Webcam, capture or NDI sources in the scene editor.
                 </div>
               ) : (
                 availableVideoInputs.map(input => (
@@ -181,7 +181,10 @@ export const ScenePanel: React.FC<ScenePanelProps> = ({ className, slide, theme,
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
-        <div className="grid grid-cols-4 gap-1.5">
+        <div
+          className="grid gap-1.5"
+          style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))' }}
+        >
           {library.scenes.map(scene => {
             const isLive = scene.id === library.activeSceneId;
             const isPreview = scene.id === library.previewSceneId;
@@ -217,7 +220,7 @@ export const ScenePanel: React.FC<ScenePanelProps> = ({ className, slide, theme,
                 title={scene.description || scene.name}
               >
                 <div className="relative">
-                  <img src={sceneThumbnail(scene, 320, 180)} alt="" className="block aspect-video w-full object-cover" />
+                  <img src={sceneThumbnail(scene, 256, 144)} alt="" className="block aspect-video w-full object-cover" />
                   {isLive && (
                     <span className="absolute left-1 top-1 rounded-sm bg-emerald-500 px-1 text-[10px] font-semibold leading-4 text-black">
                       LIVE
@@ -226,7 +229,7 @@ export const ScenePanel: React.FC<ScenePanelProps> = ({ className, slide, theme,
                   <Button
                     size="xs"
                     variant="secondary"
-                    className="absolute bottom-1 right-1 h-5 px-1.5 text-[10px] opacity-0 transition-opacity group-hover:opacity-100"
+                    className="absolute bottom-1 right-1 h-4 px-1 text-[9px] opacity-0 transition-opacity group-hover:opacity-100"
                     onClick={event => {
                       event.stopPropagation();
                       sceneLibrary.setActiveScene(scene.id);
@@ -235,7 +238,7 @@ export const ScenePanel: React.FC<ScenePanelProps> = ({ className, slide, theme,
                     Take
                   </Button>
                 </div>
-                <div className="flex items-center gap-1 px-1.5 py-1">
+                <div className="flex items-center gap-1 px-1 py-0.5">
                   {renamingId === scene.id ? (
                     <Input
                       autoFocus

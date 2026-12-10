@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import {
+  AUDIO_RETIME_FILTER,
+  INTERLEAVE_HEADROOM_US,
   MAX_BITRATE_KBPS,
   RESOLUTION_PRESETS,
+  audioFilter,
+  audioFilterArgs,
+  muxerArgs,
   parseResolution,
   normalizeStreamSettings,
   scaleFilter,
@@ -112,5 +118,68 @@ describe('resolution presets', () => {
     for (const preset of Object.values(RESOLUTION_PRESETS)) {
       expect(parseResolution(`${preset.width}x${preset.height}`)).toEqual(preset);
     }
+  });
+});
+
+describe('audioFilter', () => {
+  it('always re-times the audio timeline', () => {
+    expect(AUDIO_RETIME_FILTER).toBe('aresample=async=1');
+    expect(audioFilter(0)).toBe('aresample=async=1');
+    expect(audioFilter()).toBe('aresample=async=1');
+  });
+
+  it('appends the A/V delay to the same chain', () => {
+    expect(audioFilter(1200)).toBe('aresample=async=1,adelay=1200|1200');
+  });
+
+  it('clamps delays to the engine range instead of emitting nonsense', () => {
+    expect(audioFilter(-250)).toBe('aresample=async=1');
+    expect(audioFilter(9000)).toBe('aresample=async=1,adelay=5000|5000');
+    expect(audioFilter(Number.NaN)).toBe('aresample=async=1');
+  });
+
+  it('produces the -af argument pair', () => {
+    expect(audioFilterArgs(0)).toEqual(['-af', 'aresample=async=1']);
+    expect(audioFilterArgs(500)).toEqual(['-af', 'aresample=async=1,adelay=500|500']);
+  });
+});
+
+describe('muxerArgs', () => {
+  it('bounds interleaving with a positive delta', () => {
+    const args = muxerArgs(0);
+    expect(args[0]).toBe('-max_interleave_delta');
+    expect(Number(args[1])).toBe(INTERLEAVE_HEADROOM_US);
+    // 0 disables ffmpeg's forced flush (ff_interleave_packet_per_dts), which
+    // would let a dry audio stream hold video for the whole outage.
+    expect(Number(args[1])).toBeGreaterThan(0);
+  });
+
+  it('keeps the bound above the configured A/V offset', () => {
+    for (const delay of [0, 250, 1200, 5000]) {
+      const bound = Number(muxerArgs(delay)[1]);
+      // The forced flush must never fire while audio is legitimately delayed,
+      // or the muxer rejects the resulting negative video DTS.
+      expect(bound).toBeGreaterThan(delay * 1000);
+    }
+    expect(Number(muxerArgs(5000)[1])).toBeGreaterThan(Number(muxerArgs(0)[1]));
+  });
+
+  it('clamps nonsense delays like the filter does', () => {
+    expect(muxerArgs(9000)).toEqual(muxerArgs(5000));
+    expect(muxerArgs(-10)).toEqual(muxerArgs(0));
+  });
+});
+
+describe('encoder parity across engines', () => {
+  it('keeps the shared audio re-timing filter in the native engine', () => {
+    const source = readFileSync(new URL('../native/live_psalms_engine.c', import.meta.url), 'utf8');
+    expect(source).toContain(AUDIO_RETIME_FILTER);
+    expect(source).toContain('-max_interleave_delta');
+  });
+
+  it('routes the Electron scene encoder through the shared helpers', () => {
+    const source = readFileSync(new URL('../electron/main.cjs', import.meta.url), 'utf8');
+    expect(source).toContain('audioFilterArgs(delayMs)');
+    expect(source).toContain('...muxerArgs(delayMs)');
   });
 });

@@ -193,8 +193,8 @@ Tools 6.x or the NDI SDK runtime); the runtime is not bundled with the app.
    install under `~/.local/opt/ndi-sdk/lib` works without root; the receiver
    also checks `~/.local/lib/ndi` and the system loader path.
 2. Build the native bridge: `make -C native` (or `npm run build:native`).
-3. In **Settings → Input & Output → NDI source**, click **Discover**, pick a
-   source and click **Add NDI**. The source is added to the target scene.
+3. Open the scene in the **scene editor**, click **NDI**, click **Discover**,
+   pick a source and click **Add NDI**. The source is added to that scene.
 
 The receiver bridges the NDI video feed to the existing MJPEG scene-source
 pipeline. NDI audio is not routed yet. NDI input is currently enabled on Linux;

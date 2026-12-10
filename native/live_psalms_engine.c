@@ -1558,10 +1558,22 @@ static int cmd_stream_scene(int argc, char **argv) {
     close(err_pipe[0]);
     close(err_pipe[1]);
 
-    char br_arg[32], gop_arg[16], fps_arg[16], delay_filter[128];
+    char br_arg[32], gop_arg[16], fps_arg[16], audio_filter[160], mid_arg[16];
     snprintf(br_arg, sizeof(br_arg), "%dk", bitrate);
     snprintf(gop_arg, sizeof(gop_arg), "%d", fps * 2);
     snprintf(fps_arg, sizeof(fps_arg), "%d", fps);
+    /* Keep the AAC timeline monotonic when the capture device drops and comes
+     * back: aresample absorbs the timestamp regression that would otherwise
+     * make the muxer clamp every frame ("Non-monotonic DTS"). */
+    if (delay_ms > 0) {
+      snprintf(audio_filter, sizeof(audio_filter),
+               "aresample=async=1,adelay=%d|%d", delay_ms, delay_ms);
+    } else {
+      snprintf(audio_filter, sizeof(audio_filter), "%s", "aresample=async=1");
+    }
+    /* Bound interleaving above the configured A/V offset, so the forced flush
+     * can never fire while the audio is legitimately delayed. */
+    snprintf(mid_arg, sizeof(mid_arg), "%d", 2000000 + delay_ms * 1000);
 
     const char *args[96];
     int a = 0;
@@ -1656,16 +1668,16 @@ static int cmd_stream_scene(int argc, char **argv) {
       args[a++] = "-r"; args[a++] = fps_arg;
     }
 
-    if (delay_ms > 0) {
-      snprintf(delay_filter, sizeof(delay_filter), "adelay=%d|%d", delay_ms, delay_ms);
-      args[a++] = "-af";
-      args[a++] = delay_filter;
-    }
+    args[a++] = "-af";
+    args[a++] = audio_filter;
 
     args[a++] = "-c:a"; args[a++] = "aac";
     args[a++] = "-b:a"; args[a++] = "192k";
     args[a++] = "-ar"; args[a++] = "48000";
     args[a++] = "-ac"; args[a++] = "2";
+    /* Bound muxer interleaving: a dry audio stream must not hold video
+     * indefinitely.  (0 would disable FFmpeg's forced flush entirely.) */
+    args[a++] = "-max_interleave_delta"; args[a++] = mid_arg;
     args[a++] = "-y";
     args[a++] = "-rtmp_buffer"; args[a++] = "3000";
     args[a++] = "-rtmp_live"; args[a++] = "live";
@@ -1772,7 +1784,7 @@ static int cmd_record(int argc, char **argv) {
     snprintf(abr_arg, sizeof(abr_arg), "%dk", audio_br);
     snprintf(gop_arg, sizeof(gop_arg), "%d", fps * 2);
 
-    const char *args[40];
+    const char *args[48];
     int a = 0;
     args[a++] = ff;
     args[a++] = "-hide_banner";
@@ -1788,10 +1800,14 @@ static int cmd_record(int argc, char **argv) {
     args[a++] = "-pix_fmt"; args[a++] = "yuv420p";
     args[a++] = "-vf"; args[a++] = vf_arg;
     args[a++] = "-g"; args[a++] = gop_arg;
+    /* Same re-timing as the live path: a device drop must not make the
+     * recording muxer see a backwards AAC timeline. */
+    args[a++] = "-af"; args[a++] = "aresample=async=1";
     args[a++] = "-c:a"; args[a++] = "aac";
     args[a++] = "-b:a"; args[a++] = abr_arg;
     args[a++] = "-ar"; args[a++] = "48000";
     args[a++] = "-ac"; args[a++] = "2";
+    args[a++] = "-max_interleave_delta"; args[a++] = "2000000";
     if (strcmp(ext, "mp4") == 0) {
       args[a++] = "-movflags";
       args[a++] = "frag_keyframe+empty_moov";

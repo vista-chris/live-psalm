@@ -116,13 +116,68 @@ function videoCodecArgs(encoder, bitrate, fps) {
   }
 }
 
+/**
+ * Audio re-timing.
+ *
+ * When the microphone or USB interface drops, the renderer keeps the encoder
+ * alive (AudioInputGraph swaps the source node under a stable destination), so
+ * the recovered capture can arrive on a clock that is *behind* the timeline
+ * already written to the muxer.  FFmpeg then refuses to move time backwards
+ * ("Non-monotonic DTS; previous: …, current: …; changing to …") and pins every
+ * AAC frame to the old DTS, collapsing about a second of audio onto a single
+ * timestamp and printing one warning per frame.
+ *
+ * aresample in async mode absorbs the discontinuity (drops samples for an
+ * overlap, inserts silence for a gap) so the output timeline stays monotonic
+ * and the muxer never sees the regression.
+ */
+const AUDIO_RETIME_FILTER = 'aresample=async=1';
+
+/**
+ * How long the muxer may buffer one stream's packets while waiting for
+ * another stream to supply a packet at a comparable timestamp.
+ * FFmpeg's forced-flush branch is guarded by `max_interleave_delta > 0`, so 0
+ * would *disable* the safety valve and let a stalled audio stream hold video
+ * indefinitely.
+ *
+ * The bound must also stay comfortably above the configured A/V offset: if it
+ * fires while the audio is legitimately delayed (audioDelayMs), the muxer
+ * forces video out ahead of the audio, then rejects the resulting negative
+ * video DTS ("Packets poorly interleaved" / "not in the proper order").
+ */
+const INTERLEAVE_HEADROOM_US = 2000000;
+
+/** Audio filter chain: always re-time, optionally delayed for A/V alignment. */
+function audioFilter(delayMs = 0) {
+  const delay = Math.max(0, Math.min(5000, Math.round(Number(delayMs) || 0)));
+  const filters = [AUDIO_RETIME_FILTER];
+  if (delay > 0) filters.push(`adelay=${delay}|${delay}`);
+  return filters.join(',');
+}
+
+/** `-af` argument pair for the encoder. */
+function audioFilterArgs(delayMs = 0) {
+  return ['-af', audioFilter(delayMs)];
+}
+
+/** Muxer arguments that bound interleaving without fighting the A/V delay. */
+function muxerArgs(delayMs = 0) {
+  const delay = Math.max(0, Math.min(5000, Math.round(Number(delayMs) || 0)));
+  return ['-max_interleave_delta', String(INTERLEAVE_HEADROOM_US + delay * 1000)];
+}
+
 module.exports = {
   RESOLUTION_PRESETS,
   SUPPORTED_FPS,
   MIN_BITRATE_KBPS,
   MAX_BITRATE_KBPS,
+  AUDIO_RETIME_FILTER,
+  INTERLEAVE_HEADROOM_US,
   parseResolution,
   normalizeStreamSettings,
   scaleFilter,
+  audioFilter,
+  audioFilterArgs,
+  muxerArgs,
   videoCodecArgs
 };

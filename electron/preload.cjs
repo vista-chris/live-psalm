@@ -45,6 +45,7 @@ const INVOKE_CHANNELS = new Set([
   'get-obs-status',
   'obs-connect',
   'obs-disconnect',
+  'obs-set-enabled',
   'obs-sync',
   'check-ffmpeg',
   'browse-ffmpeg',

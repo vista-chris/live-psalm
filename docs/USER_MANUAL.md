@@ -89,6 +89,7 @@ You can configure the Stage Monitor for your room layout in **Settings → Displ
 - **OBS Studio Integration:**
   - **Browser Source:** Add `http://<YOUR-LAN-IP>:8080/?output=obs` in OBS (supports transparent background in Settings).
   - **Direct Text Files:** Live Psalms automatically writes `live_title.txt`, `live_slide.txt`, `live_subtitle.txt`, `live_combined.txt`, and `lower_third.txt` to `~/Documents/LivePsalms-OBS`.
+  - **WebSocket connection:** Turn the OBS link on or off with **Settings → OBS and network → Enable OBS WebSocket**. When it is off, the app does not connect to OBS or retry in the background; the browser source and text files keep working.
 - **RTMP Live Streaming:** Click **Stream** in the header, enter your YouTube/Facebook/Twitch RTMP URL & Stream Key (requires `ffmpeg` installed on your computer), and click Start Stream.
 
 ---

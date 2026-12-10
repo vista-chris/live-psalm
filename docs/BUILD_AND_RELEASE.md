@@ -184,6 +184,7 @@ cover.
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `SUID sandbox helper … not configured` | dev binary not setuid | `npm start` (adds `--no-sandbox`), or package as `.deb` |
+| `vite build` fails with `[vite:esbuild-transpile] remove …: Access is denied` | a real-time AV scanner briefly holds the large temp file esbuild writes to `%TEMP%`, so its immediate delete is denied | the Vite config pins the build temp to `build/tmp` on Windows (already handled); if it still fails, exclude that folder in the scanner |
 | “ffmpeg was not found” | ffmpeg installed after the app started, or not on the app's `PATH` | use **Locate ffmpeg…** in Stream setup (remembered in userData) |
 | OBS says “requires a WebSocket password” | OBS auth enabled and no password configured | enter the password in Settings → OBS; it is stored `0600` in userData |
 | Audio is silent after a device change | the input is being reacquired | wait for the retry (0.5–5 s); the log reports the recovery, and the stream keeps running |

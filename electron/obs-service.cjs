@@ -42,6 +42,8 @@ class ObsService {
     this.bridge = null;
     this.state = 'disconnected';
     this.lastError = '';
+    /** Master switch for the OBS integration; persisted next to the URL. */
+    this.enabled = true;
     this.url = 'ws://127.0.0.1:4455';
     this.password = '';
     this.pendingConnect = null;
@@ -57,6 +59,7 @@ class ObsService {
       const parsed = JSON.parse(fs.readFileSync(this.configPath, 'utf8'));
       if (typeof parsed.url === 'string' && parsed.url) this.url = parsed.url;
       if (typeof parsed.password === 'string') this.password = parsed.password;
+      if (typeof parsed.enabled === 'boolean') this.enabled = parsed.enabled;
     } catch {
       /* first run, or an unreadable file */
     }
@@ -68,7 +71,7 @@ class ObsService {
       fs.mkdirSync(path.dirname(this.configPath), { recursive: true });
       fs.writeFileSync(
         this.configPath,
-        JSON.stringify({ url: this.url, password: this.password }, null, 2),
+        JSON.stringify({ url: this.url, password: this.password, enabled: this.enabled }, null, 2),
         'utf8'
       );
       // The OBS password is a credential; keep it readable only by this user.
@@ -86,13 +89,38 @@ class ObsService {
     return {
       connected: this.state === 'connected',
       state: this.state,
+      enabled: this.enabled,
       error: this.lastError || undefined,
       url: this.url
     };
   }
 
+  /**
+   * Turns the OBS integration on or off.  Disabling drops the live connection
+   * and stops reconnect attempts; enabling lets the next connect (or the
+   * startup probe) run again.  The choice is persisted with the URL.
+   */
+  async setEnabled(enabled) {
+    const next = Boolean(enabled);
+    if (this.enabled === next) return this.status();
+    this.enabled = next;
+    this.saveConfig();
+    if (!next) {
+      await this.disconnect();
+      this.lastError = '';
+    }
+    return this.status();
+  }
+
   /** Connects, authenticates and provisions sources. Idempotent. */
   connect({ url, password, persist = true } = {}) {
+    if (!this.enabled) {
+      return Promise.resolve({
+        connected: false,
+        enabled: false,
+        error: 'The OBS integration is disabled in Settings.'
+      });
+    }
     if (url) this.url = url;
     if (typeof password === 'string') this.password = password;
     if (persist) this.saveConfig();
@@ -119,6 +147,22 @@ class ObsService {
       bridge.on('log', (message) => console.log('[obs]', message));
 
       const result = await bridge.connect();
+      // The switch (or a manual disconnect) may have changed while the TCP and
+      // authentication handshake was in flight; never resurrect a connection
+      // the operator turned off.
+      if (this.bridge !== bridge || !this.enabled) {
+        try {
+          await bridge.disconnect();
+        } catch {
+          /* already closed */
+        }
+        this.pendingConnect = null;
+        if (!this.enabled) {
+          this.state = 'disconnected';
+          return { connected: false, enabled: false, error: 'The OBS integration is disabled in Settings.' };
+        }
+        return { connected: false, error: 'The connection attempt was superseded.' };
+      }
       if (!result.ok) {
         this.state = 'error';
         this.lastError = result.error || 'Could not connect to OBS.';
@@ -279,6 +323,7 @@ class ObsService {
    * blocks app launch.
    */
   autoConnect() {
+    if (!this.enabled) return;
     if (!this.password && !this.configPath) return;
     this.connect({ persist: false }).catch((error) => {
       this.lastError = error.message;

@@ -8,14 +8,7 @@ import { AudioMeterRow } from './AudioMeter';
 import { useAudioLevels, useAudioSettings } from '../hooks/useAudio';
 import { audioMonitor, type AudioSource } from '../services/audioMonitor';
 import { audioOutputMonitor, loadMonitorSettings, saveMonitorSettings, MonitorSettings } from '../services/audioMonitorOut';
-import { getActiveScene, sceneLibrary, useSceneLibrary } from '../scene/store';
-import {
-  createBrowserElement,
-  createCameraElement,
-  createCaptureElement,
-  createVideoDeviceElement
-} from '../scene/types';
-import { selectVideoInputAsScene, videoInputStore } from '../scene/videoInputs';
+import { useSceneLibrary } from '../scene/store';
 import { cn } from '../lib/utils';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -99,6 +92,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     () => localStorage.getItem('live_psalms_obs_ws_pw') || ''
   );
   const [obsConnected, setObsConnected] = useState<boolean>(() => BroadcastService.isObsConnected());
+  const [obsEnabled, setObsEnabled] = useState<boolean>(() => BroadcastService.isObsEnabled());
   const [obsError, setObsError] = useState<string>('');
   const [obsOutputDir, setObsOutputDir] = useState<string>('~/Documents/LivePsalms-OBS');
   const [copiedKey, setCopiedKey] = useState<string>('');
@@ -108,18 +102,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const audioLevels = useAudioLevels();
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
   const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
-  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const sceneState = useSceneLibrary();
-  const [ioSceneId, setIoSceneId] = useState<string>('');
-  const [selectedVideoDeviceId, setSelectedVideoDeviceId] = useState<string>('');
-  const [ipcamUrl, setIpcamUrl] = useState<string>(
-    () => localStorage.getItem('live_psalms_ipcam_url') || 'http://192.168.1.195:8080/browserfs.html'
-  );
-  const [ioNotice, setIoNotice] = useState<string>('');
-  const [ndiSources, setNdiSources] = useState<{ name: string; url?: string }[]>([]);
-  const [selectedNdiSource, setSelectedNdiSource] = useState<string>('');
-  const [ndiLoading, setNdiLoading] = useState(false);
-  const [ndiError, setNdiError] = useState<string>('');
   const [monitor, setMonitor] = useState<MonitorSettings>(() => loadMonitorSettings());
   const [audioDelayMs, setAudioDelayMs] = useState<number>(() =>
     Number(localStorage.getItem('live_psalms_audio_delay_ms') || 0)
@@ -145,7 +128,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         if (cancelled) return;
         setAudioDevices(devices.filter(d => d.kind === 'audioinput'));
         setOutputDevices(devices.filter(d => d.kind === 'audiooutput'));
-        setVideoDevices(devices.filter(d => d.kind === 'videoinput'));
       } catch {
         /* ignore permission or enumeration failures */
       }
@@ -231,7 +213,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           .catch(() => {});
         ipc
           .invoke('get-obs-status')
-          .then((status: { connected?: boolean }) => {
+          .then((status: { connected?: boolean; enabled?: boolean }) => {
+            if (typeof status?.enabled === 'boolean') setObsEnabled(status.enabled);
             if (status?.connected) setObsConnected(true);
           })
           .catch(() => {});
@@ -305,6 +288,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setSettings(StorageService.getSettings());
     setCustomBibles(StorageService.getCustomBibles());
     setObsConnected(BroadcastService.isObsConnected());
+    setObsEnabled(BroadcastService.isObsEnabled());
     setBackupNotice('');
     refreshSystemInfo();
 
@@ -517,6 +501,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const logoSize = settings.churchProfile?.logoSize ?? 35;
   const transitionMs = settings.transitionDurationMs ?? 300;
   const networkBase = `http://${hostIp}:${port}`;
+
+  const toggleObsEnabled = async (enabled: boolean) => {
+    setObsEnabled(enabled);
+    setObsError('');
+    if (!enabled) setObsConnected(false);
+    await BroadcastService.setObsEnabled(enabled);
+    if (enabled) {
+      // Report reality immediately: connects when OBS is running, otherwise
+      // the status listener surfaces the reason.
+      BroadcastService.connectObsWebSocket(obsWsUrl, obsWsPassword);
+    }
+  };
 
   return (
     <Dialog
@@ -1044,382 +1040,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             {activeTab === 'io' && (() => {
-              const targetScene =
-                sceneState.scenes.find(s => s.id === ioSceneId) ||
-                getActiveScene(sceneState) ||
-                sceneState.scenes[0];
-              const sceneVideoSources = (targetScene?.elements || []).filter(
-                el =>
-                  el.type === 'camera' ||
-                  el.type === 'videoDevice' ||
-                  el.type === 'browser' ||
-                  el.type === 'display' ||
-                  el.type === 'window'
-              );
-              const flashIoNotice = (msg: string) => {
-                setIoNotice(msg);
-                setTimeout(() => setIoNotice(''), 2500);
-              };
-              const addSceneVideoElement = (element: ReturnType<typeof createCameraElement> | ReturnType<typeof createBrowserElement> | ReturnType<typeof createCaptureElement> | ReturnType<typeof createVideoDeviceElement>) => {
-                // Save to the shared video inputs list so it can be selected directly as a Scene
-                videoInputStore.upsert({
-                  name: element.name,
-                  kind: element.type,
-                  deviceId: 'deviceId' in element ? element.deviceId : undefined,
-                  url: 'url' in element ? element.url : undefined
-                });
-                if (!targetScene) return;
-                const lowestZ = targetScene.elements.reduce((min, el) => Math.min(min, el.zIndex), 0);
-                sceneLibrary.updateScene(targetScene.id, current => ({
-                  ...current,
-                  elements: [
-                    ...current.elements,
-                    {
-                      ...element,
-                      zIndex: lowestZ - 1,
-                      frame: { x: 0, y: 0, width: current.canvas.width, height: current.canvas.height }
-                    }
-                  ]
-                }));
-                flashIoNotice(`Added "${element.name}" to ${targetScene.name} & saved to Video Inputs`);
-              };
-
-              const discoverNdiSources = async () => {
-                setNdiLoading(true);
-                setNdiError('');
-                try {
-                  const ipc = getElectronIpc();
-                  if (!ipc) {
-                    setNdiError('NDI discovery requires the Live Psalms desktop app.');
-                    return;
-                  }
-                  const result = await ipc.invoke('ndi-list-sources');
-                  if (result?.ok && Array.isArray(result.sources)) {
-                    setNdiSources(result.sources);
-                    setNdiError(
-                      result.sources.length === 0
-                        ? 'No NDI sources found. Make sure the source is online on the same network.'
-                        : ''
-                    );
-                    if (result.sources[0]?.name) {
-                      setSelectedNdiSource(prev => prev || result.sources[0].name);
-                    }
-                  } else {
-                    setNdiError(result?.error || 'NDI discovery failed.');
-                  }
-                } catch (error) {
-                  setNdiError(error instanceof Error ? error.message : 'NDI discovery failed.');
-                } finally {
-                  setNdiLoading(false);
-                }
-              };
-
-              const addNdiSource = (sourceName: string) => {
-                const source = ndiSources.find(item => item.name === sourceName);
-                if (!source) return;
-                addSceneVideoElement(
-                  createBrowserElement({
-                    name: `NDI · ${source.name}`,
-                    url: `ndi://${encodeURIComponent(source.name)}`,
-                    radius: 0
-                  })
-                );
-              };
               return (
               <div className="space-y-5">
-                <FieldGroup
-                  title="Video inputs (Scenes)"
-                  description="Configure cameras, IP Webcam browser feeds, capture cards, and screen capture sources for your Broadcast Scenes."
-                >
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <Field label="Target scene">
-                      <Select
-                        value={targetScene?.id || ''}
-                        onValueChange={val => setIoSceneId(val)}
-                      >
-                        <SelectTrigger aria-label="Target scene for video inputs">
-                          <SelectValue placeholder="Select a scene" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {sceneState.scenes.map(sc => (
-                            <SelectItem key={sc.id} value={sc.id}>
-                              {sc.name}{sc.id === sceneState.activeSceneId ? ' (Live)' : ''}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </Field>
-
-                    <Field label="Camera / capture device">
-                      <div className="flex items-center gap-1.5">
-                        <Select
-                          value={selectedVideoDeviceId || 'default'}
-                          onValueChange={val => setSelectedVideoDeviceId(val === 'default' ? '' : val)}
-                        >
-                          <SelectTrigger className="flex-1" aria-label="Camera video input device">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="default">Default camera</SelectItem>
-                            {videoDevices.map((dev, idx) => (
-                              <SelectItem key={dev.deviceId || idx} value={dev.deviceId}>
-                                {dev.label || `Camera ${idx + 1}`}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => {
-                            const dev = videoDevices.find(d => d.deviceId === selectedVideoDeviceId);
-                            addSceneVideoElement(
-                              createCameraElement({
-                                name: dev?.label || 'Camera',
-                                deviceId: selectedVideoDeviceId
-                              })
-                            );
-                          }}
-                        >
-                          Add
-                        </Button>
-                      </div>
-                    </Field>
-                  </div>
-
-                  <Field
-                    label="IP Webcam / Browser camera URL"
-                    hint="Supports Android IP Webcam (e.g. http://192.168.1.195:8080/browserfs.html), MJPEG streams (/video), or any web camera URL via the native C MJPEG proxy."
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <Input
-                        type="url"
-                        value={ipcamUrl}
-                        onChange={e => {
-                          setIpcamUrl(e.target.value);
-                          localStorage.setItem('live_psalms_ipcam_url', e.target.value);
-                        }}
-                        placeholder="http://192.168.1.195:8080/browserfs.html"
-                        className="flex-1 font-mono text-xs"
-                      />
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        disabled={!ipcamUrl.trim()}
-                        onClick={() => {
-                          const trimmed = ipcamUrl.trim();
-                          localStorage.setItem('live_psalms_ipcam_url', trimmed);
-                          addSceneVideoElement(
-                            createBrowserElement({
-                              name: 'IP Camera (Browser)',
-                              url: trimmed
-                            })
-                          );
-                        }}
-                      >
-                        Add IP Cam
-                      </Button>
-                    </div>
-                  </Field>
-
-                  <Field
-                    label="NDI source"
-                    hint="Discover NDI cameras and senders on the local network. Video only; NDI audio is not routed yet."
-                  >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Select value={selectedNdiSource} onValueChange={setSelectedNdiSource}>
-                        <SelectTrigger className="min-w-[220px] flex-1" aria-label="NDI source">
-                          <SelectValue
-                            placeholder={ndiSources.length ? 'Choose an NDI source' : 'Discover sources first'}
-                          />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {ndiSources.map(source => (
-                            <SelectItem key={source.name} value={source.name}>
-                              {source.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={ndiLoading}
-                        onClick={() => void discoverNdiSources()}
-                      >
-                        {ndiLoading ? 'Searching…' : 'Discover'}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        disabled={!selectedNdiSource}
-                        onClick={() => addNdiSource(selectedNdiSource)}
-                      >
-                        Add NDI
-                      </Button>
-                    </div>
-                    {ndiError && <p className="mt-1 text-2xs text-warning">{ndiError}</p>}
-                  </Field>
-
-                  <Field label="Other camera & capture sources">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        onClick={() => {
-                          const dev = videoDevices.find(d => d.deviceId === selectedVideoDeviceId);
-                          addSceneVideoElement(
-                            createVideoDeviceElement({
-                              name: dev?.label || 'Capture Card',
-                              deviceId: selectedVideoDeviceId
-                            })
-                          );
-                        }}
-                      >
-                        + Video capture card
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        onClick={() => addSceneVideoElement(createCaptureElement('display', { name: 'Display capture' }))}
-                      >
-                        + Display capture
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        onClick={() => addSceneVideoElement(createCaptureElement('window', { name: 'Window capture' }))}
-                      >
-                        + Window capture
-                      </Button>
-                    </div>
-                  </Field>
-
-                  {ioNotice && <p className="text-2xs text-success">{ioNotice}</p>}
-
-                  {targetScene && (
-                    <div className="rounded-md border border-border bg-background/40 p-2.5">
-                      <div className="mb-1.5 flex items-center justify-between">
-                        <span className="text-2xs font-medium text-foreground">
-                          Active video sources in “{targetScene.name}”
-                        </span>
-                        <span className="text-2xs text-muted-foreground">
-                          {sceneVideoSources.length} source{sceneVideoSources.length === 1 ? '' : 's'}
-                        </span>
-                      </div>
-                      {sceneVideoSources.length === 0 ? (
-                        <p className="text-2xs text-muted-foreground">
-                          No video sources in this scene yet. Add a camera, IP Webcam, or capture source above.
-                        </p>
-                      ) : (
-                        <div className="space-y-2">
-                          {sceneVideoSources.map(el => {
-                            const isNdiSource = el.type === 'browser' && el.url.startsWith('ndi://');
-                            return (
-                            <div
-                              key={el.id}
-                              className="flex flex-col gap-1.5 border-t border-border/70 pt-2 first:border-t-0 first:pt-0 sm:flex-row sm:items-center sm:justify-between"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <p className="truncate text-xs font-medium text-foreground">{el.name}</p>
-                                <p className="text-2xs text-muted-foreground">
-                                  {isNdiSource
-                                    ? 'NDI source'
-                                    : el.type === 'browser'
-                                    ? 'Browser / IP Webcam'
-                                    : el.type === 'camera'
-                                    ? 'Camera'
-                                    : el.type === 'videoDevice'
-                                    ? 'Video capture device'
-                                    : el.type === 'display'
-                                    ? 'Display capture'
-                                    : 'Window capture'}
-                                </p>
-                              </div>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {(el.type === 'camera' || el.type === 'videoDevice') && (
-                                  <Select
-                                    value={el.deviceId || 'default'}
-                                    onValueChange={val =>
-                                      sceneLibrary.updateElement(targetScene.id, el.id, {
-                                        deviceId: val === 'default' ? '' : val
-                                      })
-                                    }
-                                  >
-                                    <SelectTrigger className="h-7 w-[170px] text-2xs" aria-label={`Device for ${el.name}`}>
-                                      <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                      <SelectItem value="default">Default camera</SelectItem>
-                                      {videoDevices.map((dev, idx) => (
-                                        <SelectItem key={dev.deviceId || idx} value={dev.deviceId}>
-                                          {dev.label || `Camera ${idx + 1}`}
-                                        </SelectItem>
-                                      ))}
-                                    </SelectContent>
-                                  </Select>
-                                )}
-                                {el.type === 'browser' && !isNdiSource && (
-                                  <Input
-                                    type="url"
-                                    value={el.url}
-                                    onChange={e =>
-                                      sceneLibrary.updateElement(targetScene.id, el.id, { url: e.target.value })
-                                    }
-                                    className="h-7 w-[220px] font-mono text-2xs"
-                                    aria-label={`URL for ${el.name}`}
-                                  />
-                                )}
-                                {isNdiSource && <Badge variant="outline">NDI</Badge>}
-                                <Button
-                                  type="button"
-                                  size="xs"
-                                  variant="outline"
-                                  onClick={() => {
-                                    const saved = videoInputStore.upsert({
-                                      name: el.name,
-                                      kind: el.type as 'camera' | 'videoDevice' | 'browser' | 'display' | 'window',
-                                      deviceId: 'deviceId' in el ? el.deviceId : undefined,
-                                      url: 'url' in el ? el.url : undefined
-                                    });
-                                    selectVideoInputAsScene(saved, false);
-                                    flashIoNotice(`Scene "${saved.name}" ready in Scenes`);
-                                  }}
-                                >
-                                  Use as scene
-                                </Button>
-                                <Button
-                                  type="button"
-                                  size="xs"
-                                  variant="ghost"
-                                  onClick={() =>
-                                    sceneLibrary.updateScene(targetScene.id, current => ({
-                                      ...current,
-                                      elements: current.elements.filter(item => item.id !== el.id)
-                                    }))
-                                  }
-                                >
-                                  Remove
-                                </Button>
-                              </div>
-                            </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </FieldGroup>
-
-                <Separator />
-
                 <FieldGroup
                   title="Audio input"
                   description="Select the microphone or line input fed into the stream and audio meter."
@@ -1803,10 +1425,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {activeTab === 'obs' && (
               <div className="space-y-5">
                 <FieldGroup title="OBS Studio" description="Connect over the OBS WebSocket server (OBS 28 and later).">
-                  <div>
-                    <Badge variant={obsConnected ? 'success' : 'outline'}>
-                      {obsConnected ? 'Connected' : 'Disconnected'}
-                    </Badge>
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <Label htmlFor="settings-obs-enabled">Enable OBS WebSocket</Label>
+                      <p className="mt-0.5 text-2xs leading-relaxed text-muted-foreground">
+                        Connect to OBS Studio’s WebSocket server for titles, slides and the browser source.
+                        Turn this off when OBS is not used.
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Badge variant={obsEnabled && obsConnected ? 'success' : 'outline'}>
+                        {!obsEnabled ? 'Disabled' : obsConnected ? 'Connected' : 'Disconnected'}
+                      </Badge>
+                      <Switch
+                        id="settings-obs-enabled"
+                        checked={obsEnabled}
+                        onCheckedChange={(value) => void toggleObsEnabled(value)}
+                        aria-label="Enable OBS WebSocket"
+                      />
+                    </div>
                   </div>
 
                   <div className="flex items-start justify-between gap-4">
@@ -1856,7 +1493,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {obsError && <p className="text-2xs text-destructive">{obsError}</p>}
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {obsConnected ? (
+                    {!obsEnabled ? (
+                      <p className="text-2xs text-muted-foreground">
+                        OBS integration is off. Turn on “Enable OBS WebSocket” to connect.
+                      </p>
+                    ) : obsConnected ? (
                       <>
                         <Button
                           type="button"

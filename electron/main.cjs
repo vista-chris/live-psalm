@@ -14,7 +14,13 @@ const {
 } = require('./local-auth.cjs');
 const { ObsService } = require('./obs-service.cjs');
 const { SseHub } = require('./sse-hub.cjs');
-const { normalizeStreamSettings, scaleFilter, videoCodecArgs } = require('./encoder-config.cjs');
+const {
+  normalizeStreamSettings,
+  scaleFilter,
+  audioFilterArgs,
+  muxerArgs,
+  videoCodecArgs
+} = require('./encoder-config.cjs');
 
 /*
  * Chromium's OS sandbox needs either a setuid-root `chrome-sandbox` helper or
@@ -1114,8 +1120,19 @@ registerHandle('regenerate-pairing-tokens', () => {
 });
 
 registerHandle('get-obs-status', () =>
-  obsService ? obsService.status() : { connected: false, state: 'unavailable' }
+  obsService ? obsService.status() : { connected: false, state: 'unavailable', enabled: false }
 );
+
+registerHandle('obs-set-enabled', async (_event, enabled) => {
+  if (!obsService) {
+    return { connected: false, enabled: false, state: 'unavailable', error: 'OBS bridge is not available.' };
+  }
+  const status = await obsService.setEnabled(Boolean(enabled));
+  // Turning the integration back on should connect when OBS is already up,
+  // without making the operator press Connect as well.
+  if (status.enabled) probeObsAndConnect();
+  return status;
+});
 
 registerHandle('obs-connect', async (_event, options = {}) => {
   if (!obsService) return { connected: false, error: 'OBS bridge is not available.' };
@@ -1918,6 +1935,10 @@ registerHandle('start-stream', async (_event, { rtmpUrl, resolution = '1920x1080
           ? ['-f', 'aac', '-i', `tcp://127.0.0.1:${audioServer.port}`, '-c:a', 'copy', '-bsf:a', 'aac_adtstoasc']
           : ['-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2']),
         ...videoCodecArgs('libx264', bitrate, fps),
+        // Audio is copied from the renderer's AAC encoder, so it cannot be
+        // re-timed here; the muxer bound still keeps a dry audio stream from
+        // holding video.
+        ...muxerArgs(),
         '-rtmp_buffer', '3000',
         '-rtmp_live', 'live',
         '-f', 'flv',
@@ -1959,7 +1980,9 @@ registerHandle('start-stream', async (_event, { rtmpUrl, resolution = '1920x1080
       }
 
       const delayMs = audio && typeof audio.delayMs === 'number' ? Math.max(0, Math.min(5000, Math.round(audio.delayMs))) : 0;
-      const audioArgs = delayMs > 0 ? ['-af', `adelay=${delayMs}|${delayMs}`] : [];
+      // Always re-time: a device drop must not push the AAC timeline backwards
+      // into the muxer (see audioFilter in encoder-config.cjs).
+      const audioArgs = audioFilterArgs(delayMs);
       // Pick the fastest encoder that actually initialises: hardware keeps the
       // CPU free and still honours CBR, which is what OBS relies on.
       const hardwareCandidates = ['h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_vaapi'];
@@ -1994,6 +2017,7 @@ registerHandle('start-stream', async (_event, { rtmpUrl, resolution = '1920x1080
         '-b:a', '160k',
         '-ar', '48000',
         '-ac', '2',
+        ...muxerArgs(delayMs),
         '-y',
         '-rtmp_buffer', '3000',
         '-rtmp_live', 'live',
@@ -2781,6 +2805,32 @@ registerHandle('get-native-media-devices', async () => {
   return result;
 });
 
+/**
+ * Connect to OBS only when something is actually listening on its WebSocket
+ * port.  Called at startup and when the operator re-enables the integration.
+ */
+function probeObsAndConnect() {
+  if (!obsService || obsService.enabled === false) return;
+  const socket = net.connect({ port: 4455, host: '127.0.0.1' });
+  let settled = false;
+  const finish = (open) => {
+    if (settled) return;
+    settled = true;
+    socket.destroy();
+    if (open) {
+      try {
+        obsService.autoConnect();
+      } catch {
+        /* OBS is optional */
+      }
+    }
+  };
+  socket.setTimeout(1200);
+  socket.once('connect', () => finish(true));
+  socket.once('timeout', () => finish(false));
+  socket.once('error', () => finish(false));
+}
+
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   await getConnectedDisplaysList().catch(() => {});
@@ -2854,26 +2904,7 @@ app.whenReady().then(async () => {
   // Try OBS in the background, but only when something is listening on the
   // OBS port.  Blindly connecting (the old behaviour) produced a reconnect
   // loop and log noise on every machine without OBS.
-  setTimeout(() => {
-    const socket = net.connect({ port: 4455, host: '127.0.0.1' });
-    let settled = false;
-    const finish = (open) => {
-      if (settled) return;
-      settled = true;
-      socket.destroy();
-      if (open) {
-        try {
-          obsService.autoConnect();
-        } catch {
-          /* OBS is optional */
-        }
-      }
-    };
-    socket.setTimeout(1200);
-    socket.once('connect', () => finish(true));
-    socket.once('timeout', () => finish(false));
-    socket.once('error', () => finish(false));
-  }, 1500);
+  setTimeout(() => probeObsAndConnect(), 1500);
 
   const broadcastDisplayChange = async () => {
     const list = await getConnectedDisplaysList();

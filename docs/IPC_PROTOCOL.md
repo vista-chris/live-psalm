@@ -70,6 +70,7 @@ Rules:
 | `get-obs-status` | — | `{ connected, state, error?, url }` |
 | `obs-connect` | `{ url, password }` | `{ connected, error? }` |
 | `obs-disconnect` | — | `{ connected: false }` |
+| `obs-set-enabled` | `boolean` | `{ connected, enabled, state, error?, url }` |
 | `obs-sync` | `{ title, content, subtitle, ticker, isBlack, isClear }` | `{ ok, obsConnected, error? }` |
 | `check-ffmpeg` | — | `{ found, path?, version? }` |
 | `browse-ffmpeg` | — | `{ path? }` (native dialog) |

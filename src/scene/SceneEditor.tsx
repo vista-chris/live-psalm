@@ -11,6 +11,7 @@ import { Switch } from '../components/ui/switch';
 import { SceneCanvas } from './SceneCanvas';
 import { sceneLibrary, useSceneLibrary } from './store';
 import { listAudioDevices, listDesktopSources, listVideoDevices } from './sources';
+import { getElectronIpc } from '../services/electronBridge';
 import { SYSTEM_FONTS, useFontLibrary } from '../services/fontLibrary';
 import { alignFrame, snapLines, snapMove, snapToLines } from './editing';
 import {
@@ -24,6 +25,7 @@ import {
   createCaptureElement,
   createImageElement,
   createMediaElement,
+  createNdiElement,
   createPresentationElement,
   createSceneSourceElement,
   createShapeElement,
@@ -77,6 +79,11 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
   const [historyIndex, setHistoryIndex] = React.useState(0);
   const [layerDragId, setLayerDragId] = React.useState<string | null>(null);
   const [clipboard, setClipboard] = React.useState<SceneElement | null>(null);
+  const [ndiOpen, setNdiOpen] = React.useState(false);
+  const [ndiSources, setNdiSources] = React.useState<{ name: string; url?: string }[]>([]);
+  const [selectedNdiSource, setSelectedNdiSource] = React.useState('');
+  const [ndiLoading, setNdiLoading] = React.useState(false);
+  const [ndiError, setNdiError] = React.useState('');
   const stageRef = React.useRef<HTMLDivElement>(null);
   const stageContainerRef = React.useRef<HTMLDivElement>(null);
   const dragRef = React.useRef<{
@@ -435,6 +442,45 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
     setSelectedId(element.id);
   };
 
+  const discoverNdiSources = async () => {
+    setNdiLoading(true);
+    setNdiError('');
+    try {
+      const ipc = getElectronIpc();
+      if (!ipc) {
+        setNdiError('NDI discovery requires the Live Psalms desktop app.');
+        return;
+      }
+      const result = await ipc.invoke('ndi-list-sources');
+      if (result?.ok && Array.isArray(result.sources)) {
+        setNdiSources(result.sources);
+        if (result.sources.length === 0) {
+          setNdiError('No NDI sources found. Make sure the source is online on the same network.');
+        }
+        if (result.sources[0]?.name) {
+          setSelectedNdiSource(previous => previous || result.sources[0].name);
+        }
+      } else {
+        setNdiError(result?.error || 'NDI discovery failed.');
+      }
+    } catch (error) {
+      setNdiError(error instanceof Error ? error.message : 'NDI discovery failed.');
+    } finally {
+      setNdiLoading(false);
+    }
+  };
+
+  const openNdiPicker = () => {
+    setNdiOpen(true);
+    if (ndiSources.length === 0 && !ndiLoading) void discoverNdiSources();
+  };
+
+  const addNdiSource = (sourceName: string) => {
+    if (!sourceName) return;
+    addElement(createNdiElement(sourceName));
+    setNdiOpen(false);
+  };
+
   const duplicateElement = (element: SceneElement) => {
     if (!draft) return;
     const copy = {
@@ -530,6 +576,9 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
             <Button size="xs" variant="secondary" onClick={() => addElement(createBrowserElement())}>
               Browser
             </Button>
+            <Button size="xs" variant="secondary" onClick={openNdiPicker}>
+              NDI
+            </Button>
             <Button size="xs" variant="secondary" onClick={() => addElement(createPresentationElement())}>
               Presentation
             </Button>
@@ -567,6 +616,43 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
               ))}
             </div>
           </div>
+
+          {ndiOpen && (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-background/60 px-2 py-1.5">
+              <span className="text-2xs font-medium text-muted-foreground">NDI source</span>
+              <Select value={selectedNdiSource} onValueChange={setSelectedNdiSource}>
+                <SelectTrigger className="h-7 min-w-[200px] text-2xs" aria-label="NDI source">
+                  <SelectValue placeholder={ndiSources.length ? 'Choose an NDI source' : 'Discover sources first'} />
+                </SelectTrigger>
+                <SelectContent>
+                  {ndiSources.map(source => (
+                    <SelectItem key={source.name} value={source.name}>
+                      {source.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button size="xs" variant="outline" disabled={ndiLoading} onClick={() => void discoverNdiSources()}>
+                {ndiLoading ? 'Searching…' : 'Discover'}
+              </Button>
+              <Button
+                size="xs"
+                variant="secondary"
+                disabled={!selectedNdiSource}
+                onClick={() => addNdiSource(selectedNdiSource)}
+              >
+                Add NDI
+              </Button>
+              <Button size="xs" variant="ghost" onClick={() => setNdiOpen(false)}>
+                Cancel
+              </Button>
+              {ndiError ? (
+                <span className="text-2xs text-warning">{ndiError}</span>
+              ) : (
+                <span className="text-2xs text-muted-foreground">Video only; NDI audio is not routed.</span>
+              )}
+            </div>
+          )}
 
           <div className="flex min-h-0 flex-1 gap-3">
             {/* Layers */}

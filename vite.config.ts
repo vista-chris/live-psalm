@@ -9,6 +9,21 @@ import { createRequire } from 'module';
 const sseClients = new Set<any>();
 const cachedPayloads = new Map<string, any>();
 
+// Keep the build's temporary files inside the repository on Windows.
+//
+// A real-time AV scanner opens a newly written file in %TEMP% for a moment.
+// esbuild writes large transform buffers to `os.tmpdir()` and deletes them
+// immediately, so that scan turns the delete into "remove ...: Access is
+// denied" and aborts the production build after the chunk has been generated.
+// Pinning the temp directory to the repo avoids the interaction and keeps
+// build scratch data out of the system temp directory.
+if (process.platform === 'win32') {
+  const buildTemp = path.join(process.cwd(), 'build', 'tmp');
+  fs.mkdirSync(buildTemp, { recursive: true });
+  process.env.TEMP = buildTemp;
+  process.env.TMP = buildTemp;
+}
+
 // OBS Studio bridge: the same implementation the packaged app uses
 // (electron/obs-service.cjs), so authentication, reconnection, response
 // validation and source de-duplication behave identically in both places.

@@ -356,6 +356,19 @@ export function createBrowserElement(patch: Partial<BrowserElement> = {}): Brows
     ...patch
   };
 }
+export function createNdiElement(sourceName: string, patch: Partial<BrowserElement> = {}): BrowserElement {
+  // NDI is a video feed rather than a web page, so it rides on the browser
+  // element: the canvas resolves `ndi://<name>` through the native MJPEG
+  // bridge.  Full-frame and square-cornered like the other capture sources.
+  return createBrowserElement({
+    name: `NDI · ${sourceName}`,
+    url: `ndi://${encodeURIComponent(sourceName)}`,
+    radius: 0,
+    frame: { x: 0, y: 0, width: SCENE_WIDTH, height: SCENE_HEIGHT },
+    zIndex: 1,
+    ...patch
+  });
+}
 export function createPresentationElement(patch: Partial<PresentationElement> = {}): PresentationElement {
   return {
     type: 'presentation',

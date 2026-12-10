@@ -1,4 +1,7 @@
 import { EventEmitter } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ObsService } from '../electron/obs-service.cjs';
 
@@ -206,5 +209,96 @@ describe('ObsService push', () => {
     const result = await service.push({ title: 't' });
     expect(result).toEqual({ connected: false });
     expect(bridge.requests).toHaveLength(0);
+  });
+});
+
+describe('ObsService master switch', () => {
+  it('is enabled by default and exposes the switch in status', () => {
+    const service = makeService(new FakeBridge());
+    expect(service.status().enabled).toBe(true);
+  });
+
+  it('refuses to connect while disabled', async () => {
+    const bridge = new FakeBridge();
+    let factories = 0;
+    const service = new ObsService({
+      bridgeFactory: () => {
+        factories += 1;
+        return bridge;
+      }
+    });
+    await service.setEnabled(false);
+
+    const result = await service.connect({ persist: false });
+    expect(result.connected).toBe(false);
+    expect(result.error).toMatch(/disabled/i);
+    expect(factories).toBe(0);
+  });
+
+  it('drops a live connection when disabled and reconnects when enabled', async () => {
+    const bridge = new FakeBridge();
+    const service = makeService(bridge);
+    expect((await service.connect({ persist: false })).connected).toBe(true);
+
+    await service.setEnabled(false);
+    expect(service.status().connected).toBe(false);
+    expect(bridge.state).toBe('disconnected');
+
+    await service.setEnabled(true);
+    expect((await service.connect({ persist: false })).connected).toBe(true);
+  });
+
+  it('does not auto-connect while disabled', async () => {
+    const bridge = new FakeBridge();
+    let factories = 0;
+    const service = new ObsService({
+      configPath: join(tmpdir(), `lp-obs-${Date.now()}.json`),
+      bridgeFactory: () => {
+        factories += 1;
+        return bridge;
+      }
+    });
+    await service.setEnabled(false);
+    service.autoConnect();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(factories).toBe(0);
+  });
+
+  it('ignores a connection that completes after being disabled', async () => {
+    let release: (() => void) | null = null;
+    class SlowBridge extends FakeBridge {
+      async connect() {
+        await new Promise<void>(resolve => {
+          release = resolve;
+        });
+        return super.connect();
+      }
+    }
+    const bridge = new SlowBridge();
+    const service = makeService(bridge);
+    const pending = service.connect({ persist: false });
+    while (!release) await new Promise(resolve => setTimeout(resolve, 0));
+    await service.setEnabled(false);
+    (release as () => void)();
+
+    const result = await pending;
+    expect(result.connected).toBe(false);
+    expect(service.status().connected).toBe(false);
+    expect(service.status().enabled).toBe(false);
+  });
+
+  it('persists the switch next to the connection settings', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lp-obs-config-'));
+    const configPath = join(dir, 'obs-connection.json');
+    try {
+      const first = new ObsService({ configPath, bridgeFactory: () => new FakeBridge() });
+      await first.setEnabled(false);
+      expect(JSON.parse(readFileSync(configPath, 'utf8')).enabled).toBe(false);
+
+      const reloaded = new ObsService({ configPath, bridgeFactory: () => new FakeBridge() });
+      expect(reloaded.status().enabled).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
