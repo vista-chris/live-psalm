@@ -10,18 +10,19 @@
  *
  * The receiver does not link or bundle libndi; install the NDI runtime (NDI
  * Tools / NDI SDK runtime). Set NDI_RUNTIME_DIR to a folder containing
- * libndi.so.6 if it is not on the loader path.
+ * libndi.so.6 (Linux) or Processing.NDI.Lib.x64.dll (Windows) if it is not on
+ * the loader path.
  */
 
+/* Must precede every system header: with a strict -std=c99/c11 glibc only
+ * exposes clock_gettime/nanosleep when this is requested explicitly.
+ * platform.h carries the same guarded fallback for other translation units. */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
+#endif
 
-#include <arpa/inet.h>
-#include <dlfcn.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <pthread.h>
+#include "platform.h"
+
 #include <setjmp.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -29,17 +30,25 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/select.h>
-#include <sys/socket.h>
-#include <time.h>
-#include <unistd.h>
 
 #include "ndi/include/Processing.NDI.Lib.h"
 #include "ndi/include/Processing.NDI.DynamicLoad.h"
-#include "third_party/jpeg/jpeglib.h"
 #include "frame_hub.h"
 
-#define NDI_RECEIVER_VERSION "1.0.0"
+#ifdef LP_WINDOWS
+/* Windows needs no third-party JPEG library: frames are encoded with the
+ * OS-provided Windows Imaging Component, so the packaged receiver has no
+ * runtime DLL dependency beyond the NDI runtime itself. */
+#define COBJMACROS
+#include <wincodec.h>
+#include <ole2.h>
+#include <ocidl.h>
+#include <oleauto.h>
+#else
+#include "third_party/jpeg/jpeglib.h"
+#endif
+
+#define NDI_RECEIVER_VERSION "1.1.0"
 #define MJPEG_MAX_CLIENTS 16
 
 static volatile sig_atomic_t g_stop = 0;
@@ -50,9 +59,7 @@ static void handle_signal(int sig) {
 }
 
 static double now_ms(void) {
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;
+  return lp_now_ms();
 }
 
 static void json_string(const char* s) {
@@ -84,12 +91,62 @@ static void print_error(const char* message) {
 /* ── NDI runtime (dynamic) ─────────────────────────────────────────────── */
 
 typedef const NDIlib_v6* (*ndi_v6_load_fn)(void);
-static void* g_ndi_handle = NULL;
+static lp_lib_t g_ndi_handle = NULL;
 static const NDIlib_v6* g_ndi = NULL;
+
+/* The runtime file name differs per platform: the NDI SDK ships libndi.so.6
+ * on Linux and Processing.NDI.Lib.x64.dll on Windows. */
+#ifdef LP_WINDOWS
+#define NDI_LIBRARY_NAME "Processing.NDI.Lib.x64.dll"
+#else
+#define NDI_LIBRARY_NAME "libndi.so.6"
+#endif
 
 static int ndi_load(char* error, size_t error_size) {
   if (g_ndi) return 0;
 
+  const char* candidates[12];
+  int count = 0;
+
+#ifdef LP_WINDOWS
+  /* NDI Tools and the NDI SDK install the runtime under Program Files.  The
+   * installer's PATH entry is only inherited by processes started after it
+   * ran, so the known layouts are probed directly as well. */
+  char windows_paths[9][4096];
+  int windows_path_count = 0;
+  const char* windows_runtime_dir = getenv("NDI_RUNTIME_DIR");
+  if (windows_runtime_dir && *windows_runtime_dir) {
+    snprintf(windows_paths[windows_path_count], sizeof(windows_paths[0]),
+             "%s\\%s", windows_runtime_dir, NDI_LIBRARY_NAME);
+    candidates[count++] = windows_paths[windows_path_count++];
+  }
+  static const char* const windows_layouts[] = {
+    "\\NDI\\NDI 6 SDK\\Bin\\x64",
+    "\\NDI\\NDI 6 Tools\\Runtime",
+    "\\NDI\\NDI 5 SDK\\Bin\\x64",
+    "\\NDI\\NDI 5 Tools\\Runtime",
+    "\\NDI\\NDI 6 Runtime"
+  };
+  const char* windows_program_files = getenv("ProgramFiles");
+  if (windows_program_files && *windows_program_files) {
+    for (size_t i = 0;
+         i < sizeof(windows_layouts) / sizeof(windows_layouts[0]) && windows_path_count < 8;
+         ++i) {
+      snprintf(windows_paths[windows_path_count], sizeof(windows_paths[0]),
+               "%s%s\\%s", windows_program_files, windows_layouts[i], NDI_LIBRARY_NAME);
+      candidates[count++] = windows_paths[windows_path_count++];
+    }
+  }
+  const char* windows_program_files_x86 = getenv("ProgramFiles(x86)");
+  if (windows_program_files_x86 && *windows_program_files_x86 && windows_path_count < 8) {
+    snprintf(windows_paths[windows_path_count], sizeof(windows_paths[0]),
+             "%s\\NDI\\NDI 5 Tools\\Runtime\\%s", windows_program_files_x86, NDI_LIBRARY_NAME);
+    candidates[count++] = windows_paths[windows_path_count++];
+  }
+  /* Bare name: lets the Windows loader search the application directory and
+   * PATH, which covers a runtime installed after the app was launched. */
+  candidates[count++] = NDI_LIBRARY_NAME;
+#else
   char env_path6[4096];
   char env_path[4096];
   char home_lib_path6[4096];
@@ -98,8 +155,6 @@ static int ndi_load(char* error, size_t error_size) {
   char home_sdk_path[4096];
   char home_legacy_path6[4096];
   char home_legacy_path[4096];
-  const char* candidates[10];
-  int count = 0;
   const char* env_dir = getenv("NDI_RUNTIME_DIR");
   if (env_dir && *env_dir) {
     snprintf(env_path6, sizeof(env_path6), "%s/libndi.so.6", env_dir);
@@ -133,22 +188,25 @@ static int ndi_load(char* error, size_t error_size) {
   }
   candidates[count++] = "libndi.so.6";
   candidates[count++] = "libndi.so";
+#endif
 
-  const char* last_error = NULL;
+  char last_error[256] = { 0 };
   for (int i = 0; i < count; ++i) {
-    g_ndi_handle = dlopen(candidates[i], RTLD_NOW | RTLD_LOCAL);
+    g_ndi_handle = lp_dlopen(candidates[i]);
     if (g_ndi_handle) break;
-    last_error = dlerror();
+    const char* message = lp_dlerror();
+    if (message && *message) snprintf(last_error, sizeof(last_error), "%s", message);
   }
   if (!g_ndi_handle) {
-    if (last_error) snprintf(error, error_size, "NDI runtime not found: %s", last_error);
-    else snprintf(error, error_size, "NDI runtime not found (install NDI Tools / libndi.so.6).");
+    if (last_error[0]) snprintf(error, error_size, "NDI runtime not found: %s", last_error);
+    else snprintf(error, error_size,
+                  "NDI runtime not found (install NDI Tools / " NDI_LIBRARY_NAME ").");
     return 1;
   }
 
-  ndi_v6_load_fn load = (ndi_v6_load_fn)dlsym(g_ndi_handle, "NDIlib_v6_load");
+  ndi_v6_load_fn load = (ndi_v6_load_fn)lp_dlsym(g_ndi_handle, "NDIlib_v6_load");
   if (!load) {
-    dlclose(g_ndi_handle);
+    lp_dlclose(g_ndi_handle);
     g_ndi_handle = NULL;
     snprintf(error, error_size, "NDI runtime is too old; NDI 6 or newer is required.");
     return 1;
@@ -156,7 +214,7 @@ static int ndi_load(char* error, size_t error_size) {
   g_ndi = load();
   if (!g_ndi || !g_ndi->initialize()) {
     g_ndi = NULL;
-    dlclose(g_ndi_handle);
+    lp_dlclose(g_ndi_handle);
     g_ndi_handle = NULL;
     snprintf(error, error_size, "The NDI runtime could not be initialized.");
     return 1;
@@ -170,7 +228,7 @@ static void ndi_unload(void) {
     g_ndi = NULL;
   }
   if (g_ndi_handle) {
-    dlclose(g_ndi_handle);
+    lp_dlclose(g_ndi_handle);
     g_ndi_handle = NULL;
   }
 }
@@ -228,6 +286,146 @@ typedef struct {
   size_t capacity;
 } jpeg_buffer_t;
 
+#ifdef LP_WINDOWS
+
+/* ── JPEG encoding via the Windows Imaging Component ───────────────────────
+ *
+ * Windows has no guaranteed libjpeg, and bundling one would add a DLL the
+ * installer has to carry.  WIC ships with the OS, encodes on the receive
+ * thread and needs no extra runtime file.
+ */
+
+static IWICImagingFactory* g_wic_factory = NULL;
+
+static int wic_ensure(void) {
+  if (g_wic_factory) return 1;
+  /* Frames are encoded on the NDI receive thread, so COM must be usable from
+   * a thread pool: request an MTA.  A different existing apartment model is
+   * tolerated rather than treated as a failure. */
+  HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+  if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) {
+    /* Fall through: COM may already be initialised by the host. */
+  }
+  hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
+                        &IID_IWICImagingFactory, (void**)&g_wic_factory);
+  if (FAILED(hr)) {
+    g_wic_factory = NULL;
+    return 0;
+  }
+  return 1;
+}
+
+static int encode_jpeg(const uint8_t* rgb, int width, int height, int quality, jpeg_buffer_t* output) {
+  output->length = 0;
+  if (!rgb || width <= 0 || height <= 0) return 0;
+  if (!wic_ensure()) return 0;
+  if (quality < 1) quality = 1;
+  if (quality > 100) quality = 100;
+
+  IWICBitmap* bitmap = NULL;
+  IWICFormatConverter* converter = NULL;
+  IStream* stream = NULL;
+  IWICStream* wic_stream = NULL;
+  IWICBitmapEncoder* encoder = NULL;
+  IWICBitmapFrameEncode* frame = NULL;
+  IPropertyBag2* properties = NULL;
+  int ok = 0;
+  HRESULT hr;
+
+  do {
+    const UINT stride = (UINT)width * 3u;
+    const UINT bytes = stride * (UINT)height;
+
+    hr = IWICImagingFactory_CreateBitmapFromMemory(
+      g_wic_factory, (UINT)width, (UINT)height, &GUID_WICPixelFormat24bppRGB,
+      stride, bytes, (BYTE*)rgb, &bitmap);
+    if (FAILED(hr)) break;
+
+    /* The JPEG encoder's native input order is BGR.  Convert explicitly so
+     * the frame never depends on implicit encoder-side conversion. */
+    hr = IWICImagingFactory_CreateFormatConverter(g_wic_factory, &converter);
+    if (FAILED(hr)) break;
+    hr = IWICFormatConverter_Initialize(converter, (IWICBitmapSource*)bitmap,
+                                        &GUID_WICPixelFormat24bppBGR,
+                                        WICBitmapDitherTypeNone, NULL, 0.0,
+                                        WICBitmapPaletteTypeCustom);
+    if (FAILED(hr)) break;
+
+    hr = CreateStreamOnHGlobal(NULL, TRUE, &stream);
+    if (FAILED(hr)) break;
+    hr = IWICImagingFactory_CreateStream(g_wic_factory, &wic_stream);
+    if (FAILED(hr)) break;
+    hr = IWICStream_InitializeFromIStream(wic_stream, stream);
+    if (FAILED(hr)) break;
+
+    hr = IWICImagingFactory_CreateEncoder(g_wic_factory, &GUID_ContainerFormatJpeg,
+                                          NULL, &encoder);
+    if (FAILED(hr)) break;
+    hr = IWICBitmapEncoder_Initialize(encoder, (IStream*)wic_stream, WICBitmapEncoderNoCache);
+    if (FAILED(hr)) break;
+    hr = IWICBitmapEncoder_CreateNewFrame(encoder, &frame, &properties);
+    if (FAILED(hr)) break;
+
+    if (properties) {
+      PROPBAG2 option;
+      memset(&option, 0, sizeof(option));
+      option.pstrName = (LPOLESTR)L"ImageQuality";
+      VARIANT value;
+      VariantInit(&value);
+      value.vt = VT_R4;
+      value.fltVal = (float)quality / 100.0f;
+      (void)IPropertyBag2_Write(properties, 1, &option, &value);
+      VariantClear(&value);
+    }
+
+    hr = IWICBitmapFrameEncode_Initialize(frame, NULL);
+    if (FAILED(hr)) break;
+    hr = IWICBitmapFrameEncode_SetSize(frame, (UINT)width, (UINT)height);
+    if (FAILED(hr)) break;
+    WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR;
+    (void)IWICBitmapFrameEncode_SetPixelFormat(frame, &format);
+    hr = IWICBitmapFrameEncode_WriteSource(frame, (IWICBitmapSource*)converter, NULL);
+    if (FAILED(hr)) break;
+    hr = IWICBitmapFrameEncode_Commit(frame);
+    if (FAILED(hr)) break;
+    hr = IWICBitmapEncoder_Commit(encoder);
+    if (FAILED(hr)) break;
+
+    STATSTG stat;
+    memset(&stat, 0, sizeof(stat));
+    hr = IStream_Stat(stream, &stat, STATFLAG_NONAME);
+    if (FAILED(hr)) break;
+    if (stat.cbSize.QuadPart <= 0 || stat.cbSize.QuadPart > (ULONGLONG)(16 * 1024 * 1024)) break;
+    const size_t size = (size_t)stat.cbSize.QuadPart;
+
+    if (size > output->capacity) {
+      uint8_t* next = (uint8_t*)realloc(output->data, size);
+      if (!next) break;
+      output->data = next;
+      output->capacity = size;
+    }
+    LARGE_INTEGER origin;
+    origin.QuadPart = 0;
+    if (FAILED(IStream_Seek(stream, origin, STREAM_SEEK_SET, NULL))) break;
+    ULONG read = 0;
+    hr = IStream_Read(stream, output->data, (ULONG)size, &read);
+    if (FAILED(hr) || read != (ULONG)size) break;
+    output->length = size;
+    ok = 1;
+  } while (0);
+
+  if (properties) IPropertyBag2_Release(properties);
+  if (frame) IWICBitmapFrameEncode_Release(frame);
+  if (encoder) IWICBitmapEncoder_Release(encoder);
+  if (wic_stream) IWICStream_Release(wic_stream);
+  if (stream) IStream_Release(stream);
+  if (converter) IWICFormatConverter_Release(converter);
+  if (bitmap) IWICBitmap_Release(bitmap);
+  return ok;
+}
+
+#else /* POSIX: libjpeg */
+
 typedef struct {
   struct jpeg_error_mgr pub;
   jmp_buf jump;
@@ -283,6 +481,8 @@ static int encode_jpeg(const uint8_t* rgb, int width, int height, int quality, j
   jpeg_destroy_compress(&compressor);
   return 1;
 }
+
+#endif
 
 /* ── NDI frame → RGB ───────────────────────────────────────────────────── */
 
@@ -624,15 +824,112 @@ static int cmd_serve(const char* wanted_source, int quality, int target_fps, int
   return 0;
 }
 
+/* ── Self-test ─────────────────────────────────────────────────────────── */
+
+/*
+ * Exercises everything the NDI path uses except the NDI runtime itself: JPEG
+ * encoding, the loopback MJPEG server, the per-client sender threads and the
+ * frame fan-out.  Lets a build be verified on a machine with no NDI hardware
+ * and no NDI runtime installed.
+ *
+ *   ndi_receiver --selftest [seconds] [width] [height]
+ */
+static int cmd_selftest(int seconds, int width, int height) {
+  if (seconds <= 0) seconds = 5;
+  if (width <= 0) width = 1280;
+  if (height <= 0) height = 720;
+
+  frame_hub_config_t config;
+  memset(&config, 0, sizeof(config));
+  config.boundary = "lpframe";
+
+  frame_hub_t* hub = NULL;
+  int port = 0;
+  if (frame_hub_start(&hub, &port, &config) != 0) {
+    print_error("Could not start the local MJPEG server.");
+    return 2;
+  }
+
+  uint8_t* rgb = (uint8_t*)malloc((size_t)width * (size_t)height * 3);
+  if (!rgb) {
+    print_error("Out of memory.");
+    frame_hub_stop(hub);
+    return 2;
+  }
+
+  /* Colour bars mixed with a horizontal ramp: high contrast makes a truncated
+   * or mis-strided JPEG obvious when the frame is inspected. */
+  static const uint8_t bars[8][3] = {
+    { 255, 255, 255 }, { 255, 255, 0 }, { 0, 255, 255 }, { 0, 255, 0 },
+    { 255, 0, 255 }, { 255, 0, 0 }, { 0, 0, 255 }, { 0, 0, 0 }
+  };
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < width; ++x) {
+      const int bar = (x * 8) / width;
+      const int ramp = (x * 255) / (width > 1 ? width - 1 : 1);
+      uint8_t* pixel = rgb + ((size_t)y * (size_t)width + (size_t)x) * 3;
+      for (int channel = 0; channel < 3; ++channel) {
+        pixel[channel] = (uint8_t)(((int)bars[bar][channel] + ramp) / 2);
+      }
+    }
+  }
+
+  jpeg_buffer_t jpeg = { 0 };
+  if (!encode_jpeg(rgb, width, height, 80, &jpeg) || jpeg.length == 0) {
+    print_error("JPEG encoding failed.");
+    free(rgb);
+    frame_hub_stop(hub);
+    return 2;
+  }
+
+  printf("{\"ok\":true,\"event\":\"ready\",\"url\":\"http://127.0.0.1:%d/videofeed\","
+         "\"jpegBytes\":%zu,\"width\":%d,\"height\":%d,\"seconds\":%d}\n",
+         port, jpeg.length, width, height, seconds);
+  fflush(stdout);
+
+  const double deadline = now_ms() + (double)seconds * 1000.0;
+  int published = 0;
+  while (!g_stop && now_ms() < deadline) {
+    frame_hub_publish(hub, jpeg.data, jpeg.length);
+    published += 1;
+    lp_sleep_ms(100);
+  }
+
+  printf("{\"ok\":true,\"event\":\"done\",\"published\":%d,\"clients\":%d}\n",
+         published, frame_hub_client_count(hub));
+  fflush(stdout);
+
+  free(rgb);
+  free(jpeg.data);
+  frame_hub_stop(hub);
+  return 0;
+}
+
 int main(int argc, char** argv) {
+  /* Winsock must be initialised before any socket call; a no-op on POSIX. */
+  if (lp_net_init() != 0) {
+    print_error("Could not initialise the network stack.");
+    return 2;
+  }
+
   signal(SIGTERM, handle_signal);
   signal(SIGINT, handle_signal);
+#ifndef LP_WINDOWS
+  /* Windows has no SIGPIPE; sends already fail with a socket error there. */
   signal(SIGPIPE, SIG_IGN);
+#endif
 
   const char* mode = argc > 1 ? argv[1] : "";
   if (strcmp(mode, "--version") == 0) {
     printf("{\"version\":\"%s\"}\n", NDI_RECEIVER_VERSION);
     return 0;
+  }
+
+  if (strcmp(mode, "--selftest") == 0) {
+    int seconds = argc > 2 ? atoi(argv[2]) : 5;
+    int width = argc > 3 ? atoi(argv[3]) : 1280;
+    int height = argc > 4 ? atoi(argv[4]) : 720;
+    return cmd_selftest(seconds, width, height);
   }
 
   if (strcmp(mode, "--list") == 0) {
@@ -673,7 +970,8 @@ int main(int argc, char** argv) {
     "ndi_receiver %s\n"
     "Usage:\n"
     "  ndi_receiver --list [timeout_ms]\n"
-    "  ndi_receiver --serve \"<source name>\" [--quality 1-100] [--fps 1-60] [--max-width px]\n",
+    "  ndi_receiver --serve \"<source name>\" [--quality 1-100] [--fps 1-60] [--max-width px]\n"
+    "  ndi_receiver --selftest [seconds] [width] [height]\n",
     NDI_RECEIVER_VERSION
   );
   return 2;

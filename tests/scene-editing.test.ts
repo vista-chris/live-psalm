@@ -1,7 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { alignFrame, snapMove } from '../src/scene/editing';
+import { alignFrame, snapLines, snapMove, snapToLines } from '../src/scene/editing';
 
 const canvas = { width: 1920, height: 1080 };
+
+describe('snapLines', () => {
+  it('includes canvas edges and centres plus sibling edges and centres', () => {
+    const lines = snapLines([{ x: 500, y: 300, width: 300, height: 100 }], canvas);
+    expect(lines.x).toEqual([0, 960, 1920, 500, 650, 800]);
+    expect(lines.y).toEqual([0, 540, 1080, 300, 350, 400]);
+  });
+});
+
+describe('snapToLines', () => {
+  it('snaps a single coordinate to the nearest line and reports it', () => {
+    const result = snapToLines(497, [0, 960, 1920, 500], 6);
+    expect(result.value).toBe(500);
+    expect(result.guide).toBe(500);
+  });
+
+  it('leaves the coordinate alone outside the threshold', () => {
+    const result = snapToLines(480, [0, 500], 6);
+    expect(result.value).toBe(480);
+    expect(result.guide).toBeUndefined();
+  });
+
+  it('picks the closest of several lines within reach', () => {
+    expect(snapToLines(497, [500, 496], 6).value).toBe(496);
+  });
+});
 
 describe('snapMove', () => {
   it('snaps to the canvas centre', () => {

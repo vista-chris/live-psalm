@@ -653,6 +653,9 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
     BroadcastService.postMessage({ type: 'APP_SETTINGS_UPDATE', appSettings: next });
     window.dispatchEvent(new CustomEvent('app-settings-updated', { detail: next }));
     setAudienceShowBroadcast(nextVal);
+    // One switch for one picture: put the audience on the shared program feed
+    // (the same composite the stream encodes) instead of a second render.
+    BroadcastService.setMirrorProgram(nextVal);
   };
 
   // Ambient Worship Synth Pad engine

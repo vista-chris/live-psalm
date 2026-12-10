@@ -10,29 +10,21 @@
  *      delaying the producer or the other viewers.
  */
 
+/* Must precede every system header: with a strict -std=c99/c11 glibc only
+ * exposes clock_gettime/nanosleep when this is requested explicitly.
+ * platform.h carries the same guarded fallback for other translation units. */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
+#endif
 
+#include "platform.h"
 #include "frame_hub.h"
 
-#include <arpa/inet.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
+/* Threads stay pthreads on both platforms: MinGW's winpthreads implements the
+ * POSIX API on Windows, so the fan-out logic below is shared verbatim. */
 #include <pthread.h>
 #include <signal.h>
-#include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <time.h>
-#include <unistd.h>
-
-#ifndef MSG_NOSIGNAL
-#define MSG_NOSIGNAL 0
-#endif
 
 typedef struct hub_frame {
   uint8_t *data;      /* part header + JPEG body + CRLF, one contiguous blob */
@@ -42,7 +34,7 @@ typedef struct hub_frame {
 
 typedef struct hub_client {
   struct frame_hub *hub;
-  int fd;
+  lp_socket_t fd;
   pthread_t thread;
   pthread_mutex_t mu;
   pthread_cond_t cv;
@@ -55,7 +47,7 @@ typedef struct hub_client {
 } hub_client_t;
 
 struct frame_hub {
-  int listen_fd;
+  lp_socket_t listen_fd;
   volatile int stop;
   pthread_t accept_thread;
   pthread_mutex_t mu;               /* protects clients[] slots and counters */
@@ -79,45 +71,25 @@ static void frame_ref(hub_frame_t *frame) {
   if (frame) __atomic_add_fetch(&frame->refs, 1, __ATOMIC_ACQ_REL);
 }
 
-static double hub_now_ms(void) {
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;
-}
-
-/* Waits for POLLOUT until the deadline; returns 0 if writable, -1 on timeout
- * or error. */
-static int wait_writable(int fd, double deadline_ms) {
-  for (;;) {
-    double remaining = deadline_ms - hub_now_ms();
-    if (remaining <= 0) return -1;
-    struct pollfd pfd;
-    pfd.fd = fd;
-    pfd.events = POLLOUT;
-    pfd.revents = 0;
-    int rc = poll(&pfd, 1, remaining > 250.0 ? 250 : (int)remaining);
-    if (rc > 0) {
-      if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) return -1;
-      if (pfd.revents & POLLOUT) return 0;
-      continue;
-    }
-    if (rc < 0 && errno == EINTR) continue;
-    if (rc < 0) return -1;
-  }
+/* Waits for write readiness until the deadline; returns 0 if writable, -1 on
+ * timeout or error.  lp_wait_writable() is the same bounded POLLOUT wait on
+ * both platforms. */
+static int wait_writable(lp_socket_t fd, double deadline_ms) {
+  return lp_wait_writable(fd, deadline_ms);
 }
 
 /* Sends the whole buffer on a non-blocking socket.  Returns 0 on success,
  * -1 on disconnect or deadline expiry. */
-static int send_all_deadline(int fd, const uint8_t *data, size_t len, double deadline_ms) {
+static int send_all_deadline(lp_socket_t fd, const uint8_t *data, size_t len, double deadline_ms) {
   size_t off = 0;
   while (off < len) {
-    ssize_t n = send(fd, data + off, len - off, MSG_NOSIGNAL);
+    long long n = lp_socket_send(fd, data + off, len - off);
     if (n > 0) {
       off += (size_t)n;
       continue;
     }
-    if (n < 0 && errno == EINTR) continue;
-    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+    if (n < 0 && lp_socket_interrupted()) continue;
+    if (n < 0 && lp_socket_would_block()) {
       if (wait_writable(fd, deadline_ms) != 0) return -1;
       continue;
     }
@@ -142,7 +114,7 @@ static void *client_sender_loop(void *arg) {
     client->pending = NULL;
     pthread_mutex_unlock(&client->mu);
 
-    double deadline = hub_now_ms() + FRAME_HUB_CLIENT_TIMEOUT_MS;
+    double deadline = lp_now_ms() + FRAME_HUB_CLIENT_TIMEOUT_MS;
     if (send_all_deadline(client->fd, frame->data, frame->len, deadline) != 0) {
       frame_unref(frame);
       break;
@@ -165,10 +137,10 @@ static void *client_sender_loop(void *arg) {
 
 static void client_destroy(hub_client_t *client) {
   if (!client) return;
-  if (client->fd >= 0) {
-    shutdown(client->fd, SHUT_RDWR);
-    close(client->fd);
-    client->fd = -1;
+  if (lp_socket_valid(client->fd)) {
+    lp_socket_shutdown(client->fd);
+    lp_socket_close(client->fd);
+    client->fd = LP_INVALID_SOCKET;
   }
   pthread_mutex_destroy(&client->mu);
   pthread_cond_destroy(&client->cv);
@@ -190,27 +162,20 @@ static void reap_finished_clients(frame_hub_t *hub) {
 static void *accept_loop(void *arg) {
   frame_hub_t *hub = (frame_hub_t *)arg;
   while (!hub->stop) {
-    struct pollfd pfd;
-    pfd.fd = hub->listen_fd;
-    pfd.events = POLLIN;
-    pfd.revents = 0;
-    int rc = poll(&pfd, 1, 200);
-    if (rc <= 0) continue;
+    int ready = lp_wait_readable(hub->listen_fd, 200);
+    if (ready != 0) continue;
 
-    int fd = accept(hub->listen_fd, NULL, NULL);
-    if (fd < 0) continue;
+    lp_socket_t fd = accept(hub->listen_fd, NULL, NULL);
+    if (!lp_socket_valid(fd)) continue;
 
-    int no_delay = 1;
-    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &no_delay, sizeof(no_delay));
-    int send_buffer = 512 * 1024;
-    setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof(send_buffer));
-    struct timeval recv_timeout = { 1, 0 };
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &recv_timeout, sizeof(recv_timeout));
+    lp_socket_set_int_opt(fd, IPPROTO_TCP, TCP_NODELAY, 1);
+    lp_socket_set_int_opt(fd, SOL_SOCKET, SO_SNDBUF, 512 * 1024);
+    lp_socket_set_recv_timeout(fd, 1000);
 
     /* Read (and ignore) the request headers so the response is not swallowed
      * by the client's TCP stack as a reset. */
     char request[1024];
-    (void)recv(fd, request, sizeof(request), 0);
+    (void)lp_socket_recv(fd, request, sizeof(request));
 
     char response[512];
     int response_len = snprintf(
@@ -225,14 +190,13 @@ static void *accept_loop(void *arg) {
       hub->cors_origin
     );
     if (response_len <= 0) {
-      close(fd);
+      lp_socket_close(fd);
       continue;
     }
 
-    int flags = fcntl(fd, F_GETFL, 0);
-    if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-    if (send_all_deadline(fd, (const uint8_t *)response, (size_t)response_len, hub_now_ms() + 2000) != 0) {
-      close(fd);
+    lp_socket_set_nonblock(fd);
+    if (send_all_deadline(fd, (const uint8_t *)response, (size_t)response_len, lp_now_ms() + 2000) != 0) {
+      lp_socket_close(fd);
       continue;
     }
 
@@ -247,14 +211,14 @@ static void *accept_loop(void *arg) {
     }
     if (slot < 0) {
       pthread_mutex_unlock(&hub->mu);
-      close(fd);
+      lp_socket_close(fd);
       continue;
     }
 
     hub_client_t *client = (hub_client_t *)calloc(1, sizeof(*client));
     if (!client) {
       pthread_mutex_unlock(&hub->mu);
-      close(fd);
+      lp_socket_close(fd);
       continue;
     }
     client->hub = hub;
@@ -267,7 +231,7 @@ static void *accept_loop(void *arg) {
       pthread_mutex_destroy(&client->mu);
       pthread_cond_destroy(&client->cv);
       free(client);
-      close(fd);
+      lp_socket_close(fd);
       continue;
     }
     hub->clients[slot] = client;
@@ -282,7 +246,7 @@ int frame_hub_start(frame_hub_t **out_hub, int *out_port, const frame_hub_config
 
   frame_hub_t *hub = (frame_hub_t *)calloc(1, sizeof(*hub));
   if (!hub) return -1;
-  hub->listen_fd = -1;
+  hub->listen_fd = LP_INVALID_SOCKET;
   pthread_mutex_init(&hub->mu, NULL);
 
   const char *boundary = (config && config->boundary && config->boundary[0]) ? config->boundary : "lpframe";
@@ -290,30 +254,24 @@ int frame_hub_start(frame_hub_t **out_hub, int *out_port, const frame_hub_config
   const char *origin = (config && config->cors_origin && config->cors_origin[0]) ? config->cors_origin : "*";
   snprintf(hub->cors_origin, sizeof(hub->cors_origin), "%s", origin);
 
-  int fd = socket(AF_INET, SOCK_STREAM, 0);
-  if (fd < 0) {
-    pthread_mutex_destroy(&hub->mu);
-    free(hub);
-    return -1;
-  }
-  int reuse = 1;
-  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
-
-  struct sockaddr_in address;
-  memset(&address, 0, sizeof(address));
-  address.sin_family = AF_INET;
-  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  address.sin_port = 0;
-  if (bind(fd, (struct sockaddr *)&address, sizeof(address)) != 0 || listen(fd, 16) != 0) {
-    close(fd);
+  /* Winsock must be started before the first socket call; a no-op elsewhere. */
+  if (lp_net_init() != 0) {
     pthread_mutex_destroy(&hub->mu);
     free(hub);
     return -1;
   }
 
-  socklen_t address_len = sizeof(address);
-  if (getsockname(fd, (struct sockaddr *)&address, &address_len) != 0) {
-    close(fd);
+  lp_socket_t fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (!lp_socket_valid(fd)) {
+    pthread_mutex_destroy(&hub->mu);
+    free(hub);
+    return -1;
+  }
+  lp_socket_set_int_opt(fd, SOL_SOCKET, SO_REUSEADDR, 1);
+
+  int port = 0;
+  if (lp_socket_listen_loopback(fd, 16) != 0 || lp_socket_local_port(fd, &port) != 0) {
+    lp_socket_close(fd);
     pthread_mutex_destroy(&hub->mu);
     free(hub);
     return -1;
@@ -321,14 +279,14 @@ int frame_hub_start(frame_hub_t **out_hub, int *out_port, const frame_hub_config
 
   hub->listen_fd = fd;
   if (pthread_create(&hub->accept_thread, NULL, accept_loop, hub) != 0) {
-    close(fd);
+    lp_socket_close(fd);
     pthread_mutex_destroy(&hub->mu);
     free(hub);
     return -1;
   }
 
   *out_hub = hub;
-  if (out_port) *out_port = (int)ntohs(address.sin_port);
+  if (out_port) *out_port = port;
   return 0;
 }
 
@@ -407,14 +365,14 @@ void frame_hub_stop(frame_hub_t *hub) {
   if (!hub) return;
   hub->stop = 1;
 
-  if (hub->listen_fd >= 0) {
+  if (lp_socket_valid(hub->listen_fd)) {
     /* Wake a blocking accept() and let the poll loop observe the stop flag. */
-    shutdown(hub->listen_fd, SHUT_RDWR);
+    lp_socket_shutdown(hub->listen_fd);
   }
   pthread_join(hub->accept_thread, NULL);
-  if (hub->listen_fd >= 0) {
-    close(hub->listen_fd);
-    hub->listen_fd = -1;
+  if (lp_socket_valid(hub->listen_fd)) {
+    lp_socket_close(hub->listen_fd);
+    hub->listen_fd = LP_INVALID_SOCKET;
   }
 
   pthread_mutex_lock(&hub->mu);
@@ -424,7 +382,7 @@ void frame_hub_stop(frame_hub_t *hub) {
     client->active = 0;
     pthread_mutex_lock(&client->mu);
     client->stop = 1;
-    if (client->fd >= 0) shutdown(client->fd, SHUT_RDWR);
+    lp_socket_shutdown(client->fd);
     pthread_cond_broadcast(&client->cv);
     pthread_mutex_unlock(&client->mu);
   }

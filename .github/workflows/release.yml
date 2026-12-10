@@ -46,9 +46,25 @@ jobs:
       - id: version
         shell: bash
         run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
-      # The native C engine is Linux-only for now; the Windows build streams
-      # through the FFmpeg paths and does not advertise capture/NDI features.
-      - run: npx tsc && npx vite build && npx electron-builder --win --publish never
+      # The NDI receiver is a native build. MinGW supplies gcc and the Windows
+      # Imaging Component supplies JPEG encoding, so Windows needs no libjpeg.
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+      - name: Build NDI receiver
+        shell: pwsh
+        run: ./native/build-win.ps1
+      - name: Build web bundle and installers
+        run: npx tsc && npx vite build && npx electron-builder --win --publish never
+      # Never ship an installer that silently lacks NDI again.
+      - name: Verify the NDI receiver is packaged
+        shell: pwsh
+        run: |
+          $receiver = 'dist_electron/win-unpacked/resources/app.asar.unpacked/native/ndi_receiver.exe'
+          if (-not (Test-Path $receiver)) { throw "ndi_receiver.exe is missing from the packaged app" }
+          & $receiver --version
       - name: Upload Windows Assets
         uses: softprops/action-gh-release@v2
         with:

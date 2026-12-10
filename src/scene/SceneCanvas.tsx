@@ -6,6 +6,7 @@ import type { MediaAsset } from '../types/presentation';
 import { captureDesktop } from './sources';
 import { acquireStream, releaseStream } from './sourceStreams';
 import { acquireMjpegStream, resolveDirectMjpegUrls } from './mjpegStreams';
+import { getElectronIpc } from '../services/electronBridge';
 import { useSceneLibrary } from './store';
 import { setSceneAudioTracks } from './sceneAudio';
 import { rawAudioConstraints } from '../services/audioConstraints';
@@ -293,6 +294,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     const host = hostRef.current;
     if (!host) return;
     let disposed = false;
+    const ipc = getElectronIpc();
     const timers: number[] = [];
     const mjpegCleanups: Array<() => void> = [];
     const objectUrls: Record<string, string> = {};
@@ -308,8 +310,9 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
       webviewsRef.current[elementId] = webview;
 
       let busy = false;
+      let loadFailed = false;
       const grab = async () => {
-        if (disposed || busy) return;
+        if (disposed || busy || loadFailed) return;
         const current = webviewsRef.current[elementId];
         if (!current || typeof current.capturePage !== 'function') return;
         busy = true;
@@ -354,7 +357,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
       };
 
       const scheduleNext = () => {
-        if (disposed) return;
+        if (disposed || loadFailed) return;
         const interval = Math.max(1000 / 60, Math.round(1000 / Math.min(60, Math.max(1, frameRate))));
         const timer = window.setTimeout(async () => {
           await grab();
@@ -367,6 +370,36 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
         void grab().then(scheduleNext);
       };
       webview.addEventListener('dom-ready', onReady);
+      // Capturing a webview whose document failed to load (offline camera, DNS
+      // failure, refused connection) crashes the renderer on Electron 32, so a
+      // failed load stops the capture loop instead of retrying it.
+      webview.addEventListener('did-fail-load', () => {
+        loadFailed = true;
+      });
+    };
+
+    const mountMjpeg = (elementId: string, elementUrl: string, candidates: string[]) => {
+      const release = acquireMjpegStream(
+        candidates,
+        bitmap => {
+          if (!disposed) browsersRef.current[elementId] = bitmap;
+        },
+        (message) => {
+          if (disposed) return;
+          if (elementUrl.startsWith('ndi://')) {
+            setSourceError(
+              message ||
+                'NDI source unavailable. Install NDI Tools (NDI 6 runtime) and make sure the source is online.'
+            );
+            return;
+          }
+          // The URL was resolved to a stream, so a webview fallback would try to
+          // capture a page that is not there — which crashes the renderer.  An
+          // offline camera has to read as an error, not as a crash.
+          setSourceError(message || 'Camera stream unavailable. Check that the camera is online.');
+        }
+      );
+      mjpegCleanups.push(release);
     };
 
     for (const element of browserElements) {
@@ -376,24 +409,21 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
 
       const mjpegCandidates = resolveDirectMjpegUrls(url);
       if (mjpegCandidates.length > 0) {
-        const release = acquireMjpegStream(
-          mjpegCandidates,
-          bitmap => {
-            if (!disposed) browsersRef.current[element.id] = bitmap;
-          },
-          (message) => {
-            if (disposed) return;
-            if (url.startsWith('ndi://')) {
-              setSourceError(
-                message ||
-                  'NDI source unavailable. Install NDI Tools (NDI 6 runtime) and make sure the source is online.'
-              );
-              return;
-            }
-            mountWebview(element.id, url);
-          }
-        );
-        mjpegCleanups.push(release);
+        mountMjpeg(element.id, url, mjpegCandidates);
+      } else if (ipc && /^https?:/i.test(url)) {
+        // A camera viewer page wraps a real MJPEG stream, and capturing such a
+        // page in a webview crashes the renderer.  Resolve the stream first and
+        // only fall back to the webview when it really is a page.
+        void ipc
+          .invoke('resolve-browser-source', url)
+          .then((result: { kind?: string; url?: string } | null) => {
+            if (disposed || webviewsRef.current[element.id]) return;
+            if (result?.kind === 'mjpeg' && result.url) mountMjpeg(element.id, url, [result.url]);
+            else mountWebview(element.id, url, element.frameRate);
+          })
+          .catch(() => {
+            if (!disposed) mountWebview(element.id, url, element.frameRate);
+          });
       } else {
         mountWebview(element.id, url, element.frameRate);
       }

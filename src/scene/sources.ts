@@ -6,6 +6,8 @@
  * source id. Cameras and microphones use the ordinary device APIs.
  */
 
+import { getElectronIpc } from '../services/electronBridge';
+
 export interface DesktopSource {
   id: string;
   name: string;
@@ -13,24 +15,11 @@ export interface DesktopSource {
   thumbnail: string;
 }
 
-interface ElectronBridge {
-  ipcRenderer?: {
-    invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;
-  };
-}
-
-function electron(): ElectronBridge | null {
-  const bridge = (window as unknown as { require?: (module: string) => ElectronBridge }).require;
-  if (!bridge) return null;
-  try {
-    return bridge('electron');
-  } catch {
-    return null;
-  }
-}
-
 export async function listDesktopSources(kind: 'screen' | 'window' | 'all' = 'all'): Promise<DesktopSource[]> {
-  const ipc = electron()?.ipcRenderer;
+  // The renderer is sandboxed with contextIsolation, so the preload's
+  // window.livePsalms bridge is the only IPC path; the old window.require()
+  // lookup always returned null and left the source list empty.
+  const ipc = getElectronIpc();
   if (!ipc) return [];
   try {
     const result = (await ipc.invoke('get-desktop-sources', kind)) as DesktopSource[] | { error: string };

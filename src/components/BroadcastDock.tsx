@@ -522,14 +522,19 @@ export const BroadcastDock: React.FC<BroadcastDockProps> = ({
   useEffect(() => {
     if (!isOpen && !isStreaming && !isRecording) return;
     let rafId = 0;
-    let lastDraw = 0;
+    let nextDraw = 0;
     let lastMultiviewDraw = 0;
     const interval = 1000 / studio.outputConfig.fps;
 
     const tick = (now: number) => {
       rafId = requestAnimationFrame(tick);
-      if (now - lastDraw < interval) return;
-      lastDraw = now;
+      // Pace against the previous DUE time, not the previous paint.  Measuring
+      // from the last paint quantises the compositor to display-refresh
+      // divisors, so a 50 fps or 60 fps setting silently produced 30 fps.
+      if (nextDraw === 0) nextDraw = now;
+      if (now < nextDraw) return;
+      nextDraw += interval;
+      if (nextDraw < now - interval) nextDraw = now + interval;
 
       const s = sharedRef.current;
       const sc = s.studio.scenes.find(x => x.id === s.studio.activeProgramSceneId) || s.studio.scenes[0] || null;

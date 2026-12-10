@@ -99,6 +99,18 @@ export function resolveDirectMjpegUrls(rawUrl: string): string[] {
     if (/(\/video|\/videofeed|\/mjpeg|\/mjpegfeed|\.mjpg|\.mjpeg)$/i.test(parsed.pathname)) {
       return [parsed.toString()];
     }
+    // Camera viewer pages wrap the real stream: "/c/<key>" returns HTML whose
+    // <img> points at "/video?k=<key>".  Resolving it here keeps the frame on
+    // the native MJPEG path instead of a captured webview, which crashes the
+    // renderer while the stream repaints.
+    const viewer = /^\/c\/([^/]+)\/?$/i.exec(parsed.pathname);
+    if (viewer) {
+      const streamUrl = new URL(parsed.toString());
+      streamUrl.pathname = '/video';
+      streamUrl.search = `?k=${encodeURIComponent(decodeURIComponent(viewer[1]))}`;
+      streamUrl.hash = '';
+      return [streamUrl.toString()];
+    }
   } catch {
     /* ignore malformed URLs */
   }

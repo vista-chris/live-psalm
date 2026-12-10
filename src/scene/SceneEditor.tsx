@@ -12,7 +12,7 @@ import { SceneCanvas } from './SceneCanvas';
 import { sceneLibrary, useSceneLibrary } from './store';
 import { listAudioDevices, listDesktopSources, listVideoDevices } from './sources';
 import { SYSTEM_FONTS, useFontLibrary } from '../services/fontLibrary';
-import { alignFrame, snapMove } from './editing';
+import { alignFrame, snapLines, snapMove, snapToLines } from './editing';
 import {
   AudioInputElement,
   BrowserElement,
@@ -56,9 +56,8 @@ const HANDLES: { id: Handle; x: number; y: number; cursor: string }[] = [
 ];
 
 const MIN_SIZE = 24;
-const GRID = 8;
-
-const snapValue = (value: number, enabled: boolean) => (enabled ? Math.round(value / GRID) * GRID : Math.round(value));
+/** Magnetism reach in *screen* pixels; converted to scene units per zoom. */
+const SNAP_SCREEN_PX = 8;
 
 interface SceneEditorProps {
   scene: SceneDocument | null;
@@ -231,6 +230,10 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
   };
 
   React.useEffect(() => {
+    // The snap threshold is in scene units, so it must follow the zoom: a fixed
+    // 6 scene px is barely 2 screen px when zoomed out, which made snapping
+    // appear to do nothing.
+    const snapThreshold = SNAP_SCREEN_PX / Math.max(zoom, 0.05);
     const onMove = (event: PointerEvent) => {
       const drag = dragRef.current;
       const state = moveState.current;
@@ -240,8 +243,8 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
       const dy = y - drag.startY;
 
       if (state.mode === 'move') {
-        let nextX = snapValue(drag.frame.x + dx, snapEnabled);
-        let nextY = snapValue(drag.frame.y + dy, snapEnabled);
+        let nextX = drag.frame.x + dx;
+        let nextY = drag.frame.y + dy;
         let guide: { x?: number; y?: number } = {};
         if (snapEnabled) {
           const others = draft.elements.filter(
@@ -251,13 +254,13 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
             { ...drag.frame, x: nextX, y: nextY },
             others.map((element) => element.frame),
             draft.canvas,
-            6
+            snapThreshold
           );
           nextX = snapped.x;
           nextY = snapped.y;
           guide = snapped.guides;
         }
-        setGuides(guide);
+        setGuides((previous) => (previous.x === guide.x && previous.y === guide.y ? previous : guide));
         patchFrame(state.elementId, { x: Math.round(nextX), y: Math.round(nextY) });
         return;
       }
@@ -273,23 +276,40 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
       let { x: left, y: top, width, height } = frame;
       const right = left + width;
       const bottom = top + height;
+      let guide: { x?: number; y?: number } = {};
+      const lines = snapEnabled
+        ? snapLines(
+            draft.elements
+              .filter((element) => element.id !== state.elementId && element.visible)
+              .map((element) => element.frame),
+            draft.canvas
+          )
+        : null;
 
       if (drag.handle.includes('w')) {
-        const nextLeft = snapValue(left + dx, snapEnabled);
-        width = right - nextLeft;
-        left = nextLeft;
+        const target = lines ? snapToLines(left + dx, lines.x, snapThreshold) : { value: left + dx };
+        if (lines && target.guide !== undefined) guide.x = target.guide;
+        width = right - target.value;
+        left = target.value;
       }
       if (drag.handle.includes('e')) {
-        width = snapValue(left + width + dx, snapEnabled) - left;
+        const target = lines ? snapToLines(right + dx, lines.x, snapThreshold) : { value: right + dx };
+        if (lines && target.guide !== undefined) guide.x = target.guide;
+        width = target.value - left;
       }
       if (drag.handle.includes('n')) {
-        const nextTop = snapValue(top + dy, snapEnabled);
-        height = bottom - nextTop;
-        top = nextTop;
+        const target = lines ? snapToLines(top + dy, lines.y, snapThreshold) : { value: top + dy };
+        if (lines && target.guide !== undefined) guide.y = target.guide;
+        height = bottom - target.value;
+        top = target.value;
       }
       if (drag.handle.includes('s')) {
-        height = snapValue(top + height + dy, snapEnabled) - top;
+        const target = lines ? snapToLines(bottom + dy, lines.y, snapThreshold) : { value: bottom + dy };
+        if (lines && target.guide !== undefined) guide.y = target.guide;
+        height = target.value - top;
       }
+
+      setGuides((previous) => (previous.x === guide.x && previous.y === guide.y ? previous : guide));
 
       if (width < MIN_SIZE) width = MIN_SIZE;
       if (height < MIN_SIZE) height = MIN_SIZE;
@@ -310,7 +330,7 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
-  }, [apply, draft, patchFrame, snapEnabled]);
+  }, [apply, draft, patchFrame, snapEnabled, zoom]);
 
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

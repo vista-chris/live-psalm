@@ -275,6 +275,42 @@ export class BroadcastService {
     };
   }
 
+  /**
+   * "Livestream on Audience" and the shared program feed are the same switch:
+   * the audience shows the composite the stream is encoded from instead of a
+   * second render of the scene.  The setting lives in AppSettings so the
+   * operator button, the network links and the window mode cannot disagree.
+   */
+  private static mirrorProgram(): boolean {
+    try {
+      const raw = localStorage.getItem('live_psalms_app_settings_v1');
+      if (!raw) return false;
+      return Boolean(JSON.parse(raw)?.audienceShowBroadcast);
+    } catch {
+      return false;
+    }
+  }
+
+  /** Applies the display mode after the setting itself has been saved. */
+  public static setMirrorProgram(enabled: boolean): void {
+    // Main needs it too, so the network display links request the feed.
+    const ipc = getElectronIpc();
+    if (ipc) {
+      try {
+        ipc.send('output-mirror-program', enabled);
+      } catch {
+        /* IPC unavailable after a reload */
+      }
+    }
+    // Re-open any live window so it reloads in the new mode.
+    if (this.isAudienceOpen()) this.openAudienceWindow();
+    if (this.isLedOpen()) this.openLedWindow();
+  }
+
+  public static isMirrorProgramEnabled(): boolean {
+    return this.mirrorProgram();
+  }
+
   private static getMappedDisplayId(outputType: 'audience' | 'stage' | 'led'): string | undefined {
     try {
       const raw = localStorage.getItem('live_psalms_app_settings_v1');
@@ -355,7 +391,7 @@ export class BroadcastService {
     const ipc = getElectronIpc();
     if (ipc) {
       this.initIpcStatusPolling();
-      ipc.send('open-audience-window', { displayId });
+      ipc.send('open-audience-window', { displayId, mirrorProgram: this.mirrorProgram() });
       this.electronWindowStates.audience = true;
       return;
     }
@@ -445,7 +481,7 @@ export class BroadcastService {
     const ipc = getElectronIpc();
     if (ipc) {
       this.initIpcStatusPolling();
-      ipc.send('open-led-window', { displayId });
+      ipc.send('open-led-window', { displayId, mirrorProgram: this.mirrorProgram() });
       this.electronWindowStates.led = true;
       return;
     }

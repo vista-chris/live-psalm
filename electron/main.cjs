@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, Menu, dialog, session, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Menu, dialog, session, shell, powerSaveBlocker, webContents } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -149,6 +149,8 @@ let streamStopRequested = false;
 let activeRecordProcess = null;
 /** True while the renderer reports a live/connecting stream. */
 let isStreamingActive = false;
+/** Mirrors the "displays mirror the program feed" setting for link generation. */
+let mirrorProgramEnabled = false;
 /** Set once the operator confirms closing during a live stream. */
 let allowWindowClose = false;
 
@@ -358,18 +360,140 @@ function getPairingInfo() {
   const base = `http://${host}:${localNetworkPort}`;
   const monitor = byLabel('Displays');
   const operator = byLabel('Remote control');
+  // When displays mirror the program feed, the network links request it too so
+  // tablets consume one hosted stream instead of pulling the camera each.
+  const feed = mirrorProgramEnabled ? '&feed=1' : '';
   return {
     baseUrl: base,
     port: localNetworkPort,
     expiresAt: localAuth.describe().expiresAt,
     displays: {
-      audience: `${base}/?output=audience&token=${encodeURIComponent(monitor)}`,
+      audience: `${base}/?output=audience${feed}&token=${encodeURIComponent(monitor)}`,
       stage: `${base}/?output=stage&token=${encodeURIComponent(monitor)}`,
-      led: `${base}/?output=led&token=${encodeURIComponent(monitor)}`
+      led: `${base}/?output=led${feed}&token=${encodeURIComponent(monitor)}`
     },
     remoteControl: `${base}/?output=audience&remote=1&token=${encodeURIComponent(operator)}`
   };
 }
+
+/**
+ * Program feed — one composite, every output.
+ *
+ * The control window owns the only program compositor.  It publishes the
+ * composited canvas as JPEG frames; this hub keeps the newest frame and fans it
+ * out to output windows (IPC) and network displays (MJPEG).  The publisher is
+ * only asked to encode while something is actually watching, so an unused feed
+ * costs nothing.
+ */
+const PROGRAM_FEED_BOUNDARY = 'lpfeed';
+const programFeed = {
+  latest: null,
+  seq: 0,
+  width: 0,
+  height: 0,
+  windowConsumers: new Set(),
+  httpConsumers: new Set(),
+  publisherReady: false,
+  frames: 0
+};
+
+function programFeedHasConsumers() {
+  return programFeed.windowConsumers.size > 0 || programFeed.httpConsumers.size > 0;
+}
+
+/** Tells the control window whether it should be encoding right now. */
+function notifyProgramFeedDemand() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    mainWindow.webContents.send('program-feed-demand', programFeedHasConsumers());
+  } catch {
+    /* window is going away */
+  }
+}
+
+function writeProgramFeedPart(res, buffer) {
+  try {
+    res.write(`--${PROGRAM_FEED_BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: ${buffer.length}\r\n\r\n`);
+    res.write(buffer);
+    res.write('\r\n');
+  } catch {
+    programFeed.httpConsumers.delete(res);
+  }
+}
+
+function startProgramFeedStream(res) {
+  res.writeHead(200, {
+    'Content-Type': `multipart/x-mixed-replace; boundary=${PROGRAM_FEED_BOUNDARY}`,
+    'Cache-Control': 'no-cache, no-transform',
+    Pragma: 'no-cache',
+    Connection: 'keep-alive',
+    'Access-Control-Allow-Origin': '*'
+  });
+  if (res.socket) res.socket.setNoDelay(true);
+  programFeed.httpConsumers.add(res);
+  notifyProgramFeedDemand();
+  if (programFeed.latest) writeProgramFeedPart(res, programFeed.latest);
+  const cleanup = () => {
+    if (programFeed.httpConsumers.delete(res)) notifyProgramFeedDemand();
+  };
+  res.on('close', cleanup);
+  res.on('error', cleanup);
+}
+
+function publishProgramFrame(bytes, seq, width, height) {
+  const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+  if (buffer.length === 0) return;
+  programFeed.latest = buffer;
+  programFeed.seq = Number(seq) || programFeed.seq + 1;
+  programFeed.width = Number(width) || 0;
+  programFeed.height = Number(height) || 0;
+  programFeed.frames += 1;
+
+  for (const id of programFeed.windowConsumers) {
+    const contents = webContents.fromId(id);
+    if (!contents || contents.isDestroyed()) {
+      programFeed.windowConsumers.delete(id);
+      continue;
+    }
+    try {
+      contents.send('program-frame', buffer, programFeed.seq, programFeed.width, programFeed.height);
+    } catch {
+      programFeed.windowConsumers.delete(id);
+    }
+  }
+  for (const res of programFeed.httpConsumers) writeProgramFeedPart(res, buffer);
+}
+
+registerHandle('program-feed-subscribe', (event) => {
+  programFeed.windowConsumers.add(event.sender.id);
+  event.sender.once('destroyed', () => {
+    if (programFeed.windowConsumers.delete(event.sender.id)) notifyProgramFeedDemand();
+  });
+  notifyProgramFeedDemand();
+  return {
+    ok: true,
+    seq: programFeed.seq,
+    width: programFeed.width,
+    height: programFeed.height,
+    hasFrame: Boolean(programFeed.latest)
+  };
+});
+
+registerOn('program-feed-unsubscribe', (event) => {
+  if (programFeed.windowConsumers.delete(event.sender.id)) notifyProgramFeedDemand();
+});
+
+registerHandle('program-feed-status', () => ({ demand: programFeedHasConsumers() }));
+
+registerOn('program-frame', (_event, bytes, seq, width, height) => {
+  publishProgramFrame(bytes, seq, width, height);
+});
+
+// The renderer owns the setting (localStorage); main only needs it to decide
+// whether the network display links should ask for the feed.
+registerOn('output-mirror-program', (_event, enabled) => {
+  mirrorProgramEnabled = Boolean(enabled);
+});
 
 function startLocalNetworkServer() {
   const CANDIDATE_PORTS = [8080, 8081, 8082, 8090];
@@ -414,6 +538,13 @@ function startLocalNetworkServer() {
           sendJson(res, 429, { ok: false, error: 'Too many control requests. Slow down.' });
           return;
         }
+      }
+
+      // Shared program composite for network displays: one stream from the
+      // host instead of every tablet pulling the camera itself.
+      if (pathname === '/api/program-feed') {
+        startProgramFeedStream(res);
+        return;
       }
 
       // SSE endpoint for real-time wireless network display sync (Stage tablets, Audience, LED walls, OBS)
@@ -649,13 +780,15 @@ function startLocalNetworkServer() {
   });
 }
 
-function loadAppOutputUrl(win, outputQuery) {
+function loadAppOutputUrl(win, outputQuery, extraQuery) {
   const isDev = !app.isPackaged && process.env.NODE_ENV === 'development';
   const htmlPath = path.join(__dirname, '../dist/index.html');
+  const query = { ...(outputQuery ? { output: outputQuery } : {}), ...(extraQuery || {}) };
+  const search = new URLSearchParams(query).toString();
   if (isDev) {
-    win.loadURL(outputQuery ? `http://localhost:3000?output=${outputQuery}` : 'http://localhost:3000');
-  } else if (outputQuery) {
-    win.loadFile(htmlPath, { query: { output: outputQuery } });
+    win.loadURL(`http://localhost:3000${search ? `?${search}` : ''}`);
+  } else if (search) {
+    win.loadFile(htmlPath, { query });
   } else {
     win.loadFile(htmlPath);
   }
@@ -696,6 +829,31 @@ function guardWebviewAttach(win) {
     }
   });
 }
+
+/**
+ * A renderer crash used to take the whole UI down with it.  Reload it instead,
+ * but only a couple of times in a minute, so a deterministic crash cannot spin
+ * forever.  Scene sources are the usual culprit, and the scene is restored from
+ * storage on reload, so the operator loses nothing but a moment.
+ */
+const rendererCrashTimes = new Map();
+app.on('web-contents-created', (_event, contents) => {
+  contents.on('render-process-gone', (_e, details) => {
+    if (details?.reason === 'clean-exit') return;
+    const now = Date.now();
+    const recent = (rendererCrashTimes.get(contents.id) || []).filter(at => now - at < 60000);
+    recent.push(now);
+    rendererCrashTimes.set(contents.id, recent);
+    console.error(`[renderer] crashed (${details?.reason}); recovery attempt ${recent.length}`);
+    if (recent.length <= 2 && !contents.isDestroyed()) {
+      try {
+        contents.reload();
+      } catch (error) {
+        console.error(`[renderer] reload failed: ${error.message}`);
+      }
+    }
+  });
+});
 
 function createMainWindow() {
   isStreamingActive = false;
@@ -875,12 +1033,18 @@ function positionOutputWindowOnDisplay(win, targetDisplay) {
   }, 120);
 }
 
-function createOutputDisplayWindow({ existingWin, outputType, title, bgColor, externalIndex, displayId }) {
+function createOutputDisplayWindow({ existingWin, outputType, title, bgColor, externalIndex, displayId, mirrorProgram = false }) {
   const targetDisplay = resolveTargetDisplay(externalIndex, displayId);
 
   if (existingWin && !existingWin.isDestroyed()) {
     positionOutputWindowOnDisplay(existingWin, targetDisplay);
     existingWin.focus();
+    // Switching between "render it yourself" and "mirror the program feed"
+    // needs a reload; the window is otherwise reused.
+    const showingFeed = existingWin.webContents.getURL().includes('feed=1');
+    if (showingFeed !== mirrorProgram) {
+      loadAppOutputUrl(existingWin, outputType, mirrorProgram ? { feed: '1' } : null);
+    }
     return existingWin;
   }
 
@@ -925,7 +1089,7 @@ function createOutputDisplayWindow({ existingWin, outputType, title, bgColor, ex
     }
   });
 
-  loadAppOutputUrl(win, outputType);
+  loadAppOutputUrl(win, outputType, mirrorProgram ? { feed: '1' } : null);
   return win;
 }
 
@@ -982,9 +1146,34 @@ registerHandle('get-window-status', () => ({
   led: !!(ledWindow && !ledWindow.isDestroyed())
 }));
 
+/**
+ * Keep the display awake while a stream is on air.  When the display sleeps,
+ * locks or the machine suspends during a service, the renderer's frame pump
+ * stops and the receiver (YouTube and friends) is left with almost no video.
+ */
+let streamPowerSaveId = null;
+function updateStreamPowerSave(active) {
+  if (active && streamPowerSaveId === null) {
+    try {
+      streamPowerSaveId = powerSaveBlocker.start('prevent-display-sleep');
+    } catch (error) {
+      console.error(`[power] could not prevent display sleep: ${error.message}`);
+      streamPowerSaveId = null;
+    }
+  } else if (!active && streamPowerSaveId !== null) {
+    try {
+      if (powerSaveBlocker.isStarted(streamPowerSaveId)) powerSaveBlocker.stop(streamPowerSaveId);
+    } catch {
+      /* blocker already released */
+    }
+    streamPowerSaveId = null;
+  }
+}
+
 // Renderer tells us when a live stream is on air so window close can warn.
 registerOn('streaming-state', (_event, active) => {
   isStreamingActive = Boolean(active);
+  updateStreamPowerSave(isStreamingActive);
 });
 
 // Relay broadcast payloads across all open Electron windows + SSE network clients
@@ -1006,7 +1195,8 @@ registerOn('open-audience-window', (_event, opts) => {
     title: 'Live Psalms — Audience Presentation Output',
     bgColor: '#000000',
     externalIndex: 0,
-    displayId: opts?.displayId
+    displayId: opts?.displayId,
+    mirrorProgram: Boolean(opts?.mirrorProgram)
   });
   audienceWindow.once('closed', () => { audienceWindow = null; });
 });
@@ -1044,7 +1234,8 @@ registerOn('open-led-window', (_event, opts) => {
     title: 'Live Psalms — LED Wall & Motion Display Output',
     bgColor: '#000000',
     externalIndex: 2,
-    displayId: opts?.displayId
+    displayId: opts?.displayId,
+    mirrorProgram: Boolean(opts?.mirrorProgram)
   });
   ledWindow.once('closed', () => { ledWindow = null; });
 });
@@ -2208,6 +2399,13 @@ function getNdiReceiverPath() {
   return null;
 }
 
+// The receiver is a native build, so a source checkout without a compiled
+// binary still has to explain how to produce one.
+function ndiReceiverMissingMessage() {
+  const command = process.platform === 'win32' ? 'npm run build:native:win' : 'npm run build:native';
+  return `NDI receiver binary not found. Run "${command}" to build it.`;
+}
+
 function runNativeEngine(args = [], timeoutMs = 4000) {
   return new Promise((resolve) => {
     const bin = getNativeEnginePath();
@@ -2244,16 +2442,9 @@ function startNdiReceiver(key, sourceName) {
       resolve({ native: true, engine: 'ndi', streamUrl: existing.streamUrl });
       return;
     }
-    if (process.platform !== 'linux') {
-      resolve({ native: false, error: 'NDI input is currently supported on the Linux build.' });
-      return;
-    }
     const bin = getNdiReceiverPath();
     if (!bin) {
-      resolve({
-        native: false,
-        error: 'NDI receiver binary not found. Run "npm run build:native" to build it.'
-      });
+      resolve({ native: false, error: ndiReceiverMissingMessage() });
       return;
     }
 
@@ -2326,16 +2517,9 @@ function startNdiReceiver(key, sourceName) {
 }
 
 registerHandle('ndi-list-sources', async () => {
-  if (process.platform !== 'linux') {
-    return { ok: false, available: false, error: 'NDI input is currently supported on the Linux build.' };
-  }
   const bin = getNdiReceiverPath();
   if (!bin) {
-    return {
-      ok: false,
-      available: false,
-      error: 'NDI receiver binary not found. Run "npm run build:native" to build it.'
-    };
+    return { ok: false, available: false, error: ndiReceiverMissingMessage() };
   }
   return await new Promise((resolve) => {
     execFile(bin, ['--list'], { timeout: 15000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout = '', stderr = '') => {
@@ -2358,6 +2542,76 @@ registerHandle('ndi-list-sources', async () => {
       });
     });
   });
+});
+
+// Browser sources are normally rendered in a <webview> and screenshotted.  A
+// camera viewer page wraps a real multipart MJPEG stream, and capturing such a
+// page crashes the renderer, so probe the URL first: when it (or the page it
+// returns) is an MJPEG stream, the renderer uses the native MJPEG path instead.
+registerHandle('resolve-browser-source', async (_event, rawUrl) => {
+  const fallback = { kind: 'page' };
+  if (typeof rawUrl !== 'string' || !/^https?:\/\//i.test(rawUrl)) return fallback;
+
+  const isStreamType = (type) => type.includes('multipart/x-mixed-replace') || type.includes('multipart/mixed');
+
+  const probe = async (url, timeoutMs, readHtmlBytes) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, { signal: controller.signal, redirect: 'follow' });
+      const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+      const finalUrl = response.url || url;
+      if (!readHtmlBytes || !contentType.includes('text/html') || !response.body) {
+        // Headers are all we need; close the body so a live stream is not drained.
+        try { await response.body?.cancel(); } catch {}
+        return { contentType, body: '', finalUrl };
+      }
+      const reader = response.body.getReader();
+      const chunks = [];
+      let received = 0;
+      while (received < readHtmlBytes) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(Buffer.from(value));
+        received += value.length;
+      }
+      try { await reader.cancel(); } catch {}
+      return { contentType, body: Buffer.concat(chunks).toString('utf8'), finalUrl };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  try {
+    const page = await probe(rawUrl, 4000, 65536);
+    if (isStreamType(page.contentType)) return { kind: 'mjpeg', url: page.finalUrl };
+    if (!page.contentType.includes('text/html')) return fallback;
+
+    const candidates = [];
+    const pattern = /<(?:img|video|source)\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi;
+    let match;
+    while ((match = pattern.exec(page.body)) !== null && candidates.length < 6) {
+      const value = match[1].trim();
+      if (!value || value.startsWith('data:') || value.startsWith('blob:')) continue;
+      try {
+        candidates.push(new URL(value, page.finalUrl).toString());
+      } catch {
+        /* ignore malformed references */
+      }
+    }
+
+    for (const candidate of candidates) {
+      try {
+        const head = await probe(candidate, 2500, 0);
+        if (isStreamType(head.contentType)) return { kind: 'mjpeg', url: candidate };
+      } catch {
+        /* try the next candidate */
+      }
+    }
+  } catch {
+    /* probe failed: fall back to the webview path */
+  }
+  return fallback;
 });
 
 registerHandle('mjpeg-start', async (_event, payload) => {

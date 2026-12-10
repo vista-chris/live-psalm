@@ -12,13 +12,14 @@ not built and tested.
 | --- | --- | --- |
 | Node.js | 20 or newer (CI uses 20) | `npm ci` from the lockfile |
 | ffmpeg | 6.x–8.x on `PATH` *or* chosen in Stream setup | required for streaming/recording; the app locates it asynchronously |
-| Build tools | `gcc`, `make` (Linux) | only for the native engine/NDI receiver |
-| libjpeg | runtime `libjpeg.so.8` (Ubuntu) / `libjpeg.so.62` (newer Debian) | link-time dependency of `ndi_receiver` (the header is vendored) |
-| NDI runtime | NDI 6 `libndi.so.6` | optional; only if NDI input is used. The receiver checks `NDI_RUNTIME_DIR`, `~/.local/lib/ndi`, `~/.local/opt/ndi-sdk/lib`, then the system loader path |
+| Build tools | `gcc`, `make` (Linux); MinGW-w64 with POSIX threads (Windows) | only for the native engine/NDI receiver. On Windows: `winget install --id BrechtSanders.WinLibs.POSIX.UCRT --exact` |
+| libjpeg | runtime `libjpeg.so.8` (Ubuntu) / `libjpeg.so.62` (newer Debian) | Linux-only link-time dependency of `ndi_receiver` (the header is vendored). The Windows build encodes through the OS Windows Imaging Component instead |
+| NDI runtime | NDI 6: `libndi.so.6` (Linux) / `Processing.NDI.Lib.x64.dll` (Windows) | optional; only if NDI input is used. `NDI_RUNTIME_DIR` always wins; every probed location is listed in `native/ndi/README.md` |
 | X11 tools | `xrandr` | optional; display enumeration fallback on Linux |
 
-`ndi_receiver` links `libjpeg` dynamically but does **not** link libndi; the NDI
-runtime is loaded with `dlopen` at run time so the app still starts without it.
+`ndi_receiver` links `libjpeg` dynamically on Linux but does **not** link libndi
+on either platform: the NDI runtime is loaded at run time (`dlopen` on Linux,
+`LoadLibrary` on Windows) so the app still starts without it.
 
 ---
 
@@ -39,7 +40,8 @@ npm run test:all        # all of the above except the soak, in order
 
 npm run build           # typecheck + production web bundle
 npm run build:native    # make -C native (Linux)
-npm run build:win       # tsc + vite + electron-builder --win
+npm run build:native:win # build ndi_receiver.exe with MinGW-w64 (Windows)
+npm run build:win       # native (Windows) + tsc + vite + electron-builder --win
 npm run build:deb       # native + tsc + vite + electron-builder --linux deb
 ```
 
@@ -54,6 +56,8 @@ The compositor can be verified independently:
 ```bash
 ./native/live_psalms_engine --selftest        # SSE2 vs scalar, max channel diff
 ./native/live_psalms_engine --benchmark 1920 1080 120
+
+./native/ndi_receiver --selftest 5 1280 720   # JPEG + MJPEG fan-out, no NDI needed
 ```
 
 ---
@@ -64,15 +68,22 @@ The compositor can be verified independently:
 | --- | --- | --- | --- |
 | Web/React UI, scenes, presentations | built | built | built |
 | ffmpeg streaming (scene/WebCodecs/screen capture) | built | built (FFmpeg paths) | **not built** |
-| Native C engine (`--stream-scene`, `--record`, probes) | **built + tested** | not built (no `.exe` in CI) | not built |
-| NDI input | **built + tested for build/error paths**, needs NDI runtime | not built | not built |
-| MJPEG camera bridge / fan-out | **built + tested** | not built | not built |
+| Native C engine (`--stream-scene`, `--record`, probes) | **built + tested** | not built (no `.exe`) | not built |
+| NDI input | **built + tested for build/error paths**, needs NDI runtime | **built + tested for build/selftest**, needs NDI runtime | not built |
+| MJPEG camera bridge / fan-out | **built + tested** | **built + tested** (`ndi_receiver --selftest`) | not built |
 | OBS WebSocket + text files | built | built | built |
 | LAN output/control with tokens | **built + tested** | built | built |
 
 Anything not in the "built + tested" column must not be advertised in release
-notes. In particular the Windows installer does not ship the C engine or NDI
-receiver today; it streams through the FFmpeg paths in `electron/main.cjs`.
+notes. The Windows installer ships `ndi_receiver.exe`, so NDI input is available
+there; the native C engine is still Linux-only and Windows streams through the
+FFmpeg paths in `electron/main.cjs`.
+
+Windows NDI verification covers the build, the NDI runtime discovery and error
+paths, JPEG encoding through the Windows Imaging Component, and the MJPEG server
+and fan-out (`ndi_receiver --selftest`). Receiving from a real NDI sender needs
+the NDI runtime installed plus a live source, so confirm that on hardware before
+advertising it.
 
 ---
 
@@ -180,4 +191,5 @@ cover.
 | LAN control says “read-only” | monitor token used for a command | use the remote-control link (operator token) |
 | Stream resolution looks smaller than selected | `copy`/direct-copy mode cannot rescale | set `reencode` (any mode except direct copy); the engine reports `resolutionApplied` |
 | `x11grab` fails on Wayland | no X11 display | run an X11 session; PipeWire capture is not implemented yet |
-| NDI source list empty | NDI runtime not installed | install NDI Tools; optionally set `NDI_RUNTIME_DIR` |
+| NDI source list empty | NDI runtime not installed, or the source is offline | install NDI Tools; optionally set `NDI_RUNTIME_DIR`. `ndi_receiver --list` prints the exact reason |
+| “NDI receiver binary not found” | the native receiver was not built | `npm run build:native` (Linux) or `npm run build:native:win` (Windows) |

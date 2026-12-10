@@ -379,13 +379,18 @@ export const StreamingStudioModal: React.FC<StreamingStudioModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     let rafId = 0;
-    let lastDraw = 0;
+    let nextDraw = 0;
     const frameInterval = 1000 / studio.outputConfig.fps;
 
     const loop = (now: number) => {
       rafId = requestAnimationFrame(loop);
-      if (now - lastDraw < frameInterval) return;
-      lastDraw = now;
+      // Pace against the previous DUE time, not the previous paint: measuring
+      // from the last paint quantises output to display-refresh divisors, so
+      // non-divisor frame rates silently ran slower than configured.
+      if (nextDraw === 0) nextDraw = now;
+      if (now < nextDraw) return;
+      nextDraw += frameInterval;
+      if (nextDraw < now - frameInterval) nextDraw = now + frameInterval;
 
       const s = sharedRef.current;
       const pScene = s.studio.scenes.find(sc => sc.id === s.studio.activePreviewSceneId) || s.studio.scenes[0] || null;

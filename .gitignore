@@ -48,5 +48,7 @@ build/*.txt
 build/*.mjs
 build/*.png
 
-# Compiled NDI receiver (run npm run build:native)
+# Compiled native binaries (run npm run build:native / build:native:win)
 native/ndi_receiver
+native/ndi_receiver.exe
+native/live_psalms_engine.exe

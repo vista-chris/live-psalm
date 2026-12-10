@@ -6,6 +6,22 @@ CFLAGS ?= -O2 -g -Wall -Wextra -Wno-unused-parameter
 HARDEN ?= -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE
 LDFLAGS ?= -pie -Wl,-z,relro,-z,now
 
+ifeq ($(OS),Windows_NT)
+
+# Windows uses native/build-win.ps1: the POSIX flags above do not exist there
+# (-ldl, -l:libjpeg.so, -pie) and the JPEG encoder comes from the OS Windows
+# Imaging Component instead of libjpeg.  This target just delegates so that
+# `make -C native` does something correct on every platform.
+all:
+	powershell -NoProfile -ExecutionPolicy Bypass -File build-win.ps1
+
+clean:
+	-@del /Q ndi_receiver.exe 2>NUL
+
+.PHONY: all clean
+
+else
+
 TARGETS := live_psalms_engine ndi_receiver
 
 # The libjpeg runtime name differs across distributions (libjpeg.so.8 on
@@ -18,7 +34,9 @@ endif
 all: $(TARGETS)
 
 ENGINE_SRC := live_psalms_engine.c frame_hub.c
-ENGINE_HDR := frame_hub.h
+# platform.h is included by frame_hub.c, so a change to it must rebuild both
+# binaries.
+ENGINE_HDR := frame_hub.h platform.h
 
 live_psalms_engine: $(ENGINE_SRC) $(ENGINE_HDR)
 	$(CC) $(CFLAGS) $(HARDEN) -pthread -o $@ $(ENGINE_SRC) $(LDFLAGS)
@@ -27,7 +45,7 @@ live_psalms_engine: $(ENGINE_SRC) $(ENGINE_HDR)
 # binary has no build/link dependency on the proprietary SDK libraries.
 NDI_HEADERS := $(wildcard ndi/include/*.h) $(wildcard third_party/jpeg/*.h)
 
-ndi_receiver: ndi_receiver.c frame_hub.c frame_hub.h $(NDI_HEADERS)
+ndi_receiver: ndi_receiver.c frame_hub.c frame_hub.h platform.h $(NDI_HEADERS)
 	$(CC) $(CFLAGS) $(HARDEN) -pthread -I ndi/include -o $@ ndi_receiver.c frame_hub.c \
 		-ldl -l:$(JPEG_LIB) $(LDFLAGS)
 
@@ -35,3 +53,5 @@ clean:
 	rm -f $(TARGETS)
 
 .PHONY: all clean
+
+endif

@@ -19,6 +19,37 @@ export interface SnapMoveResult {
 
 export type AlignEdge = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom';
 
+/** Candidate snap lines on each axis: canvas edges/centre plus sibling edges. */
+export function snapLines(
+  siblings: Pick<SceneFrame, 'x' | 'y' | 'width' | 'height'>[],
+  canvas: { width: number; height: number }
+): { x: number[]; y: number[] } {
+  const x = [0, canvas.width / 2, canvas.width];
+  const y = [0, canvas.height / 2, canvas.height];
+  for (const sibling of siblings) {
+    x.push(sibling.x, sibling.x + sibling.width / 2, sibling.x + sibling.width);
+    y.push(sibling.y, sibling.y + sibling.height / 2, sibling.y + sibling.height);
+  }
+  return { x, y };
+}
+
+/** Snaps one coordinate to the nearest candidate line within `threshold`. */
+export function snapToLines(
+  value: number,
+  lines: number[],
+  threshold = 6
+): { value: number; guide?: number } {
+  let best: { delta: number; guide: number } | null = null;
+  for (const line of lines) {
+    const delta = line - value;
+    if (Math.abs(delta) > threshold) continue;
+    if (!best || Math.abs(delta) < Math.abs(best.delta)) {
+      best = { delta, guide: line };
+    }
+  }
+  return best ? { value: value + best.delta, guide: best.guide } : { value };
+}
+
 /**
  * Snaps a moving frame to canvas and sibling edges/centres.
  *

@@ -38,6 +38,8 @@ import type { StreamingModalHandle } from './components/StreamingModal';
 import { MediaPlayerBar } from './components/MediaPlayerBar';
 
 import { AudienceOutputWindow } from './components/AudienceOutputWindow';
+import { ProgramFeedView } from './components/ProgramFeedView';
+import { ProgramFeedPublisher } from './services/programFeed';
 import { StageDisplayWindow } from './components/StageDisplayWindow';
 import { LedWallOutputWindow } from './components/LedWallOutputWindow';
 import { ObsOutputWindow } from './components/ObsOutputWindow';
@@ -46,6 +48,12 @@ export const App: React.FC = () => {
   // Check if current URL is Audience, Stage, LED Wall, or OBS window
   const urlParams = new URLSearchParams(window.location.search);
   const outputMode = urlParams.get('output');
+
+  // Displays that should mirror the program composite exactly (lower CPU, one
+  // camera pull) instead of re-rendering the scene themselves.
+  if (outputMode === 'program' || (urlParams.get('feed') === '1' && (outputMode === 'audience' || outputMode === 'led'))) {
+    return <ProgramFeedView />;
+  }
 
   if (outputMode === 'audience') {
     return <AudienceOutputWindow />;
@@ -61,6 +69,24 @@ export const App: React.FC = () => {
   }
 
   // --- CONTROL SCREEN OPERATOR STATE ---
+  // The control window owns the only program compositor, so it is the one that
+  // publishes the shared feed.  Encoding only runs while an output is watching.
+  React.useEffect(() => {
+    // Keep main's copy of the display setting in sync so the network display
+    // links request the feed too, not just the Electron windows.
+    try {
+      getElectronIpc()?.send('output-mirror-program', BroadcastService.isMirrorProgramEnabled());
+    } catch {
+      /* no bridge (browser preview) */
+    }
+    const publisher = new ProgramFeedPublisher();
+    publisher.start({
+      getCanvas: () => document.querySelector<HTMLCanvasElement>('canvas[data-scene-role="broadcast"]'),
+      fps: 30
+    });
+    return () => publisher.stop();
+  }, []);
+
   const savedData = StorageService.getSavedData();
 
   const [playlist, setPlaylist] = useState<PlaylistItem[]>(savedData.playlist);

@@ -27,7 +27,10 @@ const SEND_CHANNELS = new Set([
   'stream-video-chunk',
   'stream-audio-chunk',
   'recording-data',
-  'mjpeg-stop'
+  'mjpeg-stop',
+  'program-frame',
+  'program-feed-unsubscribe',
+  'output-mirror-program'
 ]);
 
 /** Renderer -> main request/response. */
@@ -61,7 +64,10 @@ const INVOKE_CHANNELS = new Set([
   'get-default-recording-dir',
   'get-system-stats',
   'ndi-list-sources',
-  'mjpeg-start'
+  'mjpeg-start',
+  'resolve-browser-source',
+  'program-feed-subscribe',
+  'program-feed-status'
 ]);
 
 /** Main -> renderer events. */
@@ -72,7 +78,9 @@ const RECEIVE_CHANNELS = new Set([
   'stream-stats',
   'stream-log',
   'stream-ended',
-  'recording-ended'
+  'recording-ended',
+  'program-frame',
+  'program-feed-demand'
 ]);
 
 /** Listener identity map so removeListener() can find the wrapper. */

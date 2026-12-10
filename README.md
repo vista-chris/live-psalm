@@ -101,6 +101,22 @@ The app binds its display server on all interfaces by default. See
 `docs/BUILD_AND_RELEASE.md` if you need to restrict it to a single interface or
 keep the Chromium sandbox on Ubuntu 23.10+.
 
+### Shared program feed
+
+By default every output lays out the slides itself, which is what gives the
+audience screen its projector layouts. **Program → Livestream on Audience** is
+the single switch: instead of rendering a second composite, the audience and LED
+outputs show the one composite the control window already renders — the same
+picture the live stream is encoded from. Each display then costs a decode instead
+of a full re-composite, and the camera is pulled once instead of once per screen.
+
+The feed follows the program canvas up to 1920 px wide, so a 1080p output gets it
+1:1. It is only encoded while something is watching, so it is free when unused.
+Network displays can consume the same stream at
+`/api/program-feed?token=<display token>` (multipart MJPEG); the display links in
+**Settings → OBS and network** carry `feed=1` automatically while the setting is
+on. `?output=program` opens a bare feed window for an extra display.
+
 ## Keyboard
 
 | Key | Action |
