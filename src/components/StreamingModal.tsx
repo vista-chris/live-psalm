@@ -63,10 +63,10 @@ const PLATFORMS = {
 type PlatformId = keyof typeof PLATFORMS;
 
 const QUALITY_OPTIONS = [
-  { label: '1080p 60fps', value: '1080p60', bitrate: 9000, res: '1920x1080', fps: 60 },
-  { label: '1080p 30fps', value: '1080p', bitrate: 6000, res: '1920x1080', fps: 30 },
-  { label: '720p 60fps', value: '720p60', bitrate: 6000, res: '1280x720', fps: 60 },
-  { label: '720p 30fps', value: '720p', bitrate: 4000, res: '1280x720', fps: 30 },
+  { label: '1080p 60fps', value: '1080p60', bitrate: 6000, res: '1920x1080', fps: 60 },
+  { label: '1080p 30fps', value: '1080p', bitrate: 4500, res: '1920x1080', fps: 30 },
+  { label: '720p 60fps', value: '720p60', bitrate: 3500, res: '1280x720', fps: 60 },
+  { label: '720p 30fps', value: '720p', bitrate: 2500, res: '1280x720', fps: 30 },
   { label: '480p 30fps', value: '480p', bitrate: 2500, res: '854x480', fps: 30 },
 ];
 

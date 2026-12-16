@@ -1597,9 +1597,9 @@ export const StreamingStudioModal: React.FC<StreamingStudioModalProps> = ({
                     onChange={e => {
                       const p = e.target.value as any;
                       const map: Record<string, any> = {
-                        low: { resolution: '1280x720', fps: 30, videoBitrateKbps: 2000, audioBitrateKbps: 128 },
+                        low: { resolution: '1280x720', fps: 30, videoBitrateKbps: 2500, audioBitrateKbps: 128 },
                         standard: { resolution: '1920x1080', fps: 30, videoBitrateKbps: 4500, audioBitrateKbps: 192 },
-                        high: { resolution: '1920x1080', fps: 60, videoBitrateKbps: 6500, audioBitrateKbps: 256 }
+                        high: { resolution: '1920x1080', fps: 60, videoBitrateKbps: 6000, audioBitrateKbps: 256 }
                       };
                       setStudio(prev => ({
                         ...prev,
