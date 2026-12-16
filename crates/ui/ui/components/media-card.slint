@@ -1,0 +1,150 @@
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { MediaCardRow } from "../types.slint";
+import { KindIcon } from "kind-icon.slint";
+
+// Media library tile. The thumbnail is a native Slint DragArea carrying the
+// media id through an opaque DataTransfer; the Scene Editor stage is the drop
+// target. Clicking elsewhere on the tile selects the asset in core state.
+export component MediaCard inherits Rectangle {
+    in-out property <MediaCardRow> item;
+
+    callback clicked();
+    callback add-to-scene();
+    callback import-requested();
+    callback reset-requested();
+
+    height: 206px;
+    width: 236px;
+    border-radius: 9px;
+    background: root.item.selected ? Theme.nav-active : hover.has-hover ? Theme.nav-hover : Theme.surface;
+    border-width: 1px;
+    border-color: root.item.selected ? Theme.preview : Theme.border;
+
+    accessible-role: button;
+    accessible-label: root.item.name + ", " + root.item.kind-label;
+
+    hover := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 7px;
+
+        Rectangle {
+            height: 126px;
+            border-radius: 6px;
+            background: root.item.color-b;
+            clip: true;
+
+            Rectangle {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 58%;
+                background: root.item.color-a;
+                opacity: 0.72;
+            }
+            Rectangle {
+                x: 0;
+                y: parent.height - 2px;
+                width: 100%;
+                height: 2px;
+                background: root.item.color-a;
+                opacity: 0.85;
+            }
+
+            KindIcon {
+                x: 10px;
+                y: 10px;
+                kind: root.item.kind-label == "Image" ? "image" : root.item.kind-label == "Video" ? "video" : root.item.kind-label == "Audio" ? "audio" : root.item.kind-label == "PDF" ? "pdf" : "logo";
+                icon-size: 16px;
+                tint: #e9ecef;
+            }
+
+            Rectangle {
+                x: parent.width - 54px;
+                y: 8px;
+                width: 46px;
+                height: 20px;
+                border-radius: 4px;
+                background: #11151bbf;
+
+                Text {
+                    text: root.item.duration;
+                    color: #f0f1f2;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            DragArea {
+                allow-copy: true;
+                data: Ui.string-to-transfer("media:" + root.item.id);
+            }
+        }
+
+        VerticalLayout {
+            spacing: 2px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: root.item.name;
+                color: Theme.text;
+                font-size: 12px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.kind-label + " · " + root.item.folder-label + " · " + root.item.meta;
+                color: Theme.text-muted;
+                font-size: 10px;
+                overflow: elide;
+            }
+            Text {
+                text: "Drag to a scene, or select for details";
+                color: Theme.text-faint;
+                font-size: 10px;
+                overflow: elide;
+            }
+        }
+    }
+
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "Select asset";
+                enabled: true;
+                activated => { root.clicked(); }
+            }
+            MenuItem {
+                title: "Add to current scene";
+                enabled: root.item.kind-label != "Audio" && root.item.kind-label != "PDF";
+                activated => { root.add-to-scene(); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Import media — not available";
+                enabled: false;
+                activated => { root.import-requested(); }
+            }
+            MenuItem {
+                title: "Rename — not available";
+                enabled: false;
+            }
+            MenuItem {
+                title: "Delete — not available";
+                enabled: false;
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Reset preview workspace…";
+                enabled: true;
+                activated => { root.reset-requested(); }
+            }
+        }
+    }
+}

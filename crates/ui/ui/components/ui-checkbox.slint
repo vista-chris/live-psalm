@@ -1,0 +1,64 @@
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { AppIcon } from "icon.slint";
+
+export component LsCheckbox inherits Rectangle {
+    in-out property <string> label;
+    in-out property <bool> checked: false;
+    in-out property <bool> enabled: true;
+    callback toggled(bool);
+
+    height: 20px;
+    width: 90px;
+    background: transparent;
+    opacity: root.enabled ? 1.0 : 0.45;
+
+    accessible-role: checkbox;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checked: root.checked;
+    accessible-action-default => {
+        if root.enabled {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        spacing: 6px;
+        alignment: start;
+
+        Rectangle {
+            width: 14px; height: 14px; y: 3px;
+            border-width: 1px;
+            border-color: root.checked ? Theme.primary : Theme.input;
+            border-radius: Theme.radius-sm;
+            background: root.checked ? Theme.primary : Theme.background;
+
+            if root.checked : AppIcon {
+                x: 2px; y: 2px;
+                icon: Icons.check;
+                icon-size: 10px;
+                tint: Theme.background;
+            }
+        }
+        Text {
+            text: root.label;
+            color: Theme.muted-foreground;
+            font-size: 11px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+}

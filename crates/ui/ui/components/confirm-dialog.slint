@@ -1,0 +1,72 @@
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { LsButton } from "ui-button.slint";
+
+// Simple destructive confirmation matching the original confirm dialogs.
+export component ConfirmDialog inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.scrim;
+
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { Ui.confirm-cancel(); }
+    }
+
+    panel := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(parent.width - 32px, 420px);
+        height: 190px;
+        background: Theme.popover;
+        border-width: 1px;
+        border-color: Theme.border;
+        border-radius: Theme.radius-lg;
+        clip: true;
+
+        TouchArea { width: 100%; height: 100%; }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 18px;
+            padding-bottom: 14px;
+            spacing: 8px;
+
+            Text {
+                text: Ui.confirm-title;
+                color: Theme.foreground;
+                font-size: 14px;
+                font-weight: 600;
+                height: 22px;
+                vertical-alignment: center;
+            }
+            Text {
+                text: Ui.confirm-message;
+                color: Theme.muted-foreground;
+                font-size: 12px;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 8px;
+                alignment: end;
+                LsButton {
+                    label: "Cancel";
+                    size: "sm";
+                    variant: "ghost";
+                    clicked => { Ui.confirm-cancel(); }
+                }
+                LsButton {
+                    label: Ui.confirm-accept-label == "" ? "Delete" : Ui.confirm-accept-label;
+                    size: "sm";
+                    variant: "destructive";
+                    clicked => { Ui.confirm-accept(); }
+                }
+            }
+        }
+    }
+}

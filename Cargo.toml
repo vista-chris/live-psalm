@@ -1,0 +1,80 @@
+[workspace]
+resolver = "3"
+members = [
+    "apps/live-psalm",
+    "crates/app-commands",
+    "crates/app-config",
+    "crates/app-core",
+    "crates/app-events",
+    "crates/app-logging",
+    "crates/app-state",
+    "crates/content",
+    "crates/platform",
+    "crates/render",
+    "crates/storage",
+    "crates/ui",
+    "crates/ui-models",
+]
+exclude = ["live-psalm"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace.dependencies]
+app-commands = { path = "crates/app-commands" }
+app-config = { path = "crates/app-config" }
+app-core = { path = "crates/app-core" }
+app-events = { path = "crates/app-events" }
+app-logging = { path = "crates/app-logging" }
+app-state = { path = "crates/app-state" }
+content = { path = "crates/content" }
+platform = { path = "crates/platform" }
+render = { path = "crates/render" }
+storage = { path = "crates/storage" }
+ui = { path = "crates/ui" }
+ui-models = { path = "crates/ui-models" }
+
+async-trait = "0.1.89"
+chrono = { version = "0.4.42", default-features = false, features = ["clock", "serde", "std"] }
+os_info = "3.14.0"
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.10.9"
+slint = { version = "1.19.1", default-features = false, features = [
+    "accessibility",
+    "backend-winit",
+    "compat-1-18",
+    "renderer-femtovg",
+    "renderer-software",
+    "std",
+] }
+slint-build = "1.19.1"
+tempfile = "3.23.0"
+thiserror = "2.0.17"
+tokio = { version = "1.48.0", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+toml = "1.2.3"
+tracing = "0.1.41"
+tracing-appender = "0.2.3"
+tracing-subscriber = { version = "0.3.20", features = ["ansi", "env-filter", "fmt", "json"] }
+uuid = { version = "1.18.1", features = ["serde", "v4"] }
+
+[workspace.lints.rust]
+# `deny` rather than `forbid`: Slint's generated item-tree code contains its own
+# reviewed unsafe blocks, which the code generator marks with local allows.
+# Handwritten workspace code contains no unsafe blocks.
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+# Slint's generated item-tree code uses `todo!()` in unreachable embedded-Rust
+# stubs and locally allows Clippy groups, not restriction lints. Keep only the
+# `all` group here so the generated module can suppress its own diagnostics.
+all = { level = "deny", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

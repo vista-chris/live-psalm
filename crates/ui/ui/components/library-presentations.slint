@@ -1,0 +1,168 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { LsButton } from "ui-button.slint";
+import { LsInput } from "ui-input.slint";
+import { LsEmptyState } from "ui-empty-state.slint";
+
+export component PresentationsLibraryTab inherits Rectangle {
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    background: Theme.card;
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        vertical-stretch: 1;
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 10px;
+
+        LsInput {
+            text <=> Ui.presentation-query;
+            placeholder: "Search presentations";
+            has-leading-icon: true;
+            leading-icon: Icons.search;
+            edited(value) => { Ui.set-presentation-query(value); }
+            accepted(value) => { Ui.set-presentation-query(value); }
+        }
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            LsButton {
+                horizontal-stretch: 1;
+                label: "New";
+                icon: Icons.plus;
+                has-icon: true;
+                size: "xs";
+                clicked => { Ui.create-presentation(); }
+            }
+            LsButton {
+                horizontal-stretch: 1;
+                label: "Import";
+                icon: Icons.upload;
+                has-icon: true;
+                size: "xs";
+                variant: "secondary";
+                clicked => { Ui.open-file-dialog("import-presentation", ""); }
+            }
+        }
+
+        Text {
+            text: "Select a deck to preview, edit its Presentation Slides, or add it to the service.";
+            color: Theme.muted-foreground;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+
+        if Ui.presentation-library.length == 0 : LsEmptyState {
+            title: "No presentations yet";
+            description: "Create a presentation to build title, scripture, announcement or sermon slides.";
+            state-height: 170px;
+        }
+
+        if Ui.presentation-library.length > 0 : ScrollView {
+            vertical-stretch: 1;
+            width: 100%;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                width: 100%;
+                spacing: 0px;
+
+                Text {
+                    text: "SLIDE DECKS";
+                    color: Theme.muted-foreground;
+                    font-size: 11px;
+                    font-weight: 500;
+                    letter-spacing: 0.7px;
+                    height: 26px;
+                    vertical-alignment: center;
+                }
+                Rectangle { height: 1px; background: Theme.border; }
+
+                for presentation in Ui.presentation-library : Rectangle {
+                    height: 76px;
+                    background: presentation.selected ? Theme.accent : row-touch.has-hover ? Theme.nav-hover : Theme.card;
+
+                    row-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { Ui.select-presentation(presentation.id); }
+                    }
+
+                    Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        spacing: 10px;
+
+                        Rectangle {
+                            width: 96px;
+                            height: 54px;
+                            border-width: 1px;
+                            border-color: presentation.selected ? Theme.preview : Theme.border;
+                            border-radius: Theme.radius-md;
+                            background: presentation.background;
+                            clip: true;
+
+                            Text {
+                                x: 5px; y: 4px; width: parent.width - 10px; height: parent.height - 8px;
+                                text: presentation.content;
+                                color: presentation.foreground;
+                                font-size: 9px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                                overflow: elide;
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 1px;
+                            Text { text: presentation.title; color: Theme.foreground; font-size: 12px; font-weight: 500; overflow: elide; }
+                            Text { text: presentation.subtitle + " · " + presentation.meta; color: Theme.muted-foreground; font-size: 11px; overflow: elide; }
+                        }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            LsButton {
+                                label: "Add";
+                                size: "xs";
+                                variant: "secondary";
+                                clicked => { Ui.add-presentation-to-service(presentation.id); }
+                            }
+                            LsButton {
+                                label: "Edit";
+                                size: "xs";
+                                variant: "ghost";
+                                clicked => {
+                                    Ui.select-presentation(presentation.id);
+                                    Ui.open-presentation-editor();
+                                }
+                            }
+                        }
+                    }
+
+                    ContextMenuArea {
+                        Menu {
+                            MenuItem { title: "Select presentation"; enabled: true; activated => { Ui.select-presentation(presentation.id); } }
+                            MenuItem { title: "Open in editor"; enabled: true; activated => { Ui.select-presentation(presentation.id); Ui.open-presentation-editor(); } }
+                            MenuSeparator { }
+                            MenuItem { title: "Add to service"; enabled: true; activated => { Ui.add-presentation-to-service(presentation.id); } }
+                            MenuItem { title: "Export presentation…"; enabled: true; activated => { Ui.open-file-dialog("export-presentation", presentation.id); } }
+                            MenuItem { title: "Duplicate"; enabled: true; activated => { Ui.duplicate-presentation(presentation.id); } }
+                            MenuItem { title: "Delete"; enabled: true; activated => { Ui.request-delete-presentation(presentation.id); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

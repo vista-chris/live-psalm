@@ -1,0 +1,394 @@
+import { ScrollView, Slider } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { LsButton, LsIconButton } from "ui-button.slint";
+import { LsInput } from "ui-input.slint";
+import { SelectField } from "select-field.slint";
+import { ToggleSwitch } from "toggle-switch.slint";
+
+component SettingsLabel inherits Text {
+    color: Theme.muted-foreground;
+    font-size: 11px;
+    font-weight: 500;
+    height: 16px;
+    vertical-alignment: center;
+}
+
+component OptionButton inherits Rectangle {
+    in-out property <string> label;
+    in-out property <bool> active;
+    callback clicked();
+    height: 26px;
+    border-radius: Theme.radius-sm;
+    background: root.active ? Theme.accent : touch.has-hover ? Theme.nav-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    Text {
+        text: root.label;
+        color: root.active ? Theme.accent-foreground : Theme.muted-foreground;
+        font-size: 11px;
+        font-weight: root.active ? 600 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: 100%;
+        height: 100%;
+    }
+}
+
+// The original "Slide settings" sheet. This is a projected-style editor, not
+// the Presentation Slides editor: it owns global/Bible/song typography and
+// band scopes and never changes presentation document slides.
+export component SlideSettingsSheet inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.28);
+
+    TouchArea { width: 100%; height: 100%; clicked => { Ui.close-slide-settings(); } }
+
+    panel := Rectangle {
+        x: parent.width - self.width;
+        y: 0;
+        width: min(parent.width, 386px);
+        height: 100%;
+        background: Theme.popover;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+
+        TouchArea { width: 100%; height: 100%; }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+            spacing: 0px;
+
+            Rectangle {
+                height: 70px;
+                background: Theme.popover;
+                Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+                VerticalLayout {
+                    x: 16px;
+                    y: 12px;
+                    width: parent.width - 64px;
+                    spacing: 2px;
+                    Text { text: "Slide settings"; color: Theme.foreground; font-size: 14px; font-weight: 600; }
+                    Text { text: Ui.slide-settings-scope-label + " · " + Ui.slide-settings-theme-name; color: Theme.muted-foreground; font-size: 11px; overflow: elide; }
+                }
+                LsIconButton {
+                    x: parent.width - 40px;
+                    y: 12px;
+                    icon: Icons.close;
+                    size: "sm";
+                    variant: "ghost";
+                    tooltip: "Close Slide settings";
+                    clicked => { Ui.close-slide-settings(); }
+                }
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+                width: 100%;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 12px;
+                    padding-bottom: 16px;
+                    spacing: 8px;
+
+                    Text {
+                        text: "Applies to projected song and Bible slides. Presentation slides, backgrounds and notes are edited in the Presentation Editor.";
+                        color: Theme.muted-foreground;
+                        font-size: 10px;
+                        wrap: word-wrap;
+                    }
+
+                    Rectangle {
+                        height: 32px;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        border-radius: Theme.radius-md;
+                        background: Theme.background;
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            padding: 2px;
+                            spacing: 2px;
+                            OptionButton { horizontal-stretch: 1; label: "All"; active: Ui.slide-settings-scope == "global"; clicked => { Ui.set-slide-settings-scope("global"); } }
+                            OptionButton { horizontal-stretch: 1; label: "Bible"; active: Ui.slide-settings-scope == "bible"; clicked => { Ui.set-slide-settings-scope("bible"); } }
+                            OptionButton { horizontal-stretch: 1; label: "Songs"; active: Ui.slide-settings-scope == "songs"; clicked => { Ui.set-slide-settings-scope("songs"); } }
+                        }
+                    }
+
+                    // Slide preview --------------------------------------
+                    Rectangle {
+                        height: 154px;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        border-radius: Theme.radius-md;
+                        background: #0b1120;
+                        clip: true;
+
+                        if Ui.slide-settings-show-top-band : Text {
+                            x: 8px;
+                            y: 8px;
+                            width: parent.width - 16px;
+                            height: 26px;
+                            text: "AMAZING GRACE";
+                            color: Ui.slide-settings-accent-color;
+                            font-size: 12px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Text {
+                            x: 18px;
+                            y: 38px;
+                            width: parent.width - 36px;
+                            height: 78px;
+                            text: "Amazing grace, how sweet the sound";
+                            color: Ui.slide-settings-text-color;
+                            font-size: min(Ui.slide-settings-font-size * 0.16 * 1px, 22px);
+                            font-weight: Ui.slide-settings-bold ? 700 : 400;
+                            horizontal-alignment: Ui.slide-settings-align == "left" ? left : Ui.slide-settings-align == "right" ? right : center;
+                            vertical-alignment: Ui.slide-settings-vertical-align == "top" ? top : Ui.slide-settings-vertical-align == "bottom" ? bottom : center;
+                            wrap: word-wrap;
+                            overflow: elide;
+                        }
+                        if Ui.slide-settings-show-bottom-band : Text {
+                            x: 8px;
+                            y: parent.height - 30px;
+                            width: parent.width - 16px;
+                            height: 22px;
+                            text: "JOHN NEWTON | VERSE 1";
+                            color: rgba(255, 255, 255, 0.72);
+                            font-size: 9px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+
+                    SettingsLabel { text: "Type"; }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        SettingsLabel { text: "Font"; }
+                        SelectField {
+                            width: 100%;
+                            label: "";
+                            options: Ui.slide-settings-font-options;
+                            index: Ui.slide-settings-font-index;
+                            selected(index) => { Ui.set-slide-setting-text("font-family", Ui.slide-settings-font-options[index]); }
+                        }
+                    }
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 8px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            SettingsLabel { text: "Text colour"; }
+                            LsInput {
+                                text <=> Ui.slide-settings-text-color-hex;
+                                placeholder: "#ffffff";
+                                accepted(value) => { Ui.set-slide-setting-text("text-color", value); }
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            SettingsLabel { text: "Accent"; }
+                            LsInput {
+                                text <=> Ui.slide-settings-accent-color-hex;
+                                placeholder: "#e8b548";
+                                accepted(value) => { Ui.set-slide-setting-text("accent-color", value); }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 8px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            SettingsLabel { text: "Case"; }
+                            Rectangle {
+                                height: 28px;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                border-radius: Theme.radius-sm;
+                                background: Theme.background;
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    padding: 1px;
+                                    spacing: 1px;
+                                    OptionButton { horizontal-stretch: 1; label: "Aa"; active: Ui.slide-settings-transform == "none"; clicked => { Ui.set-slide-setting-text("text-transform", "none"); } }
+                                    OptionButton { horizontal-stretch: 1; label: "AA"; active: Ui.slide-settings-transform == "uppercase"; clicked => { Ui.set-slide-setting-text("text-transform", "uppercase"); } }
+                                    OptionButton { horizontal-stretch: 1; label: "Ab"; active: Ui.slide-settings-transform == "capitalize"; clicked => { Ui.set-slide-setting-text("text-transform", "capitalize"); } }
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            width: 84px;
+                            spacing: 4px;
+                            SettingsLabel { text: "Bold"; }
+                            ToggleSwitch { checked: Ui.slide-settings-bold; toggled(value) => { Ui.set-slide-setting-flag("bold", value); } }
+                        }
+                        VerticalLayout {
+                            width: 84px;
+                            spacing: 4px;
+                            SettingsLabel { text: "Shadow"; }
+                            ToggleSwitch { checked: Ui.slide-settings-shadow; toggled(value) => { Ui.set-slide-setting-flag("shadow", value); } }
+                        }
+                    }
+
+                    SettingsLabel { text: "Main text size"; }
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 8px;
+                        Slider {
+                            horizontal-stretch: 1;
+                            minimum: 24.0;
+                            maximum: 200.0;
+                            value: min(max(Ui.slide-settings-font-size, 24.0), 200.0);
+                            changed(value) => { Ui.set-slide-setting-number("main-size", value); }
+                        }
+                        Text { text: Ui.slide-settings-font-size.round() + " px"; color: Theme.muted-foreground; font-size: 11px; width: 48px; horizontal-alignment: right; vertical-alignment: center; }
+                    }
+
+                    SettingsLabel { text: "Horizontal alignment"; }
+                    Rectangle {
+                        height: 28px;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.background;
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            padding: 1px;
+                            spacing: 1px;
+                            OptionButton { horizontal-stretch: 1; label: "Left"; active: Ui.slide-settings-align == "left"; clicked => { Ui.set-slide-setting-text("align", "left"); } }
+                            OptionButton { horizontal-stretch: 1; label: "Center"; active: Ui.slide-settings-align == "center"; clicked => { Ui.set-slide-setting-text("align", "center"); } }
+                            OptionButton { horizontal-stretch: 1; label: "Right"; active: Ui.slide-settings-align == "right"; clicked => { Ui.set-slide-setting-text("align", "right"); } }
+                        }
+                    }
+
+                    SettingsLabel { text: "Vertical alignment"; }
+                    Rectangle {
+                        height: 28px;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.background;
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            padding: 1px;
+                            spacing: 1px;
+                            OptionButton { horizontal-stretch: 1; label: "Top"; active: Ui.slide-settings-vertical-align == "top"; clicked => { Ui.set-slide-setting-text("vertical-align", "top"); } }
+                            OptionButton { horizontal-stretch: 1; label: "Middle"; active: Ui.slide-settings-vertical-align == "middle"; clicked => { Ui.set-slide-setting-text("vertical-align", "middle"); } }
+                            OptionButton { horizontal-stretch: 1; label: "Bottom"; active: Ui.slide-settings-vertical-align == "bottom"; clicked => { Ui.set-slide-setting-text("vertical-align", "bottom"); } }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: Theme.border; }
+                    SettingsLabel { text: "Bands"; }
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 8px;
+                        ToggleSwitch { checked: Ui.slide-settings-show-top-band; toggled(value) => { Ui.set-slide-setting-flag("show-top-band", value); } }
+                        Text { text: "Top band"; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                    }
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 8px;
+                        ToggleSwitch { checked: Ui.slide-settings-show-bottom-band; toggled(value) => { Ui.set-slide-setting-flag("show-bottom-band", value); } }
+                        Text { text: "Bottom band"; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                    }
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 8px;
+                        Slider {
+                            horizontal-stretch: 1;
+                            enabled: Ui.slide-settings-show-top-band;
+                            minimum: 8.0;
+                            maximum: 70.0;
+                            value: min(max(Ui.slide-settings-top-size, 8.0), 70.0);
+                            changed(value) => { Ui.set-slide-setting-number("top-size", value); }
+                        }
+                        Text { text: "Top " + Ui.slide-settings-top-size.round() + " px"; color: Theme.muted-foreground; font-size: 10px; width: 62px; horizontal-alignment: right; vertical-alignment: center; }
+                    }
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 8px;
+                        Slider {
+                            horizontal-stretch: 1;
+                            enabled: Ui.slide-settings-show-bottom-band;
+                            minimum: 8.0;
+                            maximum: 70.0;
+                            value: min(max(Ui.slide-settings-bottom-size, 8.0), 70.0);
+                            changed(value) => { Ui.set-slide-setting-number("bottom-size", value); }
+                        }
+                        Text { text: "Bottom " + Ui.slide-settings-bottom-size.round() + " px"; color: Theme.muted-foreground; font-size: 10px; width: 72px; horizontal-alignment: right; vertical-alignment: center; }
+                    }
+
+                    Rectangle { height: 1px; background: Theme.border; }
+                    SettingsLabel { text: "Line height"; }
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        Slider {
+                            horizontal-stretch: 1;
+                            minimum: 0.8;
+                            maximum: 2.0;
+                            value: min(max(Ui.slide-settings-line-height, 0.8), 2.0);
+                            changed(value) => { Ui.set-slide-setting-number("line-height", value); }
+                        }
+                        Text { text: "×" + (Ui.slide-settings-line-height * 10.0).round() / 10.0; color: Theme.muted-foreground; font-size: 11px; width: 40px; horizontal-alignment: right; vertical-alignment: center; }
+                    }
+                    SettingsLabel { text: "Letter spacing"; }
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        Slider {
+                            horizontal-stretch: 1;
+                            minimum: -4.0;
+                            maximum: 40.0;
+                            value: min(max(Ui.slide-settings-letter-spacing, -4.0), 40.0);
+                            changed(value) => { Ui.set-slide-setting-number("letter-spacing", value); }
+                        }
+                        Text { text: Ui.slide-settings-letter-spacing.round() + " px"; color: Theme.muted-foreground; font-size: 11px; width: 48px; horizontal-alignment: right; vertical-alignment: center; }
+                    }
+
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 8px;
+                        Text {
+                            text: Ui.slide-settings-scoped-active ? "This scope has custom settings." : "Following the active theme.";
+                            color: Theme.muted-foreground;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        LsButton {
+                            label: "Reset scope";
+                            size: "xs";
+                            variant: "secondary";
+                            clicked => { Ui.reset-slide-settings(); }
+                        }
+                    }
+                    Text {
+                        text: "Overrides are stored per scope and survive theme changes. Editing one scope never restyles another scope.";
+                        color: Theme.muted-foreground;
+                        font-size: 10px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}

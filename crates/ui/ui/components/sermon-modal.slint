@@ -1,0 +1,79 @@
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { LsButton, LsIconButton } from "ui-button.slint";
+import { TextAreaField } from "text-area-field.slint";
+
+// Simple sermon outline workspace. The outline is stored as the selected
+// service's operator notes so it survives restarts and stays visible to the
+// rest of the service workflow.
+export component SermonOutlineDialog inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.scrim;
+
+    TouchArea { width: 100%; height: 100%; clicked => { Ui.close-sermon(); } }
+
+    panel := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(parent.width - 40px, 760px);
+        height: min(parent.height - 40px, 620px);
+        background: Theme.popover;
+        border-width: 1px;
+        border-color: Theme.border;
+        border-radius: Theme.radius-lg;
+        clip: true;
+
+        TouchArea { width: 100%; height: 100%; }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+            spacing: 0px;
+            Rectangle {
+                height: 60px;
+                background: Theme.popover;
+                Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+                VerticalLayout {
+                    x: 20px; y: 10px; width: parent.width - 64px; spacing: 1px;
+                    Text { text: "Sermon outline"; color: Theme.foreground; font-size: 14px; font-weight: 600; }
+                    Text { text: Ui.sermon-title + " · stored with the selected service"; color: Theme.muted-foreground; font-size: 11px; overflow: elide; }
+                }
+                LsIconButton { x: parent.width - 38px; y: 10px; icon: Icons.close; size: "sm"; variant: "ghost"; tooltip: "Close"; clicked => { Ui.close-sermon(); } }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 14px;
+                padding-bottom: 12px;
+                spacing: 8px;
+                Text { text: "Outline"; color: Theme.muted-foreground; font-size: 11px; font-weight: 500; }
+                TextAreaField {
+                    text <=> Ui.sermon-outline;
+                    vertical-stretch: 1;
+                    area-height: 420px;
+                    field-font-size: 14;
+                    placeholder: "1. Main text and theme\n2. Point one\n3. Point two\n4. Application and response";
+                }
+                Text { text: "The outline is the service's operator notes; it is not projected."; color: Theme.muted-foreground; font-size: 10px; wrap: word-wrap; }
+            }
+            Rectangle {
+                height: 56px;
+                background: Theme.card;
+                Rectangle { x: 0; y: 0; width: parent.width; height: 1px; background: Theme.border; }
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    padding-left: 20px;
+                    padding-right: 16px;
+                    spacing: 8px;
+                    alignment: end;
+                    LsButton { label: "Cancel"; size: "sm"; variant: "ghost"; clicked => { Ui.close-sermon(); } }
+                    LsButton { label: "Save outline"; size: "sm"; variant: "primary"; clicked => { Ui.save-sermon(); } }
+                }
+            }
+        }
+    }
+}

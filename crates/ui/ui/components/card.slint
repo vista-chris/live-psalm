@@ -1,0 +1,56 @@
+import { Theme } from "../theme.slint";
+
+// Quiet bordered surface used for grouped content. Children supply their own
+// layout; the single child layout determines the preferred size.
+export component Card inherits Rectangle {
+    in-out property <bool> raised: false;
+    background: root.raised ? Theme.surface-raised : Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: 10px;
+    clip: true;
+
+    @children
+}
+
+// A standard panel heading row used inside Card surfaces.
+export component PanelHeader inherits Rectangle {
+    in-out property <string> title;
+    in-out property <string> subtitle;
+    in-out property <string> meta;
+    height: root.subtitle == "" ? 36px : 48px;
+    background: transparent;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 1px;
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 10px;
+
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 13px;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if root.meta != "" : Text {
+                text: root.meta;
+                color: Theme.text-faint;
+                font-size: 11px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if root.subtitle != "" : Text {
+            text: root.subtitle;
+            color: Theme.text-muted;
+            font-size: 11px;
+            overflow: elide;
+        }
+    }
+}

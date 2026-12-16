@@ -1,0 +1,267 @@
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { AppIcon } from "icon.slint";
+
+component MenuLabel inherits Rectangle {
+    in-out property <string> label;
+    height: 26px;
+    background: transparent;
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.label;
+            color: Theme.muted-foreground;
+            font-size: 11px;
+            font-weight: 500;
+            letter-spacing: 0.6px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component MenuSeparatorLine inherits Rectangle {
+    height: 9px;
+    background: transparent;
+    Rectangle { x: 0; y: 4px; width: parent.width; height: 1px; background: Theme.border; }
+}
+
+component MenuAction inherits Rectangle {
+    in-out property <string> label;
+    in-out property <string> hint;
+    in-out property <string> shortcut;
+    in-out property <bool> checkbox: false;
+    in-out property <bool> check: false;
+    in-out property <bool> enabled: true;
+    in-out property <string> tone: "normal";
+    callback clicked();
+
+    height: 30px;
+    border-radius: Theme.radius-sm;
+    background: touch.has-hover && root.enabled ? Theme.accent : transparent;
+    opacity: root.enabled ? 1.0 : 0.5;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding-left: root.checkbox ? 6px : 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        alignment: center;
+
+        if root.checkbox : Rectangle {
+            width: 14px;
+            height: 14px;
+            background: transparent;
+            if root.check : AppIcon { x: 2px; y: 2px; icon: Icons.check; icon-size: 10px; tint: Theme.foreground; }
+        }
+        Text {
+            text: root.label;
+            color: !root.enabled ? Theme.muted-foreground : root.tone == "destructive" ? Theme.destructive : Theme.foreground;
+            font-size: 13px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if root.hint != "" : Text {
+            text: root.hint;
+            color: Theme.muted-foreground;
+            font-size: 11px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.shortcut != "" : Text {
+            text: root.shortcut;
+            color: Theme.muted-foreground;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component MenuSuggestion inherits Rectangle {
+    in-out property <string> label;
+    in-out property <string> hint;
+    in-out property <bool> enabled: true;
+    callback clicked();
+
+    height: 44px;
+    border-radius: Theme.radius-sm;
+    background: touch.has-hover && root.enabled ? Theme.accent : transparent;
+    opacity: root.enabled ? 1.0 : 0.5;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 5px;
+        padding-bottom: 4px;
+        spacing: 1px;
+        Text { text: root.label; color: Theme.foreground; font-size: 13px; vertical-alignment: center; }
+        Text { text: root.hint; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; overflow: elide; }
+    }
+}
+
+// Program outputs menu (256px wide, 164px tall).
+export component HeaderOutputsMenu inherits Rectangle {
+    VerticalLayout {
+        horizontal-stretch: 1;
+        vertical-stretch: 1;
+        padding: 4px;
+        spacing: 0px;
+        MenuLabel { label: "PROGRAM OUTPUTS"; }
+        MenuAction {
+            label: "Audience screen";
+            hint: "Fullscreen audience output";
+            checkbox: true;
+            check: Ui.audience-output-active;
+            clicked => { Ui.toggle-audience-output(); Ui.close-menu(); }
+        }
+        MenuAction {
+            label: "Stage display";
+            hint: "Presenter confidence monitor";
+            checkbox: true;
+            check: Ui.stage-output-active;
+            clicked => { Ui.toggle-stage-output(); Ui.close-menu(); }
+        }
+        MenuAction {
+            label: "Display status";
+            hint: Ui.output-summary;
+            enabled: false;
+        }
+        MenuSeparatorLine { }
+        MenuAction {
+            label: "Streaming setup…";
+            clicked => { Ui.open-streaming(); Ui.close-menu(); }
+        }
+    }
+}
+
+// Presenting / service file / settings menu (240px wide, 228px tall).
+export component HeaderMoreMenu inherits Rectangle {
+    VerticalLayout {
+        horizontal-stretch: 1;
+        vertical-stretch: 1;
+        padding: 4px;
+        spacing: 0px;
+        MenuLabel { label: "PRESENTING"; }
+        MenuAction {
+            label: "Sermon outline";
+            clicked => { Ui.open-sermon(); Ui.close-menu(); }
+        }
+        MenuAction {
+            label: "Slide settings";
+            clicked => { Ui.open-slide-settings(); Ui.close-menu(); }
+        }
+        MenuSeparatorLine { }
+        MenuLabel { label: "SERVICE FILE"; }
+        MenuAction {
+            label: "Import project…";
+            clicked => { Ui.open-file-dialog("import-project", ""); Ui.close-menu(); }
+        }
+        MenuAction {
+            label: "Export project…";
+            clicked => { Ui.open-file-dialog("export-project", ""); Ui.close-menu(); }
+        }
+        MenuSeparatorLine { }
+        MenuAction {
+            label: "Settings";
+            shortcut: "⌘,";
+            clicked => { Ui.open-settings("profile"); Ui.close-menu(); }
+        }
+    }
+}
+
+// Add-to-service menu (224px wide, 342px tall).
+export component ServiceAddMenu inherits Rectangle {
+    VerticalLayout {
+        horizontal-stretch: 1;
+        vertical-stretch: 1;
+        padding: 4px;
+        spacing: 0px;
+        MenuLabel { label: "ADD TO SERVICE"; }
+        MenuSuggestion { label: "Section heading"; hint: "Divide the service into parts"; clicked => { Ui.add-service-item("header"); Ui.close-menu(); } }
+        MenuSuggestion { label: "Song"; hint: "Worship set from your library"; clicked => { Ui.add-service-item("song"); Ui.close-menu(); } }
+        MenuSuggestion { label: "Scripture"; hint: "A Bible passage"; clicked => { Ui.add-service-item("bible_passage"); Ui.close-menu(); } }
+        MenuSuggestion { label: "Media"; hint: "Image or video slide"; clicked => { Ui.add-service-item("media"); Ui.close-menu(); } }
+        MenuSuggestion { label: "Sermon deck"; hint: "Outline with slides"; clicked => { Ui.add-service-item("sermon"); Ui.close-menu(); } }
+        MenuSuggestion { label: "Announcement"; hint: "Notice for the screens"; clicked => { Ui.add-service-item("announcement"); Ui.close-menu(); } }
+        MenuSuggestion { label: "Countdown"; hint: "Timer before the service"; clicked => { Ui.add-service-item("countdown"); Ui.close-menu(); } }
+    }
+}
+
+// Service options menu (208px wide, ~420px tall).
+export component ServiceMoreMenu inherits Rectangle {
+    VerticalLayout {
+        horizontal-stretch: 1;
+        vertical-stretch: 1;
+        padding: 4px;
+        spacing: 0px;
+        MenuAction { label: "Manage services…"; clicked => { Ui.open-service-manager(); Ui.close-menu(); } }
+        MenuAction { label: "Preview selected item"; clicked => { Ui.preview-service-item(""); Ui.close-menu(); } }
+        MenuSeparatorLine { }
+        MenuLabel { label: "SERVICE TEMPLATES"; }
+        MenuAction { label: "Sunday Service"; clicked => { Ui.load-service-template("template-sunday"); Ui.close-menu(); } }
+        MenuAction { label: "Midweek Service"; clicked => { Ui.load-service-template("template-midweek"); Ui.close-menu(); } }
+        MenuAction { label: "Youth Worship Night"; clicked => { Ui.load-service-template("template-youth"); Ui.close-menu(); } }
+        MenuAction { label: "Funeral Service"; clicked => { Ui.load-service-template("template-funeral"); Ui.close-menu(); } }
+        MenuAction { label: "Wedding Ceremony"; clicked => { Ui.load-service-template("template-wedding"); Ui.close-menu(); } }
+        MenuAction { label: "Conference Event"; clicked => { Ui.load-service-template("template-conference"); Ui.close-menu(); } }
+        MenuSeparatorLine { }
+        MenuAction { label: "Clear service items"; tone: "destructive"; clicked => { Ui.request-clear-service-items(); Ui.close-menu(); } }
+        MenuAction { label: "Delete service"; tone: "destructive"; clicked => { Ui.delete-service(); Ui.close-menu(); } }
+    }
+}
+
+// Presentation Editor File menu (232px wide, 296px tall).
+export component EditorFileMenu inherits Rectangle {
+    VerticalLayout {
+        horizontal-stretch: 1;
+        vertical-stretch: 1;
+        padding: 4px;
+        spacing: 0px;
+        MenuAction { label: "New presentation"; clicked => { Ui.create-presentation(); Ui.close-menu(); } }
+        MenuAction { label: "Open presentation…"; shortcut: "Ctrl+O"; clicked => { Ui.set-library-tab("presentations"); Ui.close-presentation-editor(); Ui.close-menu(); } }
+        MenuSeparatorLine { }
+        MenuAction { label: "Save"; shortcut: "Ctrl+S"; clicked => { Ui.show-notice("Every edit is saved automatically to the local content store.", "success"); Ui.close-menu(); } }
+        MenuAction { label: "Save as…"; shortcut: "Ctrl+Shift+S"; clicked => { Ui.show-notice("Presentations are saved automatically. Use project export for a portable copy.", "success"); Ui.close-menu(); } }
+        MenuSeparatorLine { }
+        MenuAction { label: "Import project…"; clicked => { Ui.show-notice("Project import/export is available through the content API and portable project format; a file picker is not wired in this build.", "warning"); Ui.close-menu(); } }
+        MenuAction { label: "Export project…"; clicked => { Ui.show-notice("Project export is available through the content API and portable project format; a file picker is not wired in this build.", "warning"); Ui.close-menu(); } }
+        MenuAction { label: "Export slides as PNG…"; clicked => { Ui.show-notice("Native frame rendering and PNG export are available to the renderer API; a per-slide file picker is not wired in this build.", "warning"); Ui.close-menu(); } }
+        MenuAction { label: "Export as PDF…"; clicked => { Ui.show-notice("PDF export is outside Phase 3.", "warning"); Ui.close-menu(); } }
+    }
+}

@@ -1,0 +1,184 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { ThemeChoice } from "../types.slint";
+import { Icons } from "../icons.slint";
+import { Card, PanelHeader } from "../components/card.slint";
+import { ActionButton } from "../components/button.slint";
+import { AppBadge } from "../components/badge.slint";
+import { Banner } from "../components/banner.slint";
+import { InfoRow } from "../components/info-row.slint";
+import { ThemeTile } from "../components/theme-tile.slint";
+
+// Preferences: theme selection and preview-workspace reset are real core
+// operations; everything else reports actual configuration/runtime facts or
+// clearly unavailable future settings.
+export component PreferencesView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.window-bg;
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            padding-left: 24px;
+            padding-right: 24px;
+            padding-top: 18px;
+            padding-bottom: 24px;
+            spacing: 14px;
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 14px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 14px;
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+
+                            PanelHeader { title: "Appearance"; subtitle: "Theme preference is persisted by the core"; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                ThemeTile {
+                                    horizontal-stretch: 1;
+                                    title: "Dark";
+                                    description: "Graphite workspace with calm neutral surfaces.";
+                                    target-dark: true;
+                                    selected: Ui.dark;
+                                    clicked => { Ui.set-theme(ThemeChoice.dark); }
+                                }
+                                ThemeTile {
+                                    horizontal-stretch: 1;
+                                    title: "Light";
+                                    description: "Warm paper surfaces with the same state-only palette.";
+                                    target-dark: false;
+                                    selected: !Ui.dark;
+                                    clicked => { Ui.set-theme(ThemeChoice.light); }
+                                }
+                            }
+                            Text {
+                                text: "The active theme is stored in the versioned configuration file and restored on the next launch.";
+                                color: Theme.text-faint;
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 2px;
+
+                            PanelHeader { title: "Workspace defaults"; subtitle: "Current persisted window and navigation state"; }
+                            InfoRow { label: "Current window"; value: Ui.window-size-label; }
+                            InfoRow { label: "Default size"; value: "1440 × 900 logical pixels"; }
+                            InfoRow { label: "Minimum size"; value: "1180 × 720 logical pixels"; }
+                            InfoRow { label: "Navigation restore"; value: "Last active module"; }
+                            InfoRow { label: "Config file"; value: Ui.config-path; }
+                        }
+                    }
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+
+                            PanelHeader { title: "Notifications"; subtitle: "Core notices and system notifications"; }
+                            InfoRow { label: "System notifications"; value: Ui.system-notifications ? "Available" : "Unavailable"; }
+                            InfoRow { label: "In-app notices"; value: "Available"; }
+                            Banner {
+                                message: "Core failures and confirmations appear as in-app banners. OS-native notifications are not wired into the platform adapter in Phase 2.";
+                                tone: "info";
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 14px;
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+
+                            PanelHeader { title: "Preview workspace"; subtitle: "Starter content held in memory"; }
+                            Banner {
+                                message: "Presentations, scenes, media records, songs, Bible excerpts, service items and projects are starter preview data. They are not persisted, imported from disk or synchronized to an engine.";
+                                tone: "preview";
+                            }
+
+                            Text {
+                                text: "Resetting restores the starter workspace immediately and emits a core event so every screen updates from the authoritative snapshot.";
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                            ActionButton {
+                                width: 186px;
+                                label: "Reset preview workspace…";
+                                icon: Icons.refresh;
+                                has-icon: true;
+                                clicked => { Ui.show-dialog("reset"); }
+                            }
+                        }
+                    }
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 2px;
+
+                            PanelHeader { title: "About Live Psalm"; subtitle: "Native desktop foundation"; }
+                            HorizontalLayout {
+                                height: 28px;
+                                spacing: 8px;
+                                AppBadge { width: 122px; label: "Preview workspace"; tone: "preview"; dot: true; }
+                                AppBadge { width: 96px; label: "Native Rust"; tone: "success"; }
+                            }
+                            InfoRow { label: "Version"; value: Ui.app-version; }
+                            InfoRow { label: "Platform"; value: Ui.platform-name; }
+                            InfoRow { label: "Core"; value: Ui.core-status; }
+                            InfoRow { label: "Storage"; value: Ui.storage-summary; }
+                            Text {
+                                text: "The interface is built with Slint and a Rust application core. No Electron, Chromium, WebView, HTML, CSS or JavaScript runtime is used by Live Psalm.";
+                                color: Theme.text-faint;
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 6px;
+
+                            PanelHeader { title: "Local data"; subtitle: "Read-only paths from the running core"; }
+                            Text { text: "Configuration"; color: Theme.text-faint; font-size: 10px; }
+                            Text { text: Ui.config-path; color: Theme.text; font-size: 10px; wrap: word-wrap; }
+                            Text { text: "Database"; color: Theme.text-faint; font-size: 10px; }
+                            Text { text: Ui.database-path; color: Theme.text; font-size: 10px; wrap: word-wrap; }
+                            Text { text: "Logs"; color: Theme.text-faint; font-size: 10px; }
+                            Text { text: Ui.log-directory; color: Theme.text; font-size: 10px; wrap: word-wrap; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

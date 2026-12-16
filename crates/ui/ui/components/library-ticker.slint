@@ -1,0 +1,109 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { LsButton } from "ui-button.slint";
+import { LsInput } from "ui-input.slint";
+import { LsEmptyState } from "ui-empty-state.slint";
+
+export component TickerLibraryTab inherits Rectangle {
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    background: Theme.card;
+    property <string> quick-ticker;
+    property <string> ticker-speed: "normal";
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 12px;
+
+            Rectangle {
+                border-width: 1px;
+                border-color: Theme.border;
+                border-radius: Theme.radius-md;
+                background: Theme.background;
+                height: 152px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    padding: 8px;
+                    spacing: 6px;
+
+                    HorizontalLayout {
+                        height: 18px;
+                        spacing: 4px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 0px;
+                            Text { text: "Where the ticker shows"; color: Theme.foreground; font-size: 11px; font-weight: 500; }
+                        }
+                        Text { text: "Hidden"; color: Theme.muted-foreground; font-size: 11px; }
+                    }
+                    Text { text: "Pick the screens that receive the live crawl."; color: Theme.muted-foreground; font-size: 11px; wrap: word-wrap; }
+                    FlexboxLayout {
+                        horizontal-stretch: 1;
+                        flex-wrap: wrap;
+                        spacing-horizontal: 6px;
+                        spacing-vertical: 6px;
+                        LsButton { width: 125px; label: "Audience"; size: "xs"; variant: "outline"; clicked => { Ui.show-notice("Ticker output is not connected in Phase 2.", "warning"); } }
+                        LsButton { width: 125px; label: "Stream"; size: "xs"; variant: "outline"; clicked => { Ui.show-notice("Ticker output is not connected in Phase 2.", "warning"); } }
+                        LsButton { width: 125px; label: "Stage"; size: "xs"; variant: "outline"; clicked => { Ui.show-notice("Ticker output is not connected in Phase 2.", "warning"); } }
+                        LsButton { width: 125px; label: "LED wall"; size: "xs"; variant: "outline"; clicked => { Ui.show-notice("Ticker output is not connected in Phase 2.", "warning"); } }
+                    }
+                    Text { text: "No screen is selected, so the ticker will stay hidden."; color: Theme.warning; font-size: 11px; wrap: word-wrap; }
+                }
+            }
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 8px;
+                LsInput { horizontal-stretch: 1; placeholder: "Search tickers"; has-leading-icon: true; leading-icon: Icons.search; enabled: false; tooltip: "Saved-ticker search is not implemented in Phase 2."; }
+                LsButton { label: "New ticker"; size: "xs"; clicked => { Ui.show-notice("Ticker creation is not part of the Phase 2 UI preview.", "warning"); } }
+            }
+
+            Rectangle {
+                border-width: 1px;
+                border-color: Theme.border;
+                border-radius: Theme.radius-md;
+                background: Theme.background;
+                height: 88px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    padding: 8px;
+                    spacing: 6px;
+
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        Text { text: "Quick ticker"; color: Theme.foreground; font-size: 11px; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; }
+                        LsButton { label: "Slow"; size: "xs"; variant: root.ticker-speed == "slow" ? "secondary" : "outline"; clicked => { root.ticker-speed = "slow"; } }
+                        LsButton { label: "Normal"; size: "xs"; variant: root.ticker-speed == "normal" ? "secondary" : "outline"; clicked => { root.ticker-speed = "normal"; } }
+                        LsButton { label: "Fast"; size: "xs"; variant: root.ticker-speed == "fast" ? "secondary" : "outline"; clicked => { root.ticker-speed = "fast"; } }
+                    }
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 6px;
+                        LsInput { horizontal-stretch: 1; text <=> root.quick-ticker; placeholder: "Type a message and press Enter"; compact: true; }
+                        LsButton { label: "Send"; size: "xs"; variant: "secondary"; enabled: root.quick-ticker != ""; clicked => { Ui.show-notice("Ticker output is not connected in Phase 2.", "warning"); } }
+                    }
+                }
+            }
+
+            Text { text: "SAVED TICKERS"; color: Theme.muted-foreground; font-size: 11px; font-weight: 500; letter-spacing: 0.7px; height: 20px; vertical-alignment: center; }
+            LsEmptyState {
+                title: "No saved tickers";
+                description: "Create a ticker to show announcements on the screens.";
+                state-height: 120px;
+            }
+        }
+    }
+}

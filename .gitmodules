@@ -1,0 +1,4 @@
+[submodule "live-psalm"]
+	path = live-psalm
+	url = https://github.com/vista-chris/live-psalm.git
+	branch = main

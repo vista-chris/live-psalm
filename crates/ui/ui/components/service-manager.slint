@@ -1,0 +1,219 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { LsButton, LsIconButton } from "ui-button.slint";
+import { LsInput } from "ui-input.slint";
+import { TextAreaField } from "text-area-field.slint";
+
+component ManagerFieldLabel inherits Text {
+    color: Theme.muted-foreground;
+    font-size: 11px;
+    font-weight: 500;
+    height: 16px;
+    vertical-alignment: center;
+}
+
+component ServiceListRow inherits Rectangle {
+    in-out property <string> title;
+    in-out property <string> detail;
+    in-out property <bool> selected;
+    callback clicked();
+    height: 46px;
+    border-radius: Theme.radius-sm;
+    background: root.selected ? Theme.accent : touch.has-hover ? Theme.nav-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        padding-left: 8px;
+        padding-right: 6px;
+        alignment: center;
+        spacing: 1px;
+        Text { text: root.title; color: root.selected ? Theme.accent-foreground : Theme.foreground; font-size: 12px; font-weight: 500; overflow: elide; }
+        Text { text: root.detail; color: root.selected ? Theme.accent-foreground : Theme.muted-foreground; font-size: 10px; overflow: elide; }
+    }
+}
+
+export component ServiceManagerDialog inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.scrim;
+
+    TouchArea { width: 100%; height: 100%; clicked => { Ui.close-service-manager(); } }
+
+    panel := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(parent.width - 40px, 880px);
+        height: min(parent.height - 40px, 640px);
+        background: Theme.popover;
+        border-width: 1px;
+        border-color: Theme.border;
+        border-radius: Theme.radius-lg;
+        clip: true;
+
+        TouchArea { width: 100%; height: 100%; }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+            spacing: 0px;
+
+            Rectangle {
+                height: 62px;
+                background: Theme.popover;
+                Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    padding-left: 20px;
+                    padding-right: 10px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 1px;
+                        Text { text: "Service Manager"; color: Theme.foreground; font-size: 14px; font-weight: 600; }
+                        Text { text: Ui.service-manager-meta; color: Theme.muted-foreground; font-size: 11px; overflow: elide; }
+                    }
+                    LsIconButton { icon: Icons.close; size: "sm"; variant: "ghost"; tooltip: "Close Service Manager"; clicked => { Ui.close-service-manager(); } }
+                }
+            }
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                spacing: 0px;
+
+                // Service library ------------------------------------------
+                Rectangle {
+                    width: 260px;
+                    height: 100%;
+                    background: Theme.card;
+                    Rectangle { x: parent.width - 1px; y: 0; width: 1px; height: 100%; background: Theme.border; }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 12px;
+                        padding-bottom: 12px;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 6px;
+                            LsButton { horizontal-stretch: 1; label: "New"; icon: Icons.plus; has-icon: true; size: "xs"; clicked => { Ui.new-service(); } }
+                            LsButton { horizontal-stretch: 1; label: "Duplicate"; size: "xs"; variant: "secondary"; clicked => { Ui.duplicate-service(); } }
+                            LsButton { label: "Delete"; size: "xs"; variant: "ghost"; clicked => { Ui.delete-service(); } }
+                        }
+                        Text { text: "SERVICES"; color: Theme.muted-foreground; font-size: 11px; font-weight: 500; letter-spacing: 0.7px; height: 22px; vertical-alignment: center; }
+                        Rectangle { height: 1px; background: Theme.border; }
+
+                        ScrollView {
+                            vertical-stretch: 1;
+                            width: 100%;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                for service in Ui.service-list : ServiceListRow {
+                                    title: service.label;
+                                    detail: service.detail;
+                                    selected: service.selected;
+                                    clicked => { Ui.select-service(service.id); }
+                                }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: Theme.border; }
+                        Text { text: "SERVICE TEMPLATES"; color: Theme.muted-foreground; font-size: 11px; font-weight: 500; letter-spacing: 0.7px; height: 22px; vertical-alignment: center; }
+                        ScrollView {
+                            height: 186px;
+                            width: 100%;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                for template in Ui.service-templates : Rectangle {
+                                    height: 38px;
+                                    border-radius: Theme.radius-sm;
+                                    background: template-touch.has-hover ? Theme.nav-hover : transparent;
+                                    accessible-role: button;
+                                    accessible-label: "Load template " + template.label;
+                                    accessible-action-default => { Ui.load-service-template(template.id); }
+                                    template-touch := TouchArea { mouse-cursor: pointer; clicked => { Ui.load-service-template(template.id); } }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        padding-left: 8px;
+                                        padding-right: 4px;
+                                        alignment: center;
+                                        spacing: 1px;
+                                        Text { text: template.label; color: Theme.foreground; font-size: 11px; font-weight: 500; overflow: elide; }
+                                        Text { text: template.detail; color: Theme.muted-foreground; font-size: 10px; overflow: elide; }
+                                    }
+                                }
+                            }
+                        }
+                        Text {
+                            text: "Loading a template replaces the selected service's items.";
+                            color: Theme.muted-foreground;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                // Selected service details ---------------------------------
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    padding-top: 16px;
+                    padding-bottom: 14px;
+                    spacing: 10px;
+
+                    Text { text: "SERVICE DETAILS"; color: Theme.muted-foreground; font-size: 11px; font-weight: 500; letter-spacing: 0.7px; height: 22px; vertical-alignment: center; }
+                    ManagerFieldLabel { text: "Service title"; }
+                    LsInput { text <=> Ui.service-manager-title; placeholder: "Sunday Morning Gathering"; }
+                    ManagerFieldLabel { text: "Scheduled for"; }
+                    LsInput { text <=> Ui.service-manager-scheduled; placeholder: "2026-12-20T09:00"; }
+                    ManagerFieldLabel { text: "Service notes"; }
+                    TextAreaField {
+                        text <=> Ui.service-manager-notes;
+                        area-height: 130px;
+                        placeholder: "Notes for the service team…";
+                    }
+                    Text {
+                        text: Ui.service-manager-status;
+                        color: Theme.muted-foreground;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                    Rectangle { height: 1px; background: Theme.border; }
+                    Text {
+                        text: "Select a service on the left to open it. The active service's items appear in the Service panel.";
+                        color: Theme.muted-foreground;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                        vertical-stretch: 1;
+                    }
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 8px;
+                        alignment: end;
+                        LsButton { label: "Close"; size: "sm"; variant: "ghost"; clicked => { Ui.close-service-manager(); } }
+                        LsButton {
+                            label: "Save details";
+                            size: "sm";
+                            variant: "primary";
+                            clicked => { Ui.save-service-details(Ui.service-manager-title, Ui.service-manager-notes, Ui.service-manager-scheduled); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

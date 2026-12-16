@@ -1,0 +1,602 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { AppIcon } from "icon.slint";
+import { LsButton, LsIconButton } from "ui-button.slint";
+import { LsInput } from "ui-input.slint";
+import { LsEmptyState } from "ui-empty-state.slint";
+import { SelectField } from "select-field.slint";
+import { ToggleSwitch } from "toggle-switch.slint";
+import { MediaLibraryTab } from "library-media.slint";
+import { PresentationsLibraryTab } from "library-presentations.slint";
+import { TickerLibraryTab } from "library-ticker.slint";
+import { ThemesLibraryTab } from "library-themes.slint";
+
+component LibraryTabButton inherits Rectangle {
+    in-out property <string> label;
+    in-out property <string> tooltip;
+    in-out property <bool> active: false;
+    callback clicked();
+
+    height: 44px;
+    background: tab-touch.has-hover ? Theme.accent : transparent;
+    border-width: 0px;
+
+    Rectangle {
+        x: 0;
+        y: parent.height - 2px;
+        width: parent.width;
+        height: 2px;
+        background: root.active ? Theme.foreground : transparent;
+    }
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    tab-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Text {
+        text: root.label;
+        color: root.active ? Theme.foreground : Theme.muted-foreground;
+        font-size: 10px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.tooltip != "" : Tooltip { text: @markdown("\{root.tooltip}"); }
+}
+
+component SongsLibraryTab inherits Rectangle {
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    background: Theme.card;
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        vertical-stretch: 1;
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+
+            LsInput {
+                horizontal-stretch: 1;
+                text <=> Ui.song-query;
+                placeholder: "Search songs";
+                has-leading-icon: true;
+                leading-icon: Icons.search;
+                edited(value) => { Ui.set-song-query(value); }
+                accepted(value) => { Ui.set-song-query(value); }
+            }
+            LsButton {
+                label: "New song";
+                size: "xs";
+                variant: "primary";
+                clicked => { Ui.open-new-song(); }
+            }
+        }
+
+        Text {
+            text: Ui.song-count-label + " · click a song to select · double-click to add";
+            color: Theme.muted-foreground;
+            font-size: 10px;
+            overflow: elide;
+        }
+
+        if Ui.song-rows.length == 0 : LsEmptyState {
+            title: "No matching songs";
+            description: Ui.song-query == "" ? "Create a song to begin." : "Try a different title, artist or lyric.";
+            state-height: 130px;
+        }
+
+        if Ui.song-rows.length > 0 : ScrollView {
+            vertical-stretch: 1;
+            width: 100%;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                width: 100%;
+                spacing: 0px;
+
+                for song in Ui.song-rows : Rectangle {
+                    height: 54px;
+                    background: song.selected ? Theme.accent : row-touch.has-hover ? Theme.nav-hover : transparent;
+
+                    accessible-role: button;
+                    accessible-label: "Choose song " + song.title;
+                    accessible-action-default => { Ui.select-song(song.id); }
+
+                    row-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { Ui.select-song(song.id); }
+                        double-clicked => { Ui.use-song(song.id, "service"); }
+                    }
+
+                    Rectangle {
+                        x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border;
+                    }
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        padding-left: 4px;
+                        padding-right: 2px;
+                        spacing: 6px;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 1px;
+                            Text {
+                                text: song.title;
+                                color: song.selected ? Theme.accent-foreground : Theme.foreground;
+                                font-size: 12px;
+                                font-weight: 500;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: (song.artist == "" ? song.author : song.artist) + " · " + song.sections-label;
+                                color: song.selected ? Theme.accent-foreground : Theme.muted-foreground;
+                                font-size: 11px;
+                                overflow: elide;
+                            }
+                        }
+                        LsIconButton {
+                            icon: Icons.plus;
+                            size: "xs";
+                            variant: "ghost";
+                            tooltip: "Add " + song.title + " to the service";
+                            clicked => { Ui.use-song(song.id, "service"); }
+                        }
+                    }
+                }
+            }
+        }
+
+        if Ui.song-has-selection : Rectangle {
+            height: 92px;
+            border-width: 1px;
+            border-color: Theme.border;
+            border-radius: Theme.radius-md;
+            background: Theme.background;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 4px;
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    Text { text: Ui.song-title; color: Theme.foreground; font-size: 12px; font-weight: 600; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                    LsButton { label: "Edit"; size: "xs"; variant: "secondary"; clicked => { Ui.open-edit-song(Ui.song-id); } }
+                    LsButton { label: "Delete"; size: "xs"; variant: "ghost"; clicked => { Ui.request-delete-song(Ui.song-id); } }
+                }
+                Text {
+                    text: (Ui.song-artist == "" ? Ui.song-author : Ui.song-artist) + " · " + Ui.song-meta;
+                    color: Theme.muted-foreground;
+                    font-size: 10px;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    LsButton { horizontal-stretch: 1; label: "Add to service"; size: "xs"; variant: "secondary"; clicked => { Ui.use-song(Ui.song-id, "service"); } }
+                    LsButton { horizontal-stretch: 1; label: "Go live"; size: "xs"; variant: "primary"; clicked => { Ui.use-song(Ui.song-id, "go-live"); } }
+                }
+            }
+        }
+    }
+}
+
+component BibleLibraryTab inherits Rectangle {
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    background: Theme.card;
+
+    function select-verse(number: int) {
+        if (Ui.bible-range-mode) {
+            if (Ui.bible-range-start == 0) {
+                Ui.bible-range-start = number;
+            } else {
+                Ui.select-bible-range(min(Ui.bible-range-start, number), max(Ui.bible-range-start, number));
+                Ui.bible-range-start = 0;
+                Ui.bible-range-mode = false;
+            }
+        } else {
+            Ui.select-bible-verse(number);
+        }
+    }
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        vertical-stretch: 1;
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 8px;
+
+        LsInput {
+            text <=> Ui.bible-search-query;
+            placeholder: "Search this translation";
+            has-leading-icon: true;
+            leading-icon: Icons.search;
+            edited(value) => { Ui.set-bible-search(value); }
+            accepted(value) => { Ui.set-bible-search(value); }
+        }
+
+        if Ui.bible-search-active : ScrollView {
+            vertical-stretch: 1;
+            width: 100%;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                width: 100%;
+                spacing: 4px;
+                if Ui.bible-search-results.length == 0 : LsEmptyState {
+                    title: "No matching verses";
+                    description: "Search the active translation for a word or phrase.";
+                    state-height: 110px;
+                }
+                for hit in Ui.bible-search-results : Rectangle {
+                    height: 62px;
+                    border-radius: Theme.radius-sm;
+                    background: hit-touch.has-hover ? Theme.nav-hover : transparent;
+                    accessible-role: button;
+                    accessible-label: "Open " + hit.reference;
+                    accessible-action-default => { Ui.select-bible-search-result(hit.translation, hit.book, hit.chapter, hit.verse); Ui.set-bible-search(""); Ui.set-bible-view("verses"); }
+                    hit-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { Ui.select-bible-search-result(hit.translation, hit.book, hit.chapter, hit.verse); Ui.set-bible-search(""); Ui.set-bible-view("verses"); }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+                        spacing: 1px;
+                        Text { text: hit.reference + " · " + hit.translation; color: Theme.foreground; font-size: 11px; font-weight: 600; overflow: elide; }
+                        Text { text: hit.text; color: Theme.muted-foreground; font-size: 10px; wrap: word-wrap; overflow: elide; }
+                    }
+                }
+            }
+        }
+
+        if !Ui.bible-search-active : VerticalLayout {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+            spacing: 8px;
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                height: 32px;
+                spacing: 6px;
+                Text { text: "Primary"; color: Theme.muted-foreground; font-size: 11px; font-weight: 500; width: 48px; vertical-alignment: center; }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    SelectField {
+                        width: 100%;
+                        label: "";
+                        options: Ui.bible-translation-options;
+                        index: Ui.bible-translation-index;
+                        selected(index) => { Ui.select-bible-translation(Ui.bible-translation-ids[index]); }
+                    }
+                }
+            }
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                height: 32px;
+                spacing: 6px;
+                Text { text: "Parallel"; color: Theme.muted-foreground; font-size: 11px; font-weight: 500; width: 48px; vertical-alignment: center; }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    SelectField {
+                        width: 100%;
+                        label: "";
+                        options: Ui.bible-parallel-options;
+                        index: Ui.bible-parallel-index;
+                        selected(index) => { Ui.select-bible-parallel(Ui.bible-parallel-ids[index]); }
+                    }
+                }
+                ToggleSwitch {
+                    checked: Ui.bible-parallel-enabled;
+                    tooltip: "Show both translations on each verse slide";
+                    toggled(value) => { Ui.set-bible-parallel-enabled(value); }
+                }
+            }
+            Text {
+                text: "Primary " + Ui.bible-translation-label + (Ui.bible-parallel-enabled ? "  ·  parallel " + Ui.bible-parallel-label : "");
+                color: Theme.muted-foreground;
+                font-size: 10px;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 6px;
+                LsButton { horizontal-stretch: 1; label: "Import translation…"; size: "xs"; variant: "ghost"; clicked => { Ui.open-file-dialog("import-bible", ""); } }
+                LsButton { horizontal-stretch: 1; label: "Export active…"; size: "xs"; variant: "ghost"; clicked => { Ui.open-file-dialog("export-bible", ""); } }
+            }
+
+            Rectangle { height: 1px; background: Theme.border; }
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                height: 30px;
+                spacing: 6px;
+
+                if Ui.bible-view != "books" : LsButton {
+                    label: Ui.bible-view == "verses" ? "Chapters" : "All books";
+                    icon: Icons.chevron-left;
+                    has-icon: true;
+                    size: "xs";
+                    variant: "ghost";
+                    clicked => { Ui.set-bible-view(Ui.bible-view == "verses" ? "chapters" : "books"); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+
+                Rectangle {
+                    width: 172px;
+                    height: 26px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    border-radius: Theme.radius-md;
+                    background: Theme.background;
+
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        padding: 2px;
+                        spacing: 0px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            border-radius: Theme.radius-sm;
+                            background: Ui.bible-whole-chapter ? Theme.accent : transparent;
+                            Text { text: "Whole chapter"; color: Ui.bible-whole-chapter ? Theme.accent-foreground : Theme.muted-foreground; font-size: 10px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
+                            TouchArea { clicked => { Ui.set-bible-whole-chapter(true); } }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            border-radius: Theme.radius-sm;
+                            background: !Ui.bible-whole-chapter ? Theme.accent : transparent;
+                            Text { text: "Verses"; color: !Ui.bible-whole-chapter ? Theme.accent-foreground : Theme.muted-foreground; font-size: 10px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
+                            TouchArea { clicked => { Ui.set-bible-whole-chapter(false); } }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                height: 20px;
+                spacing: 4px;
+                Text {
+                    text: Ui.bible-view == "books" ? "Tap a book" : Ui.bible-view == "chapters" ? "Tap a chapter" : "Tap a verse";
+                    color: Theme.muted-foreground;
+                    font-size: 10px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                if Ui.bible-view == "verses" : Rectangle {
+                    width: 72px;
+                    height: 18px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    border-radius: Theme.radius-sm;
+                    background: Ui.bible-range-mode ? Theme.accent : Theme.background;
+                    Text {
+                        text: Ui.bible-range-mode ? (Ui.bible-range-start == 0 ? "Pick start" : "Pick end") : "Range";
+                        color: Ui.bible-range-mode ? Theme.accent-foreground : Theme.muted-foreground;
+                        font-size: 9px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        width: 100%;
+                        height: 100%;
+                    }
+                    TouchArea {
+                        clicked => {
+                            Ui.bible-range-mode = !Ui.bible-range-mode;
+                            Ui.bible-range-start = 0;
+                        }
+                    }
+                }
+            }
+
+            if Ui.bible-view == "books" : ScrollView {
+                vertical-stretch: 1;
+                width: 100%;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    width: 100%;
+                    spacing: 4px;
+
+                    if Ui.bible-books.length == 0 : LsEmptyState {
+                        title: "No Bible text";
+                        description: Ui.bible-empty-message;
+                        state-height: 110px;
+                    }
+                    FlexboxLayout {
+                        horizontal-stretch: 1;
+                        flex-wrap: wrap;
+                        spacing-horizontal: 4px;
+                        spacing-vertical: 4px;
+                        for book in Ui.bible-books : LsButton {
+                            width: 82px;
+                            height: 26px;
+                            label: book.name;
+                            variant: book.active ? "secondary" : "outline";
+                            size: "xs";
+                            clicked => { Ui.select-bible-book(book.name); Ui.set-bible-view("chapters"); }
+                        }
+                    }
+                }
+            }
+
+            if Ui.bible-view == "chapters" : ScrollView {
+                vertical-stretch: 1;
+                width: 100%;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    width: 100%;
+                    spacing: 4px;
+
+                    if Ui.bible-chapters.length == 0 : LsEmptyState {
+                        title: "No chapters";
+                        description: Ui.bible-empty-message;
+                        state-height: 110px;
+                    }
+                    FlexboxLayout {
+                        horizontal-stretch: 1;
+                        flex-wrap: wrap;
+                        spacing-horizontal: 4px;
+                        spacing-vertical: 4px;
+                        for chapter in Ui.bible-chapters : LsButton {
+                            width: 38px;
+                            height: 24px;
+                            label: chapter.label;
+                            variant: chapter.active ? "secondary" : "outline";
+                            size: "xs";
+                            clicked => { Ui.select-bible-chapter(chapter.number); Ui.set-bible-view("verses"); }
+                        }
+                    }
+                }
+            }
+
+            if Ui.bible-view == "verses" : ScrollView {
+                vertical-stretch: 1;
+                width: 100%;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    width: 100%;
+                    spacing: 4px;
+
+                    if Ui.bible-verses.length == 0 : LsEmptyState {
+                        title: "No verses";
+                        description: Ui.bible-empty-message;
+                        state-height: 90px;
+                    }
+                    FlexboxLayout {
+                        horizontal-stretch: 1;
+                        flex-wrap: wrap;
+                        spacing-horizontal: 4px;
+                        spacing-vertical: 4px;
+                        for verse in Ui.bible-verses : LsButton {
+                            width: 32px;
+                            height: 24px;
+                            label: verse.number-label;
+                            variant: verse.active ? "secondary" : "outline";
+                            size: "xs";
+                            clicked => { root.select-verse(verse.number); }
+                        }
+                    }
+                    Rectangle { height: 4px; background: transparent; }
+                    Text {
+                        text: Ui.bible-selected-verse;
+                        color: Theme.muted-foreground;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        // Passage actions ------------------------------------------------
+        Rectangle {
+            height: 92px;
+            border-width: 1px;
+            border-color: Theme.border;
+            border-radius: Theme.radius-md;
+            background: Theme.background;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 3px;
+                Text {
+                    text: Ui.bible-passage-summary;
+                    color: Theme.foreground;
+                    font-size: 11px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    text: Ui.bible-parallel-enabled ? "Parallel view is on" : "Primary translation only";
+                    color: Theme.muted-foreground;
+                    font-size: 10px;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    LsButton { horizontal-stretch: 1; label: "Preview"; size: "xs"; variant: "ghost"; enabled: Ui.bible-has-passage; clicked => { Ui.preview-bible-passage(); } }
+                    LsButton { horizontal-stretch: 1; label: "Add"; size: "xs"; variant: "secondary"; enabled: Ui.bible-has-passage; clicked => { Ui.use-bible-passage(true, false); } }
+                    LsButton { horizontal-stretch: 1; label: "Go live"; size: "xs"; variant: "primary"; enabled: Ui.bible-has-passage; clicked => { Ui.use-bible-passage(true, true); } }
+                }
+            }
+        }
+    }
+}
+
+// Restored original left library panel: 300px, six underline tabs, compact
+// search/list layouts for songs, Bible, presentations, media and themes.
+export component LibraryPanel inherits Rectangle {
+    width: 300px;
+    background: Theme.card;
+
+    Rectangle { x: parent.width - 1px; y: 0; width: 1px; height: parent.height; background: Theme.border; }
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        vertical-stretch: 1;
+        spacing: 0px;
+
+        Rectangle {
+            height: 44px;
+            background: Theme.card;
+
+            Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 0px;
+
+                LibraryTabButton { horizontal-stretch: 1; label: "Songs"; tooltip: "Songs"; active: Ui.library-tab == "songs"; clicked => { Ui.set-library-tab("songs"); } }
+                LibraryTabButton { horizontal-stretch: 1; label: "Bible"; tooltip: "Bible"; active: Ui.library-tab == "bible"; clicked => { Ui.set-library-tab("bible"); } }
+                LibraryTabButton { horizontal-stretch: 1; label: "Slides"; tooltip: "Presentations"; active: Ui.library-tab == "presentations"; clicked => { Ui.set-library-tab("presentations"); } }
+                LibraryTabButton { horizontal-stretch: 1; label: "Ticker"; tooltip: "Ticker announcements"; active: Ui.library-tab == "ticker"; clicked => { Ui.set-library-tab("ticker"); } }
+                LibraryTabButton { horizontal-stretch: 1; label: "Media"; tooltip: "Media"; active: Ui.library-tab == "media"; clicked => { Ui.set-library-tab("media"); } }
+                LibraryTabButton { horizontal-stretch: 1; label: "Themes"; tooltip: "Themes"; active: Ui.library-tab == "themes"; clicked => { Ui.set-library-tab("themes"); } }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.card;
+
+            if Ui.library-tab == "songs" : SongsLibraryTab { }
+            if Ui.library-tab == "bible" : BibleLibraryTab { }
+            if Ui.library-tab == "presentations" : PresentationsLibraryTab { }
+            if Ui.library-tab == "ticker" : TickerLibraryTab { }
+            if Ui.library-tab == "media" : MediaLibraryTab { }
+            if Ui.library-tab == "themes" : ThemesLibraryTab { }
+        }
+    }
+}

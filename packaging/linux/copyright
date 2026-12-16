@@ -1,0 +1,23 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Live Psalm 2.0
+Source: local Rust/Slint workspace
+
+Files: *
+Copyright: Live Psalms
+License: unspecified
+ No license file was supplied with the source tree. Redistribution terms for
+ the application code are those of the project owner and should be confirmed
+ before redistribution.
+
+Files: usr/share/doc/live-psalm/OFL-Inter.txt
+Copyright: 2020 The Inter Project Authors (https://github.com/rsms/inter)
+License: SIL-OPEN-FONT-1.1
+ This font software is licensed under the SIL Open Font License, Version 1.1.
+ The full license text is installed at
+ /usr/share/doc/live-psalm/OFL-Inter.txt.
+
+Files: usr/share/doc/live-psalm/BIBLE-ASSETS.md
+Copyright: Public-domain Bible translation contributors
+License: public-domain
+ Bundled ASV and BSB Bible texts are public domain; provenance and source
+ references are recorded in the installed BIBLE-ASSETS.md file.

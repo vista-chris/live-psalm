@@ -1,0 +1,267 @@
+// Shared data shapes between the Rust UI adapter and the Slint views.
+
+export enum Module {
+    dashboard,
+    live-studio,
+    presentations,
+    scene-editor,
+    media,
+    songs,
+    bible,
+    service,
+    displays,
+    streaming,
+    obs,
+    ndi,
+    audio,
+    video,
+    activity,
+    preferences,
+}
+
+export enum ThemeChoice {
+    dark,
+    light,
+}
+
+export struct NavRow {
+    module: Module,
+    label: string,
+    shortcut: string,
+    group-label: string,
+    show-group: bool,
+    active: bool,
+}
+
+export struct SubsystemRow {
+    name: string,
+    summary: string,
+    status: string,
+    tone: string,
+}
+
+export struct ActivityRow {
+    time: string,
+    title: string,
+    detail: string,
+    meta: string,
+    tone: string,
+}
+
+export struct KeyValueRow {
+    label: string,
+    value: string,
+}
+
+export struct PresentationCardRow {
+    id: string,
+    title: string,
+    subtitle: string,
+    meta: string,
+    detail: string,
+    accent: color,
+    selected: bool,
+}
+
+export struct ProjectCardRow {
+    name: string,
+    kind: string,
+    updated: string,
+    progress-label: string,
+    progress: int,
+    accent: color,
+}
+
+export struct ServiceCardRow {
+    id: string,
+    title: string,
+    subtitle: string,
+    meta: string,
+    accent: color,
+    selected: bool,
+}
+
+export struct MediaFolderRow {
+    id: string,
+    label: string,
+    count: int,
+    count-label: string,
+    active: bool,
+}
+
+export struct MediaCardRow {
+    id: string,
+    name: string,
+    kind-label: string,
+    folder-label: string,
+    meta: string,
+    duration: string,
+    color-a: color,
+    color-b: color,
+    selected: bool,
+}
+
+export struct ConnectionRow {
+    label: string,
+    value: string,
+    detail: string,
+    tone: string,
+}
+
+export struct PresentationSlideRow {
+    id: string,
+    number-label: string,
+    title: string,
+    snippet: string,
+    background: color,
+    foreground: color,
+    selected: bool,
+}
+
+export struct PreviewCenterSlideRow {
+    id: string,
+    number-label: string,
+    section-label: string,
+    title: string,
+    content: string,
+    background: color,
+    foreground: color,
+    font-size: int,
+    bold: bool,
+    italic: bool,
+    align: string,
+    selected: bool,
+}
+
+export struct PresentationLibraryRow {
+    id: string,
+    title: string,
+    subtitle: string,
+    meta: string,
+    content: string,
+    background: color,
+    foreground: color,
+    selected: bool,
+}
+
+export struct SongRow {
+    id: string,
+    title: string,
+    author: string,
+    artist: string,
+    key: string,
+    sections-label: string,
+    selected: bool,
+}
+
+export struct SongSectionRow {
+    label: string,
+    lyrics: string,
+}
+
+export struct BibleTranslationRow {
+    id: string,
+    abbreviation: string,
+    name: string,
+    language: string,
+    active: bool,
+    preview-loaded: bool,
+}
+
+export struct BibleBookRow {
+    name: string,
+    chapters: string,
+    active: bool,
+}
+
+export struct BibleChapterRow {
+    number: int,
+    label: string,
+    active: bool,
+}
+
+export struct BibleVerseRow {
+    number: int,
+    number-label: string,
+    text: string,
+    active: bool,
+}
+
+export struct BibleSearchRow {
+    id: string,
+    reference: string,
+    text: string,
+    translation: string,
+    book: string,
+    chapter: int,
+    verse: int,
+}
+
+export struct ServiceItemRow {
+    id: string,
+    index-label: string,
+    kind-label: string,
+    kind: string,
+    title: string,
+    detail: string,
+    duration: string,
+    cue: string,
+    notes: string,
+    selected: bool,
+}
+
+export struct ServiceChoiceRow {
+    id: string,
+    label: string,
+    detail: string,
+    selected: bool,
+}
+
+export struct ThemeRow {
+    id: string,
+    name: string,
+    background: color,
+    foreground: color,
+    accent: color,
+    selected: bool,
+}
+
+export struct SceneRow {
+    id: string,
+    name: string,
+    subtitle: string,
+    layer-count: string,
+    selected: bool,
+    background: color,
+    accent: color,
+}
+
+export struct StageLayerRow {
+    id: string,
+    kind: string,
+    kind-label: string,
+    name: string,
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+    rotation: int,
+    opacity: float,
+    fill: color,
+    text: string,
+    text-size: int,
+    selected: bool,
+    visible: bool,
+    locked: bool,
+}
+
+export struct LayerRow {
+    id: string,
+    name: string,
+    kind-label: string,
+    kind: string,
+    visible: bool,
+    locked: bool,
+    selected: bool,
+    fill: color,
+}

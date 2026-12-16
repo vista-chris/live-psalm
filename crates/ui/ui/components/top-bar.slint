@@ -1,0 +1,109 @@
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { AppBadge } from "badge.slint";
+import { AppIcon } from "icon.slint";
+import { Icons } from "../icons.slint";
+
+// Global workspace header: module title, preview-data disclosure and core
+// readiness. It sits above each module's own contextual toolbar.
+export component TopBar inherits Rectangle {
+    height: 68px;
+    background: Theme.window-bg;
+
+    Rectangle {
+        x: 0;
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border;
+    }
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding-left: 26px;
+        padding-right: 22px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: Ui.module-title;
+                color: Theme.text;
+                font-size: 19px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: Ui.module-subtitle;
+                color: Theme.text-muted;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+
+        AppBadge {
+            width: 104px;
+            label: "Preview data";
+            tone: "preview";
+            dot: true;
+        }
+
+        Rectangle {
+            width: 122px;
+            height: 28px;
+            border-radius: 14px;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 7px;
+
+                Rectangle {
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 4px;
+                    background: Ui.core-ready ? Theme.success : Theme.warning;
+                }
+                Text {
+                    text: Ui.core-status;
+                    color: Theme.text;
+                    font-size: 11px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+            }
+        }
+
+        Rectangle {
+            width: 28px;
+            height: 28px;
+            border-radius: 6px;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            AppIcon {
+                x: 6px;
+                y: 6px;
+                icon: Icons.keyboard;
+                icon-size: 15px;
+                tint: Theme.text-muted;
+            }
+
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Ui.show-dialog("shortcuts"); }
+            }
+        }
+    }
+}

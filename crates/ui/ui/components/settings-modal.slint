@@ -1,0 +1,406 @@
+import { ScrollView, Slider } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { ThemeChoice } from "../types.slint";
+import { Icons } from "../icons.slint";
+import { LsButton, LsIconButton } from "ui-button.slint";
+import { LsInput } from "ui-input.slint";
+import { Kbd } from "kbd.slint";
+import { SelectField } from "select-field.slint";
+
+component SettingsGroupHeading inherits VerticalLayout {
+    in-out property <string> title;
+    in-out property <string> description;
+    spacing: 2px;
+    Text { text: root.title; color: Theme.foreground; font-size: 12px; font-weight: 500; }
+    if root.description != "" : Text { text: root.description; color: Theme.muted-foreground; font-size: 11px; wrap: word-wrap; }
+}
+
+component FieldLabel inherits Text {
+    color: Theme.muted-foreground;
+    font-size: 11px;
+    font-weight: 500;
+    height: 16px;
+    vertical-alignment: center;
+}
+
+component SettingsField inherits VerticalLayout {
+    in-out property <string> label;
+    in-out property <string> placeholder;
+    in-out property <string> hint;
+    spacing: 4px;
+    FieldLabel { text: root.label; }
+    LsInput { placeholder: root.placeholder; enabled: false; }
+    if root.hint != "" : Text { text: root.hint; color: Theme.muted-foreground; font-size: 11px; wrap: word-wrap; }
+}
+
+component SettingsNavItem inherits Rectangle {
+    in-out property <string> label;
+    in-out property <bool> active: false;
+    callback clicked();
+    height: 32px;
+    border-radius: Theme.radius-md;
+    background: root.active ? Theme.accent : touch.has-hover ? Theme.nav-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding-left: 10px;
+        padding-right: 10px;
+        Text { text: root.label; color: root.active ? Theme.accent-foreground : Theme.muted-foreground; font-size: 12px; font-weight: root.active ? 500 : 400; vertical-alignment: center; }
+    }
+}
+
+component ModeCard inherits Rectangle {
+    in-out property <string> title;
+    in-out property <string> description;
+    in-out property <bool> active: false;
+    in-out property <bool> enabled: true;
+    in-out property <string> tooltip;
+    callback clicked();
+    height: 64px;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-md;
+    background: root.active ? Theme.accent : touch.has-hover && root.enabled ? Theme.nav-hover : Theme.background;
+    opacity: root.enabled ? 1.0 : 0.55;
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        padding-left: 10px;
+        padding-right: 8px;
+        padding-top: 9px;
+        padding-bottom: 7px;
+        spacing: 2px;
+        Text { text: root.title; color: Theme.foreground; font-size: 12px; font-weight: 500; }
+        Text { text: root.description; color: Theme.muted-foreground; font-size: 11px; wrap: word-wrap; }
+    }
+    if root.tooltip != "" : Tooltip { text: @markdown("\{root.tooltip}"); }
+}
+
+component HotkeyRow inherits Rectangle {
+    in-out property <string> keys;
+    in-out property <string> description;
+    height: 36px;
+    background: transparent;
+    Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        spacing: 8px;
+        Text { text: root.description; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+        Kbd { keys: root.keys; width: 96px; }
+    }
+}
+
+component SettingsSection inherits Rectangle {
+    height: 1px;
+    background: Theme.border;
+}
+
+export component SettingsModal inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.scrim;
+
+    property <length> dialog-height: min(root.height * 0.88, 660px);
+    property <length> dialog-body-height: root.dialog-height - 126px;
+
+    TouchArea { width: 100%; height: 100%; clicked => { Ui.close-settings(); } }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 840px;
+        height: root.dialog-height;
+        background: Theme.popover;
+        border-width: 1px;
+        border-color: Theme.border;
+        border-radius: Theme.radius-lg;
+        clip: true;
+
+        // Absorb clicks inside the panel so blank space does not dismiss it.
+        TouchArea { width: 100%; height: 100%; }
+
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+            spacing: 0px;
+
+            Rectangle {
+                height: 68px;
+                background: Theme.popover;
+                Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+                VerticalLayout {
+                    x: 20px;
+                    y: 11px;
+                    width: parent.width - 72px;
+                    spacing: 2px;
+                    Text { text: "Settings"; color: Theme.foreground; font-size: 14px; font-weight: 500; letter-spacing: -0.1px; }
+                    Text { text: "Displays, transitions, OBS, Bible sources and backups."; color: Theme.muted-foreground; font-size: 12px; wrap: word-wrap; }
+                }
+            }
+
+            Rectangle {
+                height: root.dialog-body-height;
+                vertical-stretch: 1;
+                background: transparent;
+
+            HorizontalLayout {
+                width: 100%;
+                height: 100%;
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                spacing: 0px;
+
+                // Left navigation ------------------------------------------
+                Rectangle {
+                    width: 180px;
+                    background: Theme.popover;
+                    Rectangle { x: parent.width - 1px; y: 0; width: 1px; height: parent.height; background: Theme.border; }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        padding: 8px;
+                        spacing: 2px;
+                        SettingsNavItem { label: "Church profile"; active: Ui.settings-tab == "profile"; clicked => { Ui.open-settings("profile"); } }
+                        SettingsNavItem { label: "Display and transitions"; active: Ui.settings-tab == "projection"; clicked => { Ui.open-settings("projection"); } }
+                        SettingsNavItem { label: "Input & Output"; active: Ui.settings-tab == "io"; clicked => { Ui.open-settings("io"); } }
+                        SettingsNavItem { label: "Bible and library"; active: Ui.settings-tab == "api"; clicked => { Ui.open-settings("api"); } }
+                        SettingsNavItem { label: "OBS and network"; active: Ui.settings-tab == "obs"; clicked => { Ui.open-settings("obs"); } }
+                        SettingsNavItem { label: "Hotkeys"; active: Ui.settings-tab == "shortcuts"; clicked => { Ui.open-settings("shortcuts"); } }
+                        SettingsNavItem { label: "System and backup"; active: Ui.settings-tab == "backup"; clicked => { Ui.open-settings("backup"); } }
+                    }
+                }
+
+                // Content ---------------------------------------------------
+                ScrollView {
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+
+                    VerticalLayout {
+                        width: 100%;
+                        horizontal-stretch: 1;
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        padding-top: 16px;
+                        padding-bottom: 20px;
+                        spacing: 18px;
+
+                        // Church profile ----------------------------------
+                        if Ui.settings-tab == "profile" : VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 16px;
+                            SettingsGroupHeading { title: "Church identity"; }
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 12px;
+                                SettingsField { horizontal-stretch: 1; label: "Church name"; placeholder: "Grace Community Church"; }
+                                SettingsField { horizontal-stretch: 1; label: "Tagline"; placeholder: "Welcome to worship"; }
+                            }
+                            SettingsSection { }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 10px;
+                                SettingsGroupHeading { title: "Logo"; description: "Used on the logo screen, welcome slides and lower thirds."; }
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 16px;
+                                    Rectangle {
+                                        width: 64px;
+                                        height: 64px;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        border-radius: Theme.radius-md;
+                                        background: Theme.background;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Text { text: "No logo"; color: Theme.muted-foreground; font-size: 11px; horizontal-alignment: center; }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        alignment: center;
+                                        LsButton { width: 110px; label: "Upload logo"; size: "sm"; variant: "secondary"; clicked => { Ui.show-notice("Logo upload is not part of the Phase 2 UI preview.", "warning"); } }
+                                        Text { text: "PNG or SVG with a transparent background works best."; color: Theme.muted-foreground; font-size: 11px; wrap: word-wrap; }
+                                    }
+                                }
+                                FieldLabel { text: "Logo size"; }
+                                Rectangle { height: 20px; Slider { width: 100%; enabled: false; value: 0.35; minimum: 0.1; maximum: 0.9; } }
+                                Text { text: "Share of the screen height."; color: Theme.muted-foreground; font-size: 11px; }
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 8px;
+                                    Text { text: "Changes apply as you type. Save to push them to the outputs."; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                                    LsButton { label: "Save profile"; size: "xs"; variant: "secondary"; clicked => { Ui.show-notice("Saving the church profile is not part of the Phase 2 UI preview.", "warning"); } }
+                                }
+                            }
+                        }
+
+                        // Display and transitions -------------------------
+                        if Ui.settings-tab == "projection" : VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 16px;
+                            SettingsGroupHeading { title: "Appearance"; description: "Match your operating system or lock the console to light or dark mode."; }
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 6px;
+                                ModeCard { horizontal-stretch: 1; title: "System"; description: "Follow OS"; enabled: false; tooltip: "System theme is not implemented in Phase 2."; }
+                                ModeCard { horizontal-stretch: 1; title: "Light"; description: "Daylight"; active: Ui.theme-label == "Light"; clicked => { Ui.set-theme(ThemeChoice.light); } }
+                                ModeCard { horizontal-stretch: 1; title: "Dark"; description: "Low light"; active: Ui.theme-label != "Light"; clicked => { Ui.set-theme(ThemeChoice.dark); } }
+                            }
+                            SettingsGroupHeading { title: "Displays"; description: "Where each output window opens."; }
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 8px;
+                                Text { text: "Display scan unavailable in Phase 2 preview"; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                                LsButton { label: "Detect displays"; size: "xs"; variant: "secondary"; clicked => { Ui.show-notice("Display detection is not available in the Phase 2 preview.", "warning"); } }
+                            }
+                            Text { text: "No displays detected yet. Use Detect displays to scan connected monitors."; color: Theme.muted-foreground; font-size: 11px; wrap: word-wrap; }
+                            SettingsGroupHeading { title: "Output mapping"; description: "Choose a display for each output window."; }
+                            HorizontalLayout { horizontal-stretch: 1; height: 40px; spacing: 8px; Text { text: "Audience output"; color: Theme.foreground; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; } Rectangle { width: 148px; SelectField { width: 100%; label: ""; options: ["Auto (external display)"]; index: 0; enabled: false; } } LsButton { label: "Open"; size: "xs"; variant: "ghost"; clicked => { Ui.show_notice("Program output windows are not part of the Phase 2 UI preview.", "warning"); } } }
+                            HorizontalLayout { horizontal-stretch: 1; height: 40px; spacing: 8px; Text { text: "Stage monitor"; color: Theme.foreground; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; } Rectangle { width: 148px; SelectField { width: 100%; label: ""; options: ["Auto (external display)"]; index: 0; enabled: false; } } LsButton { label: "Open"; size: "xs"; variant: "ghost"; clicked => { Ui.show_notice("Program output windows are not part of the Phase 2 UI preview.", "warning"); } } }
+                            HorizontalLayout { horizontal-stretch: 1; height: 40px; spacing: 8px; Text { text: "LED wall"; color: Theme.foreground; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; } Rectangle { width: 148px; SelectField { width: 100%; label: ""; options: ["Auto (external display)"]; index: 0; enabled: false; } } LsButton { label: "Open"; size: "xs"; variant: "ghost"; clicked => { Ui.show_notice("Program output windows are not part of the Phase 2 UI preview.", "warning"); } } }
+                            SettingsSection { }
+                            SettingsGroupHeading { title: "Slide transitions"; description: "Motion and timing between slides."; }
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 6px;
+                                ModeCard { horizontal-stretch: 1; title: "Fade"; description: "Soft crossfade"; active: true; clicked => { Ui.show_notice("Transition controls are not part of the Phase 2 UI preview.", "warning"); } }
+                                ModeCard { horizontal-stretch: 1; title: "Cut"; description: "Instant change"; clicked => { Ui.show_notice("Transition controls are not part of the Phase 2 UI preview.", "warning"); } }
+                                ModeCard { horizontal-stretch: 1; title: "Slide"; description: "Push between slides"; clicked => { Ui.show_notice("Transition controls are not part of the Phase 2 UI preview.", "warning"); } }
+                            }
+                            FieldLabel { text: "Transition duration"; }
+                            Rectangle { height: 20px; Slider { width: 100%; enabled: false; value: 0.3; } }
+                        }
+
+                        // Input & Output ----------------------------------
+                        if Ui.settings-tab == "io" : VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 16px;
+                            SettingsGroupHeading { title: "Audio input"; description: "Microphone or mixer feeding the programme mix."; }
+                            SettingsField { label: "Input device"; placeholder: "System default"; hint: "Audio-device enumeration is not connected in Phase 2."; }
+                            FieldLabel { text: "Input gain"; }
+                            Rectangle { height: 20px; Slider { width: 100%; enabled: false; value: 0.5; } }
+                            SettingsSection { }
+                            SettingsGroupHeading { title: "Audio output (monitor)"; description: "What the operator hears in the room."; }
+                            SettingsField { label: "Monitor device"; placeholder: "System default"; }
+                            FieldLabel { text: "Monitor volume"; }
+                            Rectangle { height: 20px; Slider { width: 100%; enabled: false; value: 0.5; } }
+                            SettingsSection { }
+                            SettingsGroupHeading { title: "Stream output & encoder"; description: "Resolution, frame rate and bitrate for the broadcast engine."; }
+                            HorizontalLayout { horizontal-stretch: 1; spacing: 12px; SettingsField { horizontal-stretch: 1; label: "Resolution"; placeholder: "1920 × 1080"; } SettingsField { horizontal-stretch: 1; label: "Frame rate"; placeholder: "30 fps"; } SettingsField { horizontal-stretch: 1; label: "Bitrate"; placeholder: "6000 kbps"; } }
+                            Text { text: "Streaming and encoder controls are not connected in the Phase 2 preview."; color: Theme.muted-foreground; font-size: 11px; wrap: word-wrap; }
+                        }
+
+                        // Bible and library -------------------------------
+                        if Ui.settings-tab == "api" : VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 16px;
+                            SettingsGroupHeading { title: "Slide translation behavior"; description: "How bilingual scripture appears when a parallel translation is selected."; }
+                            HorizontalLayout { horizontal-stretch: 1; spacing: 6px; ModeCard { horizontal-stretch: 1; title: "Both versions"; description: "Primary and parallel together"; active: true; clicked => { Ui.show_notice("Parallel Bible translation is not part of the Phase 2 UI preview.", "warning"); } } ModeCard { horizontal-stretch: 1; title: "Primary only"; description: "Translate to the primary version"; clicked => { Ui.show_notice("Parallel Bible translation is not part of the Phase 2 UI preview.", "warning"); } } }
+                            SettingsSection { }
+                            SettingsGroupHeading { title: "Online Bible search"; description: "Adds online lookup alongside the offline library."; }
+                            HorizontalLayout { horizontal-stretch: 1; spacing: 8px; Rectangle { horizontal-stretch: 1; LsInput { placeholder: "API key (optional)"; enabled: false; } } LsButton { label: "Connect"; size: "xs"; variant: "secondary"; clicked => { Ui.show_notice("Online Bible lookup is not part of the Phase 2 UI preview.", "warning"); } } }
+                            SettingsSection { }
+                            SettingsGroupHeading { title: "Imported Bibles"; description: "Zefania XML, OpenSong XML or plain XML Bible datasets."; }
+                            Text { text: "30 offline translations are available in the starter preview."; color: Theme.muted-foreground; font-size: 11px; }
+                            LsButton { label: "Import Bible"; size: "xs"; variant: "secondary"; clicked => { Ui.show_notice("Bible import is not part of the Phase 2 UI preview.", "warning"); } }
+                        }
+
+                        // OBS and network --------------------------------
+                        if Ui.settings-tab == "obs" : VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 16px;
+                            SettingsGroupHeading { title: "OBS Studio"; description: "Connect over the OBS WebSocket server (OBS 28 and later)."; }
+                            HorizontalLayout { horizontal-stretch: 1; spacing: 12px; SettingsField { horizontal-stretch: 1; label: "WebSocket URL"; placeholder: "ws://127.0.0.1:4455"; } SettingsField { horizontal-stretch: 1; label: "Password"; placeholder: "••••••••"; } }
+                            HorizontalLayout { horizontal-stretch: 1; spacing: 8px; LsButton { label: "Connect to OBS"; size: "xs"; variant: "secondary"; clicked => { Ui.show_notice("OBS WebSocket integration is not part of the Phase 2 UI preview.", "warning"); } } Text { text: "Not connected"; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; } }
+                            SettingsSection { }
+                            SettingsGroupHeading { title: "Local file output"; description: "OBS text sources read these files. Copy a path into the source properties."; }
+                            HorizontalLayout { horizontal-stretch: 1; spacing: 8px; Rectangle { horizontal-stretch: 1; LsInput { placeholder: "Output folder"; enabled: false; } } LsButton { label: "Copy path"; size: "xs"; variant: "ghost"; clicked => { Ui.show_notice("Local file output is not part of the Phase 2 UI preview.", "warning"); } } }
+                            SettingsSection { }
+                            SettingsGroupHeading { title: "Network links"; description: "Local addresses for companion devices."; }
+                            SettingsField { label: "Companion web address"; placeholder: "http://localhost:8080"; hint: "Network hosting is not connected in Phase 2."; }
+                        }
+
+                        // Hotkeys -----------------------------------------
+                        if Ui.settings-tab == "shortcuts" : VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 0px;
+                            SettingsGroupHeading { title: "Keyboard shortcuts"; description: "These work in the operator window."; }
+                            Rectangle { height: 10px; background: transparent; }
+                            HotkeyRow { keys: "Space / → / ↓"; description: "Next slide and take it live"; }
+                            HotkeyRow { keys: "← / ↑"; description: "Previous slide and take it live"; }
+                            HotkeyRow { keys: "Alt + ↑ / ↓"; description: "Previous or next playlist item"; }
+                            HotkeyRow { keys: "Enter"; description: "Take the preview slide live"; }
+                            HotkeyRow { keys: "1 – 9"; description: "Jump to slide 1–9"; }
+                            HotkeyRow { keys: "Ctrl + K"; description: "Open search"; }
+                            HotkeyRow { keys: "B"; description: "Black screen"; }
+                            HotkeyRow { keys: "L"; description: "Logo screen"; }
+                            HotkeyRow { keys: "F"; description: "Freeze frame"; }
+                            HotkeyRow { keys: "Esc"; description: "Clear the text overlay"; }
+                        }
+
+                        // System and backup ------------------------------
+                        if Ui.settings-tab == "backup" : VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 16px;
+                            SettingsGroupHeading { title: "Storage"; description: "Local data on this machine."; }
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 24px;
+                                VerticalLayout { spacing: 2px; Text { text: "Used storage"; color: Theme.muted-foreground; font-size: 11px; } Text { text: "—"; color: Theme.foreground; font-size: 14px; } }
+                                VerticalLayout { spacing: 2px; Text { text: "Stored keys"; color: Theme.muted-foreground; font-size: 11px; } Text { text: "—"; color: Theme.foreground; font-size: 14px; } }
+                                VerticalLayout { spacing: 2px; Text { text: "Loaded translations"; color: Theme.muted-foreground; font-size: 11px; } Text { text: "\{Ui.bible-translations.length}"; color: Theme.foreground; font-size: 14px; } }
+                            }
+                            SettingsSection { }
+                            SettingsGroupHeading { title: "Backup"; description: "Songs, playlists, themes, announcements, Bibles and settings in one file."; }
+                            HorizontalLayout { horizontal-stretch: 1; spacing: 8px; LsButton { label: "Export backup"; size: "sm"; variant: "secondary"; clicked => { Ui.show_notice("Backup export is not part of the Phase 2 UI preview.", "warning"); } } LsButton { label: "Restore backup"; size: "sm"; variant: "secondary"; clicked => { Ui.show_notice("Backup restore is not part of the Phase 2 UI preview.", "warning"); } } }
+                            SettingsSection { }
+                            SettingsGroupHeading { title: "Reset"; description: "Clears local playlists, settings and sample data."; }
+                            LsButton { label: "Reset to factory defaults"; size: "sm"; variant: "outline"; clicked => { Ui.show_notice("Factory reset is not part of the Phase 2 UI preview.", "warning"); } }
+                        }
+                    }
+                }
+            }
+            }
+
+            Rectangle {
+                height: 56px;
+                background: Theme.card;
+                Rectangle { x: 0; y: 0; width: parent.width; height: 1px; background: Theme.border; }
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    spacing: 8px;
+                    Rectangle { horizontal-stretch: 1; }
+                    LsButton { label: "Done"; size: "default"; variant: "primary"; clicked => { Ui.close-settings(); } }
+                }
+            }
+        }
+
+        LsIconButton {
+            x: parent.width - 38px;
+            y: 12px;
+            icon: Icons.close;
+            size: "sm";
+            tooltip: "Close";
+            clicked => { Ui.close-settings(); }
+        }
+    }
+}

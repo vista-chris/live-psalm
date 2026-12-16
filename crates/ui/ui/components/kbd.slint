@@ -1,0 +1,21 @@
+import { Theme } from "../theme.slint";
+
+export component Kbd inherits Rectangle {
+    in-out property <string> keys;
+    height: 20px;
+    width: 42px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.field-bg;
+
+    Text {
+        text: root.keys;
+        color: Theme.text-muted;
+        font-size: 10px;
+        font-weight: 500;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+}

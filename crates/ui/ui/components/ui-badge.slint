@@ -1,0 +1,39 @@
+import { Theme } from "../theme.slint";
+
+// Original badge: 2px radius, 11px text, state-coloured 15% fill and 40% border.
+export component LsBadge inherits Rectangle {
+    in-out property <string> label;
+    in-out property <string> tone: "neutral";
+    in-out property <bool> dot: false;
+
+    height: 20px;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: root.tone == "live" ? rgba(213, 52, 52, 0.4) : root.tone == "preview" ? rgba(98, 138, 188, 0.4) : root.tone == "success" ? rgba(74, 150, 115, 0.4) : root.tone == "warning" ? rgba(207, 149, 48, 0.4) : Theme.border;
+    background: root.tone == "live" ? Theme.live-soft : root.tone == "preview" ? Theme.preview-soft : root.tone == "success" ? Theme.success-soft : root.tone == "warning" ? Theme.warning-soft : root.tone == "muted" ? Theme.muted : Theme.secondary;
+
+    accessible-role: text;
+    accessible-label: root.label;
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 4px;
+        alignment: center;
+
+        if root.dot : Rectangle {
+            width: 5px;
+            height: 5px;
+            border-radius: 3px;
+            background: root.tone == "live" ? Theme.live : root.tone == "preview" ? Theme.preview : root.tone == "success" ? Theme.success : root.tone == "warning" ? Theme.warning : Theme.muted-foreground;
+        }
+        Text {
+            text: root.label;
+            color: root.tone == "live" ? Theme.live : root.tone == "preview" ? Theme.preview : root.tone == "success" ? Theme.success : root.tone == "warning" ? Theme.warning : root.tone == "outline" ? Theme.muted-foreground : Theme.secondary-foreground;
+            font-size: 11px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}

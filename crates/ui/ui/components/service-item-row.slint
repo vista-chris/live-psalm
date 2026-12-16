@@ -1,0 +1,130 @@
+import { Theme } from "../theme.slint";
+import { ServiceItemRow } from "../types.slint";
+import { KindIcon } from "kind-icon.slint";
+
+// Service plan row: kind icon, title/detail, duration and selected state.
+export component ServiceItemRowView inherits Rectangle {
+    in-out property <ServiceItemRow> entry;
+
+    callback clicked();
+    callback reset-requested();
+
+    height: 60px;
+    border-radius: 7px;
+    background: root.entry.selected ? Theme.nav-active : touch.has-hover ? Theme.nav-hover : Theme.surface;
+    border-width: 1px;
+    border-color: root.entry.selected ? Theme.preview : Theme.border;
+
+    accessible-role: button;
+    accessible-label: root.entry.kind-label + ", " + root.entry.title + ", " + root.entry.duration;
+    accessible-action-default => { root.clicked(); }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { focus-scope.focus(); root.clicked(); }
+    }
+
+    focus-scope := FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(event) => {
+            if !event.repeat && (event.text == Key.Space || event.text == Key.Return) {
+                root.clicked();
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+    }
+
+    if focus-scope.has-focus : Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: 7px;
+        border-width: 1px;
+        border-color: Theme.focus-ring;
+    }
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding-left: 9px;
+        padding-right: 10px;
+        spacing: 9px;
+
+        Rectangle {
+            width: 32px;
+            height: 32px;
+            border-radius: 7px;
+            background: Theme.neutral-soft;
+
+            KindIcon {
+                x: 8px;
+                y: 8px;
+                kind: root.entry.kind;
+                icon-size: 16px;
+                tint: root.entry.selected ? Theme.text : Theme.text-muted;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: root.entry.kind-label + " · " + root.entry.title;
+                color: Theme.text;
+                font-size: 12px;
+                font-weight: root.entry.selected ? 600 : 500;
+                overflow: elide;
+            }
+            Text {
+                text: root.entry.detail;
+                color: Theme.text-muted;
+                font-size: 10px;
+                overflow: elide;
+            }
+            Text {
+                text: root.entry.cue;
+                color: Theme.text-faint;
+                font-size: 9px;
+                overflow: elide;
+            }
+        }
+
+        Text {
+            text: root.entry.duration;
+            color: Theme.text-muted;
+            font-size: 10px;
+            vertical-alignment: center;
+        }
+    }
+
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "Select item";
+                enabled: true;
+                activated => { root.clicked(); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Move up — not available";
+                enabled: false;
+            }
+            MenuItem {
+                title: "Move down — not available";
+                enabled: false;
+            }
+            MenuItem {
+                title: "Remove item — not available";
+                enabled: false;
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Reset preview workspace…";
+                enabled: true;
+                activated => { root.reset-requested(); }
+            }
+        }
+    }
+}

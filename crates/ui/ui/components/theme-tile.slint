@@ -1,0 +1,116 @@
+import { Theme } from "../theme.slint";
+
+// Visual appearance selector tile. A miniature workspace swatch uses the
+// target palette; clicking commits the theme through the core (persisted in
+// the application configuration).
+export component ThemeTile inherits Rectangle {
+    in-out property <string> title;
+    in-out property <string> description;
+    in-out property <bool> selected;
+    in-out property <bool> target-dark: true;
+
+    callback clicked();
+
+    height: 132px;
+    border-width: 1px;
+    border-color: root.selected ? Theme.preview : Theme.border;
+    border-radius: 9px;
+    background: touch.has-hover ? Theme.nav-hover : Theme.surface;
+
+    accessible-role: radio-button;
+    accessible-label: root.title;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { focus-scope.focus(); root.clicked(); }
+    }
+
+    focus-scope := FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(event) => {
+            if !event.repeat && (event.text == Key.Space || event.text == Key.Return) {
+                root.clicked();
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+    }
+
+    if focus-scope.has-focus : Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: 9px;
+        border-width: 1px;
+        border-color: Theme.focus-ring;
+    }
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 7px;
+
+        Rectangle {
+            height: 60px;
+            border-radius: 6px;
+            background: root.target-dark ? #111418 : #e6e7e3;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            Rectangle {
+                x: 6px;
+                y: 6px;
+                width: 30px;
+                height: 48px;
+                border-radius: 3px;
+                background: root.target-dark ? #1a1e24 : #f2f2ef;
+            }
+            Rectangle {
+                x: 42px;
+                y: 6px;
+                width: parent.width - 48px;
+                height: 10px;
+                border-radius: 2px;
+                background: root.target-dark ? #2a3038 : #d3d5cf;
+            }
+            Rectangle {
+                x: 42px;
+                y: 21px;
+                width: parent.width - 60px;
+                height: 33px;
+                border-radius: 3px;
+                background: root.target-dark ? #141920 : #fbfbf9;
+            }
+        }
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            height: 20px;
+            spacing: 6px;
+
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: root.selected ? Theme.preview : Theme.border;
+                background: root.selected ? Theme.preview : transparent;
+            }
+        }
+        Text {
+            text: root.description;
+            color: Theme.text-faint;
+            font-size: 10px;
+            wrap: word-wrap;
+        }
+    }
+}

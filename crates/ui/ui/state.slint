@@ -1,0 +1,597 @@
+import { Module, ThemeChoice, NavRow, SubsystemRow, ActivityRow, KeyValueRow, PresentationCardRow, ProjectCardRow, ServiceCardRow, MediaFolderRow, MediaCardRow, ConnectionRow, PresentationSlideRow, PreviewCenterSlideRow, PresentationLibraryRow, SongRow, SongSectionRow, BibleTranslationRow, BibleBookRow, BibleChapterRow, BibleVerseRow, BibleSearchRow, ServiceItemRow, ServiceChoiceRow, ThemeRow, SceneRow, StageLayerRow, LayerRow } from "types.slint";
+import { Icons } from "icons.slint";
+
+// The UI projection. Rust writes these properties from authoritative core
+// snapshots/events; views read them and only call callbacks. No domain state is
+// authored here.
+export global Ui {
+    // ---- Shell -----------------------------------------------------------
+    in-out property <Module> module: Module.dashboard;
+    in-out property <[NavRow]> nav-rows;
+    in-out property <string> module-title;
+    in-out property <string> module-subtitle;
+    in-out property <bool> core-ready: true;
+    in-out property <bool> busy: false;
+    in-out property <string> core-status;
+    in-out property <string> app-version: "0.1.0";
+    in-out property <string> status-left;
+    in-out property <string> status-right;
+    in-out property <string> dialog: "";
+
+    // Original shell presentation state (local UI only) ---------------------
+    in-out property <string> library-tab: "songs";
+    in-out property <string> presentation-query: "";
+    in-out property <string> center-view-mode: "grid";
+    in-out property <string> preview-kind: "slide";
+    in-out property <image> preview-image;
+    in-out property <bool> preview-image-ready: false;
+    in-out property <image> program-image;
+    in-out property <bool> program-image-ready: false;
+    in-out property <string> active-dock: "";
+    in-out property <string> quick-bg-scope: "global";
+    in-out property <string> menu-id: "";
+    in-out property <length> menu-x: 0px;
+    in-out property <length> menu-y: 0px;
+    in-out property <bool> settings-open: false;
+    in-out property <string> settings-tab: "profile";
+    in-out property <bool> streaming-open: false;
+    in-out property <bool> search-open: false;
+    in-out property <string> search-query: "";
+    in-out property <bool> presentation-editor-open: false;
+    in-out property <bool> scene-editor-open: false;
+    in-out property <string> display-count-label;
+    in-out property <string> center-item-title;
+    in-out property <string> center-item-meta;
+    in-out property <bool> center-has-item: false;
+    in-out property <bool> center-item-presentation: true;
+    in-out property <string> bible-view: "books";
+
+    in-out property <string> about-version;
+    in-out property <string> about-platform;
+
+    // ---- Notifications ---------------------------------------------------
+    in-out property <bool> has-notice: false;
+    in-out property <string> notice-text;
+    in-out property <string> notice-tone: "info";
+    in-out property <bool> has-warning: false;
+    in-out property <string> warning-text;
+
+    // ---- Dashboard -------------------------------------------------------
+    in-out property <[PresentationCardRow]> recent-presentations;
+    in-out property <[ServiceCardRow]> recent-services;
+    in-out property <[ProjectCardRow]> projects;
+    in-out property <[ConnectionRow]> connections;
+    in-out property <string> dashboard-status-label;
+    in-out property <string> dashboard-status-detail;
+    in-out property <[SubsystemRow]> subsystems;
+    in-out property <[ActivityRow]> recent-activity;
+    in-out property <string> dashboard-runtime-summary;
+    in-out property <string> platform-summary;
+    in-out property <string> storage-summary;
+    in-out property <string> config-summary;
+
+    // ---- Activity / paths ------------------------------------------------
+    in-out property <[ActivityRow]> activity;
+    in-out property <string> activity-count;
+    in-out property <bool> has-activity;
+    in-out property <string> log-directory;
+    in-out property <string> database-path;
+    in-out property <string> config-path;
+    in-out property <string> data-directory;
+
+    // ---- Presentations ---------------------------------------------------
+    in-out property <[PresentationLibraryRow]> presentation-library;
+    in-out property <[PreviewCenterSlideRow]> center-slides;
+    in-out property <[string]> presentation-options;
+    in-out property <[string]> presentation-ids;
+    in-out property <int> presentation-index;
+    in-out property <string> presentation-id;
+    in-out property <string> presentation-title;
+    in-out property <string> presentation-subtitle;
+    in-out property <string> presentation-meta;
+    in-out property <[PresentationSlideRow]> slides;
+    in-out property <int> slide-count;
+    in-out property <string> slide-number-label;
+    in-out property <string> slide-id;
+    in-out property <string> slide-title-editor;
+    in-out property <string> slide-body-editor;
+    in-out property <string> slide-notes-editor;
+    in-out property <string> slide-auto-advance-editor;
+    in-out property <string> slide-preview-snippet;
+    in-out property <int> slide-font-size;
+    in-out property <string> slide-font-size-label;
+    in-out property <bool> slide-bold;
+    in-out property <bool> slide-italic;
+    in-out property <string> slide-align;
+    in-out property <string> slide-background;
+    in-out property <string> slide-background-label;
+    in-out property <int> slide-background-index;
+    in-out property <color> slide-stage-background: #12161c;
+    in-out property <color> slide-stage-foreground: #f2f3f4;
+    in-out property <bool> has-slide;
+    in-out property <bool> has-previous-slide;
+    in-out property <bool> has-next-slide;
+    in-out property <bool> editor-can-undo: false;
+    in-out property <bool> editor-can-redo: false;
+    in-out property <bool> editor-selection-has-elements: false;
+    in-out property <string> editor-clipboard-label;
+    in-out property <string> editor-undo-label;
+    in-out property <string> editor-redo-label;
+    in-out property <string> editor-slide-count-label;
+    in-out property <string> editor-objects-label;
+    in-out property <string> editor-transition-label;
+    // ---- Live Preview / Program ------------------------------------------
+    in-out property <bool> program-has-slide: false;
+    in-out property <bool> program-black: false;
+    in-out property <bool> program-cleared: false;
+    in-out property <string> program-title;
+    in-out property <string> program-slide-label;
+    in-out property <string> program-content;
+    in-out property <color> program-background;
+    in-out property <color> program-foreground: #ffffff;
+    in-out property <float> program-font-size;
+    in-out property <bool> program-bold;
+    in-out property <bool> program-italic;
+    in-out property <string> program-align: "center";
+    in-out property <string> preview-slide-label;
+    in-out property <bool> preview-has-slide: false;
+    in-out property <int> program-transition-index: 0;
+    // ---- Outputs ---------------------------------------------------------
+    in-out property <string> primary-output-display-id;
+    in-out property <string> secondary-output-display-id;
+    in-out property <string> audience-assignment-id;
+    in-out property <string> stage-assignment-id;
+    in-out property <bool> audience-output-active: false;
+    in-out property <bool> stage-output-active: false;
+    in-out property <string> output-summary: "No displays detected";
+
+    // ---- Media -----------------------------------------------------------
+    in-out property <[MediaFolderRow]> media-folders;
+    in-out property <string> media-folder;
+    in-out property <string> media-query;
+    in-out property <[MediaCardRow]> media-items;
+    in-out property <string> media-count-label;
+    in-out property <bool> media-has-selection;
+    in-out property <string> media-selected-id;
+    in-out property <string> media-selected-name;
+    in-out property <string> media-selected-kind;
+    in-out property <string> media-selected-tags;
+    in-out property <[KeyValueRow]> media-detail-rows;
+    in-out property <[MediaCardRow]> visual-media;
+    in-out property <color> media-selected-color-a;
+    in-out property <color> media-selected-color-b;
+
+    // ---- Themes and Slide Settings --------------------------------------
+    in-out property <[ThemeRow]> theme-rows;
+    in-out property <string> active-theme-id;
+    in-out property <string> active-theme-name;
+    in-out property <bool> slide-settings-open: false;
+    in-out property <string> slide-settings-scope: "global";
+    in-out property <string> slide-settings-scope-label;
+    in-out property <string> slide-settings-theme-name;
+    in-out property <string> slide-settings-font-family;
+    in-out property <[string]> slide-settings-font-options;
+    in-out property <int> slide-settings-font-index;
+    in-out property <string> slide-settings-text-color-hex;
+    in-out property <string> slide-settings-accent-color-hex;
+    in-out property <float> slide-settings-font-size;
+    in-out property <bool> slide-settings-bold;
+    in-out property <color> slide-settings-text-color;
+    in-out property <color> slide-settings-accent-color;
+    in-out property <string> slide-settings-align;
+    in-out property <string> slide-settings-vertical-align;
+    in-out property <bool> slide-settings-show-top-band;
+    in-out property <bool> slide-settings-show-bottom-band;
+    in-out property <float> slide-settings-top-size;
+    in-out property <float> slide-settings-bottom-size;
+    in-out property <string> slide-settings-transform;
+    in-out property <bool> slide-settings-shadow;
+    in-out property <float> slide-settings-line-height;
+    in-out property <float> slide-settings-letter-spacing;
+    in-out property <bool> slide-settings-scoped-active;
+
+    // ---- Songs -----------------------------------------------------------
+    in-out property <string> song-query;
+    in-out property <[SongRow]> song-rows;
+    in-out property <string> song-count-label;
+    in-out property <bool> song-has-selection;
+    in-out property <string> song-title;
+    in-out property <string> song-author;
+    in-out property <string> song-meta;
+    in-out property <string> song-tags;
+    in-out property <[SongSectionRow]> song-sections;
+    in-out property <string> song-id;
+    in-out property <string> song-artist;
+    in-out property <string> song-key;
+    in-out property <string> song-language;
+    in-out property <string> song-copyright;
+    in-out property <string> song-plain-lyrics;
+    in-out property <string> song-categories;
+    in-out property <string> song-source-json;
+    in-out property <bool> song-editor-open: false;
+    in-out property <string> song-editor-id;
+    in-out property <string> song-editor-title;
+    in-out property <string> song-editor-artist;
+    in-out property <string> song-editor-author;
+    in-out property <string> song-editor-lyrics;
+    in-out property <string> song-editor-language;
+    in-out property <string> song-editor-key;
+    in-out property <string> song-editor-categories;
+    in-out property <string> song-editor-copyright;
+    in-out property <string> song-editor-source-json;
+
+    // ---- Bible -----------------------------------------------------------
+    in-out property <[BibleTranslationRow]> bible-translations;
+    in-out property <[string]> bible-translation-options;
+    in-out property <[string]> bible-translation-ids;
+    in-out property <int> bible-translation-index;
+    in-out property <[string]> bible-book-options;
+    in-out property <int> bible-book-index;
+    in-out property <[string]> bible-chapter-options;
+    in-out property <int> bible-chapter-index;
+    in-out property <string> bible-translation-label;
+    in-out property <string> bible-translation-name;
+    in-out property <string> bible-translation-language;
+    in-out property <string> bible-preview-status;
+    in-out property <[BibleBookRow]> bible-books;
+    in-out property <[BibleChapterRow]> bible-chapters;
+    in-out property <[BibleVerseRow]> bible-verses;
+    in-out property <bool> bible-has-preview;
+    in-out property <string> bible-reference;
+    in-out property <string> bible-selected-verse;
+    in-out property <string> bible-empty-message;
+    in-out property <bool> bible-whole-chapter;
+    in-out property <bool> bible-parallel-enabled;
+    in-out property <[string]> bible-parallel-options;
+    in-out property <[string]> bible-parallel-ids;
+    in-out property <int> bible-parallel-index;
+    in-out property <string> bible-parallel-label;
+    in-out property <string> bible-search-query;
+    in-out property <[BibleSearchRow]> bible-search-results;
+    in-out property <bool> bible-search-active;
+    in-out property <bool> bible-range-mode: false;
+    in-out property <int> bible-range-start: 0;
+    in-out property <bool> bible-has-passage;
+    in-out property <string> bible-passage-summary;
+
+    // ---- Service ---------------------------------------------------------
+    in-out property <[ServiceItemRow]> service-rows;
+    in-out property <string> service-title;
+    in-out property <string> service-meta;
+    in-out property <bool> service-has-selection;
+    in-out property <string> service-selected-title;
+    in-out property <string> service-selected-kind;
+    in-out property <string> service-selected-detail;
+    in-out property <string> service-selected-duration;
+    in-out property <string> service-selected-cue;
+    in-out property <string> service-id;
+    in-out property <string> service-selected-item-id;
+    in-out property <[ServiceChoiceRow]> service-list;
+    in-out property <[ServiceChoiceRow]> service-templates;
+    in-out property <int> service-index;
+    in-out property <bool> service-manager-open: false;
+    in-out property <string> service-manager-title;
+    in-out property <string> service-manager-notes;
+    in-out property <string> service-manager-scheduled;
+    in-out property <string> service-manager-meta;
+    in-out property <string> service-manager-status;
+    in-out property <bool> service-item-editor-open: false;
+    in-out property <string> service-item-editor-id;
+    in-out property <string> service-item-editor-kind;
+    in-out property <string> service-item-editor-title;
+    in-out property <string> service-item-editor-detail;
+    in-out property <string> service-item-editor-duration;
+    in-out property <string> service-item-editor-cue;
+    in-out property <string> service-item-editor-notes;
+
+    // ---- Scenes and layers ----------------------------------------------
+    in-out property <[SceneRow]> scenes;
+    in-out property <[string]> scene-options;
+    in-out property <[string]> scene-ids;
+    in-out property <int> scene-index;
+    in-out property <string> scene-id;
+    in-out property <string> scene-name;
+    in-out property <string> scene-subtitle;
+    in-out property <string> scene-meta;
+    in-out property <color> scene-background;
+    in-out property <[StageLayerRow]> stage-layers;
+    in-out property <[LayerRow]> layer-rows;
+    in-out property <bool> snap-enabled;
+    in-out property <int> selected-layer-count;
+    in-out property <bool> has-selection;
+    in-out property <bool> has-single-layer;
+    in-out property <bool> selected-layer-visible: true;
+    in-out property <bool> selected-layer-locked: false;
+    in-out property <string> selected-layer-id;
+    in-out property <string> selected-layer-name;
+    in-out property <string> selected-layer-kind;
+    in-out property <string> selected-layer-summary;
+    in-out property <string> layer-x;
+    in-out property <string> layer-y;
+    in-out property <string> layer-width;
+    in-out property <string> layer-height;
+    in-out property <string> layer-rotation;
+    in-out property <string> layer-opacity;
+    in-out property <string> layer-crop-top;
+    in-out property <string> layer-crop-right;
+    in-out property <string> layer-crop-bottom;
+    in-out property <string> layer-crop-left;
+
+    // ---- Preferences / capabilities -------------------------------------
+    in-out property <bool> dark: true;
+    in-out property <string> theme-label;
+    in-out property <bool> display-enumeration;
+    in-out property <bool> device-enumeration;
+    in-out property <bool> system-notifications;
+    in-out property <string> platform-name;
+    in-out property <string> window-size-label;
+
+    // ---- Panel widths (local presentation state owned by the UI adapter) --
+    in-out property <length> presentation-list-width: 204px;
+    in-out property <length> presentation-inspector-width: 286px;
+    in-out property <length> studio-left-width: 236px;
+    in-out property <length> studio-right-width: 292px;
+    in-out property <length> scene-left-width: 208px;
+    in-out property <length> scene-inspector-width: 256px;
+
+    // ---- Confirmation dialog ---------------------------------------------
+    in-out property <bool> confirm-open: false;
+    in-out property <string> confirm-title;
+    in-out property <string> confirm-message;
+    in-out property <string> confirm-accept-label: "Delete";
+    in-out property <string> confirm-action;
+    in-out property <string> confirm-target;
+
+    // ---- File transfer dialog --------------------------------------------
+    in-out property <bool> sermon-open: false;
+    in-out property <string> sermon-title;
+    in-out property <string> sermon-outline;
+
+    in-out property <bool> file-dialog-open: false;
+    in-out property <string> file-dialog-mode;
+    in-out property <string> file-dialog-target;
+    in-out property <string> file-dialog-title;
+    in-out property <string> file-dialog-message;
+    in-out property <string> file-dialog-path;
+    in-out property <string> file-dialog-status;
+    in-out property <string> file-dialog-accept-label: "Open";
+
+    // ---- Local dialog helpers -------------------------------------------
+    public function show-dialog(kind: string) {
+        dialog = kind;
+    }
+
+    public function close-dialog() {
+        dialog = "";
+    }
+
+    // Original studio shell interaction state -------------------------------
+    public function set-library-tab(tab: string) {
+        library-tab = tab;
+    }
+    public function set-center-view(mode: string) {
+        center-view-mode = mode;
+    }
+    public function set-preview-kind(kind: string) {
+        preview-kind = kind;
+    }
+    public function toggle-dock(tab: string) {
+        active-dock = active-dock == tab ? "" : tab;
+    }
+    public function set-quick-bg-scope(scope: string) {
+        quick-bg-scope = scope;
+    }
+    public function open-menu(id: string, x: length, y: length) {
+        menu-id = id;
+        menu-x = x;
+        menu-y = y;
+    }
+    public function close-menu() {
+        menu-id = "";
+    }
+    public function open-settings(tab: string) {
+        settings-tab = tab;
+        settings-open = true;
+        menu-id = "";
+    }
+    public function close-settings() {
+        settings-open = false;
+    }
+    public function open-streaming() {
+        streaming-open = true;
+        menu-id = "";
+    }
+    public function close-streaming() {
+        streaming-open = false;
+    }
+    public function open-search() {
+        search-query = "";
+        search-open = true;
+    }
+    public function close-search() {
+        search-open = false;
+    }
+    public function open-presentation-editor() {
+        presentation-editor-open = true;
+    }
+    public function close-presentation-editor() {
+        presentation-editor-open = false;
+    }
+    public function open-scene-editor() {
+        scene-editor-open = true;
+    }
+    public function close-scene-editor() {
+        scene-editor-open = false;
+    }
+    public function dismiss-notice() {
+        has_notice = false;
+        has_warning = false;
+    }
+    public function set-bible-view(view: string) {
+        bible-view = view;
+    }
+    public function show-notice(message: string, tone: string) {
+        notice_text = message;
+        notice_tone = tone;
+        has_notice = true;
+    }
+
+    // Panel resizing is local layout state. The handle reports its accumulated
+    // drag delta in logical pixels; each panel has its own safe bounds.
+    public function adjust-panel(panel: string, delta: length) {
+        if panel == "presentation-list" {
+            presentation-list-width = clamp(presentation-list-width + delta, 168px, 300px);
+        }
+        if panel == "presentation-inspector" {
+            presentation-inspector-width = clamp(presentation-inspector-width + delta, 240px, 380px);
+        }
+        if panel == "studio-left" {
+            studio-left-width = clamp(studio-left-width + delta, 200px, 340px);
+        }
+        if panel == "studio-right" {
+            studio-right-width = clamp(studio-right-width + delta, 250px, 380px);
+        }
+        if panel == "scene-left" {
+            scene-left-width = clamp(scene-left-width + delta, 190px, 320px);
+        }
+        if panel == "scene-inspector" {
+            scene-inspector-width = clamp(scene-inspector-width + delta, 240px, 380px);
+        }
+    }
+
+    // ---- Callbacks (implemented by the Rust UI adapter) -----------------
+    callback navigate(Module);
+    callback open-presentation(string);
+    callback set-theme(ThemeChoice);
+
+    callback select-presentation(string);
+    callback select-slide(string);
+    callback step-slide(int);
+    callback slide-title-edited(string);
+    callback slide-body-edited(string);
+    callback set-slide-font-size(int);
+    callback toggle-slide-bold();
+    callback toggle-slide-italic();
+    callback slide-notes-edited(string);
+    callback slide-auto-advance-edited(string);
+    callback set-slide-align(string);
+    callback set-slide-background(string);
+
+    callback select-scene(string);
+    callback select-layer(string, bool);
+    callback clear-layer-selection();
+    callback toggle-layer-visible(string, bool);
+    callback toggle-layer-locked(string, bool);
+    callback update-layer-field(string, string);
+    callback nudge-layer(string, int, int);
+    callback align-selection(string);
+    callback set-snap-enabled(bool);
+    callback add-media-layer(string);
+
+    callback set-media-folder(string);
+    callback set-media-query(string);
+    callback select-media(string);
+
+    callback select-song(string);
+    callback set-song-query(string);
+    callback select-bible-translation(string);
+    callback select-bible-book(string);
+    callback select-bible-chapter(int);
+    callback select-bible-verse(int);
+    callback select-service-item(string);
+    callback select-service(string);
+    callback open-service-manager();
+    callback close-service-manager();
+    callback save-service-details(string, string, string);
+    callback new-service();
+    callback duplicate-service();
+    callback delete-service();
+    callback load-service-template(string);
+    callback add-service-item(string);
+    callback duplicate-service-item(string);
+    callback move-service-item(string, int);
+    callback remove-service-item(string);
+    callback preview-service-item(string);
+    callback clear-service-items();
+    callback open-service-item-editor(string);
+    callback close-service-item-editor();
+    callback save-service-item();
+
+    // ---- Songs authoring and usage --------------------------------------
+    callback open-new-song();
+    callback open-edit-song(string);
+    callback close-song-editor();
+    callback save-song(string);
+    callback use-song(string, string);
+    callback request-delete-song(string);
+    callback set-presentation-query(string);
+    callback duplicate-presentation(string);
+    callback add-presentation-to-service(string);
+    callback request-delete-presentation(string);
+
+    // ---- Bible workflow --------------------------------------------------
+    callback set-bible-search(string);
+    callback set-bible-whole-chapter(bool);
+    callback set-bible-parallel-enabled(bool);
+    callback select-bible-parallel(string);
+    callback select-bible-range(int, int);
+    callback preview-bible-passage();
+    callback use-bible-passage(bool, bool);
+    callback select-bible-search-result(string, string, int, int);
+
+    // ---- Slide Settings (separate from Presentation Slides) ------------
+    callback open-slide-settings();
+    callback close-slide-settings();
+    callback set-slide-settings-scope(string);
+    callback set-slide-setting-text(string, string);
+    callback set-slide-setting-number(string, float);
+    callback set-slide-setting-flag(string, bool);
+    callback reset-slide-settings();
+    callback select-theme(string);
+
+    // ---- Generic confirmation ------------------------------------------
+    callback confirm-accept();
+    callback confirm-cancel();
+    callback request-delete-service-item(string);
+    callback request-clear-service-items();
+    callback open-file-dialog(string, string);
+    callback close-file-dialog();
+    callback submit-file-dialog();
+    callback open-sermon();
+    callback close-sermon();
+    callback save-sermon();
+
+    callback reset-preview-workspace();
+    // ---- Phase 3 content and production actions -------------------------
+    callback create-presentation();
+    callback add-slide();
+    callback duplicate-slide();
+    callback delete-slide();
+    callback edit-undo();
+    callback edit-redo();
+    callback add-text-element();
+    callback insert-image(string);
+    callback insert-video(string);
+    callback set-image-background(string);
+    callback clear-slide-background();
+    callback delete-selected-element();
+    callback copy-selection();
+    callback paste-selection();
+    callback select-all-elements();
+    callback take-preview-live();
+    callback program-next();
+    callback program-previous();
+    callback toggle-program-black();
+    callback toggle-program-clear();
+    callback restore-program-output();
+    callback set-program-transition(string);
+    callback toggle-audience-output();
+    callback toggle-stage-output();
+    callback request-snapshot();
+    callback quit-requested();
+
+    // Opaque drag-and-drop payload helpers bridged to Slint DataTransfer.
+    pure callback string-to-transfer(string) -> data-transfer;
+    pure callback transfer-to-string(data-transfer) -> string;
+    pure callback can-drop-media(data-transfer) -> bool;
+}

@@ -1,0 +1,52 @@
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+
+// Thin draggable splitter between panels. Resizing is previewed while dragging
+// and committed on release through Ui.resize-panel(panel, delta), which is
+// local layout state in the UI adapter (not core domain state).
+export component ResizeHandle inherits Rectangle {
+    in-out property <string> panel;
+
+    width: 7px;
+    background: transparent;
+
+    property <bool> dragging;
+    property <length> drag-start-x;
+    property <length> drag-delta: 0px;
+
+    bar := Rectangle {
+        x: 2px;
+        y: 0;
+        width: 3px;
+        height: 100%;
+        background: root.dragging ? Theme.preview : touch.has-hover ? Theme.border-strong : transparent;
+        border-radius: 2px;
+    }
+
+    if root.dragging : Rectangle {
+        x: 2px + root.drag-delta;
+        y: 0;
+        width: 2px;
+        height: 100%;
+        background: Theme.preview;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: ew-resize;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.dragging = true;
+                root.drag-start-x = touch.mouse-x;
+                root.drag-delta = 0px;
+            } else if event.kind == PointerEventKind.move && root.dragging && touch.pressed {
+                root.drag-delta = touch.mouse-x - root.drag-start-x;
+            } else if event.kind == PointerEventKind.up && root.dragging {
+                root.dragging = false;
+                Ui.adjust-panel(root.panel, root.drag-delta);
+                root.drag-delta = 0px;
+            }
+        }
+    }
+
+    Tooltip { text: @markdown("Drag to resize panel"); }
+}

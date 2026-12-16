@@ -1,0 +1,52 @@
+import { Theme } from "../theme.slint";
+
+// Original Radio-style switch: 32×18 pill, primary fill when checked.
+export component ToggleSwitch inherits Rectangle {
+    in-out property <bool> checked;
+    in-out property <bool> enabled: true;
+    in-out property <string> tooltip;
+    callback toggled(bool);
+
+    width: 32px;
+    height: 18px;
+    border-radius: 9px;
+    background: !root.enabled ? Theme.input : root.checked ? Theme.primary : Theme.input;
+    opacity: root.enabled ? 1.0 : 0.45;
+
+    accessible-role: checkbox;
+    accessible-label: root.tooltip != "" ? root.tooltip : (root.checked ? "On" : "Off");
+    accessible-enabled: root.enabled;
+    accessible-checked: root.checked;
+    accessible-action-default => {
+        if root.enabled {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+
+    Rectangle {
+        x: root.checked ? 15px : 2px;
+        y: 2px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: root.checked ? Theme.primary-foreground : Theme.background;
+        border-width: 1px;
+        border-color: Theme.border;
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+
+
+
+    if root.tooltip != "" : Tooltip {
+        text: @markdown("\{root.tooltip}");
+    }
+}

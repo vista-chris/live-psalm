@@ -1,0 +1,26 @@
+[package]
+name = "app-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+app-commands.workspace = true
+app-config.workspace = true
+app-events.workspace = true
+app-logging.workspace = true
+app-state.workspace = true
+content.workspace = true
+platform.workspace = true
+storage.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+app-config.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

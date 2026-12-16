@@ -1,0 +1,204 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { Card, PanelHeader } from "../components/card.slint";
+import { ActionButton } from "../components/button.slint";
+import { AppBadge } from "../components/badge.slint";
+import { ActivityRow } from "../components/activity-row.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { AppIcon } from "../components/icon.slint";
+
+// Activity / diagnostics: confirmed core events, subsystem state and local
+// data paths. Refresh requests an authoritative snapshot resynchronization.
+export component ActivityView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.window-bg;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        Rectangle {
+            height: 48px;
+            background: Theme.window-bg;
+            Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+
+                AppBadge { width: 108px; label: "CORE EVENTS"; tone: "success"; dot: true; }
+                Text { text: Ui.activity-count + " retained in this session"; color: Theme.text-muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                ActionButton { width: 126px; label: "Refresh snapshot"; icon: Icons.refresh; has-icon: true; tooltip: "Request a full state resynchronization from the core"; clicked => { Ui.request-snapshot(); } }
+                ActionButton { width: 108px; label: "Copy"; icon: Icons.duplicate; has-icon: true; enabled: false; tooltip: "Copying diagnostics is not implemented in Phase 2"; }
+            }
+        }
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+            spacing: 0px;
+
+            Rectangle {
+                horizontal-stretch: 1;
+
+                VerticalLayout {
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    padding-top: 12px;
+                    padding-bottom: 16px;
+                    spacing: 8px;
+
+                    Card {
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 4px;
+
+                            PanelHeader {
+                                title: "Core activity";
+                                subtitle: "Lifecycle, settings, workspace and failure events";
+                                meta: Ui.activity-count;
+                            }
+
+                            if !Ui.has-activity : EmptyState {
+                                vertical-stretch: 1;
+                                icon: Icons.activity;
+                                title: "No events yet";
+                                message: "Confirmed events from the Rust core will appear here.";
+                            }
+
+                            if Ui.has-activity : ScrollView {
+                                vertical-stretch: 1;
+                                width: 100%;
+
+                                VerticalLayout {
+                                    width: 100%;
+
+                                    for row in Ui.activity : ActivityRow {
+                                        time: row.time;
+                                        title: row.title;
+                                        detail: row.detail;
+                                        meta: row.meta;
+                                        tone: row.tone;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                width: 338px;
+                background: Theme.sidebar-bg;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                ScrollView {
+                    width: 100%;
+                    height: 100%;
+
+                    VerticalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        padding-top: 12px;
+                        padding-bottom: 18px;
+                        spacing: 12px;
+
+                        Card {
+                            horizontal-stretch: 1;
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 6px;
+
+                                Text { text: "Application runtime"; color: Theme.text; font-size: 12px; font-weight: 600; }
+                                Text { text: "Platform: " + Ui.platform-name; color: Theme.text-muted; font-size: 11px; wrap: word-wrap; }
+                                Text { text: "Version: " + Ui.app-version; color: Theme.text-muted; font-size: 11px; }
+                                Text { text: "Core: " + Ui.core-status; color: Theme.text-muted; font-size: 11px; }
+                                Text { text: "Storage: " + Ui.storage-summary; color: Theme.text-muted; font-size: 11px; wrap: word-wrap; }
+                                Text { text: "Config: " + Ui.config-summary; color: Theme.text-muted; font-size: 11px; wrap: word-wrap; }
+                            }
+                        }
+
+                        Text {
+                            text: "SUBSYSTEMS";
+                            color: Theme.text-faint;
+                            font-size: 10px;
+                            font-weight: 600;
+                            letter-spacing: 1.0px;
+                            height: 18px;
+                            vertical-alignment: center;
+                        }
+                        for subsystem in Ui.subsystems : Rectangle {
+                            height: 42px;
+                            border-radius: 6px;
+                            background: Theme.surface;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 8px;
+
+                                Rectangle {
+                                    width: 7px;
+                                    height: 7px;
+                                    border-radius: 4px;
+                                    background: subsystem.tone == "success" ? Theme.success : subsystem.tone == "warning" ? Theme.warning : subsystem.tone == "error" ? Theme.error : Theme.text-faint;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 0px;
+                                    horizontal-stretch: 1;
+
+                                    Text { text: subsystem.name; color: Theme.text; font-size: 11px; font-weight: 500; overflow: elide; }
+                                    Text { text: subsystem.summary; color: Theme.text-faint; font-size: 9px; overflow: elide; }
+                                }
+                                Text { text: subsystem.status; color: Theme.text-muted; font-size: 10px; vertical-alignment: center; }
+                            }
+                        }
+
+                        Text {
+                            text: "LOCAL PATHS";
+                            color: Theme.text-faint;
+                            font-size: 10px;
+                            font-weight: 600;
+                            letter-spacing: 1.0px;
+                            height: 18px;
+                            vertical-alignment: center;
+                        }
+                        Card {
+                            horizontal-stretch: 1;
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 6px;
+
+                                Text { text: "Configuration"; color: Theme.text-faint; font-size: 10px; }
+                                Text { text: Ui.config-path; color: Theme.text; font-size: 10px; wrap: word-wrap; }
+                                Text { text: "Database"; color: Theme.text-faint; font-size: 10px; }
+                                Text { text: Ui.database-path; color: Theme.text; font-size: 10px; wrap: word-wrap; }
+                                Text { text: "Logs"; color: Theme.text-faint; font-size: 10px; }
+                                Text { text: Ui.log-directory; color: Theme.text; font-size: 10px; wrap: word-wrap; }
+                                Text { text: "Application data"; color: Theme.text-faint; font-size: 10px; }
+                                Text { text: Ui.data-directory; color: Theme.text; font-size: 10px; wrap: word-wrap; }
+                            }
+                        }
+
+                        Text {
+                            text: "Event history is bounded in memory; log retention is unbounded on disk in this phase. Paths are read-only facts from the running core.";
+                            color: Theme.text-faint;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

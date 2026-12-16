@@ -1,0 +1,564 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Module } from "../types.slint";
+import { Icons } from "../icons.slint";
+import { Card, PanelHeader } from "../components/card.slint";
+import { ActionButton, FillButton } from "../components/button.slint";
+import { AppBadge } from "../components/badge.slint";
+import { AppIcon } from "../components/icon.slint";
+import { ActivityRow } from "../components/activity-row.slint";
+import { KindIcon } from "../components/kind-icon.slint";
+
+// Dashboard: real core status plus clearly-labelled preview project/catalog
+// rows. Actions navigate or submit typed commands; nothing here claims that a
+// preview engine feature is live.
+export component DashboardView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            padding-left: 24px;
+            padding-right: 24px;
+            padding-top: 20px;
+            padding-bottom: 24px;
+            spacing: 14px;
+
+            Card {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 8px;
+
+                    Text {
+                        text: "Production workspace";
+                        color: Theme.text;
+                        font-size: 17px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: "This Phase 2 interface is driven by the Rust core. Preview presentations, scenes and libraries are starter content held in memory for this session; nothing here is written to disk yet.";
+                        color: Theme.text-muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        height: 24px;
+                        spacing: 8px;
+
+                        AppBadge {
+                            width: 146px;
+                            label: "Session preview data";
+                            tone: "preview";
+                            dot: true;
+                        }
+                        AppBadge {
+                            width: 142px;
+                            label: "Live engines unavailable";
+                            tone: "neutral";
+                        }
+                        AppBadge {
+                            width: 116px;
+                            label: "Core owned state";
+                            tone: "success";
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 10px;
+
+                FillButton {
+                    horizontal-stretch: 1;
+                    label: "Open Live Studio";
+                    icon: Icons.live;
+                    has-icon: true;
+                    clicked => { Ui.navigate(Module.live-studio); }
+                }
+                FillButton {
+                    horizontal-stretch: 1;
+                    label: "Edit presentation";
+                    icon: Icons.presentations;
+                    has-icon: true;
+                    clicked => { Ui.navigate(Module.presentations); }
+                }
+                FillButton {
+                    horizontal-stretch: 1;
+                    label: "Browse media";
+                    icon: Icons.media;
+                    has-icon: true;
+                    clicked => { Ui.navigate(Module.media); }
+                }
+                FillButton {
+                    horizontal-stretch: 1;
+                    label: "Open service plan";
+                    icon: Icons.service;
+                    has-icon: true;
+                    clicked => { Ui.navigate(Module.service); }
+                }
+            }
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 14px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 14px;
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 4px;
+
+                            PanelHeader {
+                                title: "Recent presentations";
+                                subtitle: "Preview presentations from the starter workspace";
+                                meta: "Session only";
+                            }
+
+                            if Ui.recent-presentations.length == 0 : Text {
+                                text: "No preview presentations.";
+                                color: Theme.text-faint;
+                                font-size: 12px;
+                                height: 40px;
+                            }
+
+                            for presentation in Ui.recent-presentations : Rectangle {
+                                height: 58px;
+                                background: transparent;
+
+                                Rectangle {
+                                    x: 0;
+                                    y: parent.height - 1px;
+                                    width: parent.width;
+                                    height: 1px;
+                                    background: Theme.border;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 10px;
+
+                                    Rectangle {
+                                        width: 72px;
+                                        height: 40px;
+                                        border-radius: 4px;
+                                        background: presentation.accent;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+
+                                        AppIcon {
+                                            x: 28px;
+                                            y: 12px;
+                                            icon: Icons.presentations;
+                                            icon-size: 16px;
+                                            tint: #ffffffb3;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 1px;
+                                        horizontal-stretch: 1;
+
+                                        Text {
+                                            text: presentation.title;
+                                            color: Theme.text;
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: presentation.subtitle + " · " + presentation.detail;
+                                            color: Theme.text-muted;
+                                            font-size: 10px;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: presentation.meta;
+                                            color: Theme.text-faint;
+                                            font-size: 10px;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    ActionButton {
+                                        width: 60px;
+                                        label: "Open";
+                                        clicked => { Ui.open-presentation(presentation.id); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+
+                            PanelHeader {
+                                title: "Recent projects";
+                                subtitle: "Project planning records";
+                                meta: "Preview data";
+                            }
+
+                            for project in Ui.projects : Rectangle {
+                                height: 54px;
+                                background: transparent;
+
+                                VerticalLayout {
+                                    spacing: 4px;
+
+                                    HorizontalLayout {
+                                        height: 20px;
+                                        spacing: 8px;
+
+                                        Text {
+                                            text: project.name;
+                                            color: Theme.text;
+                                            font-size: 12px;
+                                            font-weight: 500;
+                                            horizontal-stretch: 1;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: project.progress-label;
+                                            color: Theme.text-faint;
+                                            font-size: 10px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    Text {
+                                        text: project.kind + " · " + project.updated;
+                                        color: Theme.text-muted;
+                                        font-size: 10px;
+                                        overflow: elide;
+                                    }
+                                    Rectangle {
+                                        height: 4px;
+                                        border-radius: 2px;
+                                        background: Theme.neutral-soft;
+
+                                        Rectangle {
+                                            width: parent.width * (project.progress / 100);
+                                            height: 4px;
+                                            border-radius: 2px;
+                                            background: project.accent;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 4px;
+
+                            PanelHeader {
+                                title: "Recent services";
+                                subtitle: "Preview run sheets";
+                                meta: "Session only";
+                            }
+
+                            for service in Ui.recent-services : Rectangle {
+                                height: 52px;
+                                background: transparent;
+
+                                Rectangle {
+                                    x: 0;
+                                    y: parent.height - 1px;
+                                    width: parent.width;
+                                    height: 1px;
+                                    background: Theme.border;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 10px;
+
+                                    Rectangle {
+                                        width: 32px;
+                                        height: 32px;
+                                        border-radius: 7px;
+                                        background: service.accent;
+
+                                        KindIcon {
+                                            x: 8px;
+                                            y: 8px;
+                                            kind: "service";
+                                            icon-size: 16px;
+                                            tint: #ffffffcc;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 1px;
+                                        horizontal-stretch: 1;
+
+                                        Text {
+                                            text: service.title;
+                                            color: Theme.text;
+                                            font-size: 12px;
+                                            font-weight: 500;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: service.subtitle;
+                                            color: Theme.text-muted;
+                                            font-size: 10px;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: service.meta;
+                                            color: Theme.text-faint;
+                                            font-size: 10px;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    ActionButton {
+                                        width: 60px;
+                                        label: "Open";
+                                        clicked => {
+                                            Ui.select-service-item(service.id);
+                                            Ui.navigate(Module.service);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 14px;
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+
+                            HorizontalLayout {
+                                spacing: 10px;
+
+                                Rectangle {
+                                    width: 34px;
+                                    height: 34px;
+                                    border-radius: 8px;
+                                    background: Theme.success-soft;
+
+                                    AppIcon {
+                                        x: 9px;
+                                        y: 9px;
+                                        icon: Icons.activity;
+                                        icon-size: 16px;
+                                        tint: Theme.success;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 1px;
+                                    horizontal-stretch: 1;
+
+                                    Text {
+                                        text: Ui.dashboard-status-label;
+                                        color: Theme.text;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: Ui.dashboard-status-detail;
+                                        color: Theme.text-muted;
+                                        font-size: 11px;
+                                        overflow: elide;
+                                    }
+                                }
+                                ActionButton {
+                                    width: 92px;
+                                    label: "Activity";
+                                    icon: Icons.activity;
+                                    has-icon: true;
+                                    clicked => { Ui.navigate(Module.activity); }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 1px;
+                                background: Theme.border;
+                            }
+
+                            for subsystem in Ui.subsystems : Rectangle {
+                                height: 30px;
+                                background: transparent;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    Rectangle {
+                                        width: 7px;
+                                        height: 7px;
+                                        border-radius: 4px;
+                                        background: subsystem.tone == "success" ? Theme.success : subsystem.tone == "warning" ? Theme.warning : subsystem.tone == "error" ? Theme.error : Theme.text-faint;
+                                    }
+                                    Text {
+                                        text: subsystem.name;
+                                        color: Theme.text;
+                                        font-size: 11px;
+                                        font-weight: 500;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: subsystem.status;
+                                        color: subsystem.tone == "success" ? Theme.success : subsystem.tone == "warning" ? Theme.warning : subsystem.tone == "error" ? Theme.error : Theme.text-muted;
+                                        font-size: 10px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+
+                            PanelHeader {
+                                title: "Media shortcuts";
+                                subtitle: "Jump to a library folder";
+                            }
+
+                            FlexboxLayout {
+                                flex-wrap: wrap;
+                                spacing-horizontal: 8px;
+                                spacing-vertical: 8px;
+
+                                for folder in Ui.media-folders : ActionButton {
+                                    width: 164px;
+                                    label: folder.label + " (" + folder.count-label + ")";
+                                    icon: Icons.folder;
+                                    has-icon: true;
+                                    clicked => {
+                                        Ui.set-media-folder(folder.id);
+                                        Ui.navigate(Module.media);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 6px;
+
+                            PanelHeader {
+                                title: "Connected devices";
+                                subtitle: "Platform capability status";
+                            }
+
+                            for connection in Ui.connections : Rectangle {
+                                height: 44px;
+                                background: transparent;
+
+                                HorizontalLayout {
+                                    spacing: 9px;
+
+                                    Rectangle {
+                                        y: 13px;
+                                        width: 7px;
+                                        height: 7px;
+                                        border-radius: 4px;
+                                        background: connection.tone == "success" ? Theme.success : connection.tone == "warning" ? Theme.warning : connection.tone == "error" ? Theme.error : Theme.text-faint;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 1px;
+                                        horizontal-stretch: 1;
+
+                                        Text {
+                                            text: connection.label;
+                                            color: Theme.text;
+                                            font-size: 11px;
+                                            font-weight: 500;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: connection.detail;
+                                            color: Theme.text-faint;
+                                            font-size: 10px;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    Text {
+                                        text: connection.value;
+                                        color: Theme.text-muted;
+                                        font-size: 10px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 2px;
+
+                            PanelHeader {
+                                title: "Recent activity";
+                                subtitle: "Confirmed core events from this session";
+                            }
+
+                            if !Ui.has-activity : Text {
+                                text: "No core events have arrived yet.";
+                                color: Theme.text-faint;
+                                font-size: 11px;
+                                height: 40px;
+                            }
+
+                            for row in Ui.recent-activity : ActivityRow {
+                                time: row.time;
+                                title: row.title;
+                                detail: row.detail;
+                                meta: row.meta;
+                                tone: row.tone;
+                            }
+
+                            Rectangle {
+                                height: 6px;
+                                background: transparent;
+                            }
+                            ActionButton {
+                                width: 128px;
+                                label: "View activity";
+                                icon: Icons.activity;
+                                has-icon: true;
+                                clicked => { Ui.navigate(Module.activity); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

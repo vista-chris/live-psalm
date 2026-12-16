@@ -1,0 +1,134 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { Card, PanelHeader } from "../components/card.slint";
+import { ActionButton } from "../components/button.slint";
+import { AppBadge } from "../components/badge.slint";
+import { Banner } from "../components/banner.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { InfoRow } from "../components/info-row.slint";
+import { SelectField } from "../components/select-field.slint";
+
+// Audio settings interface. Device enumeration and the audio engine are absent
+// in Phase 2; no device names, levels or routing are simulated.
+export component AudioView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.window-bg;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        Rectangle {
+            height: 48px;
+            background: Theme.window-bg;
+            Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+
+                AppBadge { width: 80px; label: "OFFLINE"; tone: "neutral"; dot: true; }
+                Text { text: "No audio engine or device is connected."; color: Theme.text-muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                ActionButton { width: 128px; label: "Rescan devices"; icon: Icons.refresh; has-icon: true; enabled: false; tooltip: "Device enumeration is not implemented in Phase 2"; }
+                ActionButton { width: 112px; label: "Open mixer"; icon: Icons.sliders; has-icon: true; enabled: false; tooltip: "The standalone mixer arrives with the audio engine (Phase 3)"; }
+            }
+        }
+
+        ScrollView {
+            width: 100%;
+            height: 100%;
+
+            VerticalLayout {
+                padding-left: 22px;
+                padding-right: 22px;
+                padding-top: 16px;
+                padding-bottom: 22px;
+                spacing: 12px;
+
+                Banner {
+                    message: "Audio device selection, capture, metering, monitoring and routing are interface-only in Phase 2. No audio device is opened and no level is live.";
+                    tone: "info";
+                }
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 12px;
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+
+                            PanelHeader { title: "Output devices"; subtitle: "Speakers, monitors and virtual outputs"; meta: "None"; }
+                            EmptyState {
+                                state-height: 180px;
+                                icon: Icons.volume;
+                                title: "No output devices listed";
+                                message: "Audio device enumeration is unavailable in this build.";
+                            }
+                            SelectField { label: "Output device"; options: ["No output devices discovered"]; index: 0; enabled: false; }
+                        }
+                    }
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+
+                            PanelHeader { title: "Input devices"; subtitle: "Interfaces, microphones and line inputs"; meta: "None"; }
+                            EmptyState {
+                                state-height: 180px;
+                                icon: Icons.mic;
+                                title: "No input devices listed";
+                                message: "Audio device enumeration is unavailable in this build.";
+                            }
+                            SelectField { label: "Input device"; options: ["No input devices discovered"]; index: 0; enabled: false; }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 12px;
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 2px;
+
+                            PanelHeader { title: "Capability and status"; subtitle: "Reported by the platform adapter"; }
+                            InfoRow { label: "Device enumeration"; value: Ui.device-enumeration ? "Available" : "Unavailable"; }
+                            InfoRow { label: "Audio engine"; value: "Not implemented"; }
+                            InfoRow { label: "Sample rate"; value: "Not configured"; }
+                            InfoRow { label: "Buffer size"; value: "Not configured"; }
+                            InfoRow { label: "Platform"; value: Ui.platform-name; }
+                        }
+                    }
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+
+                            PanelHeader { title: "Monitoring"; subtitle: "Meters and routing"; }
+                            EmptyState {
+                                state-height: 132px;
+                                icon: Icons.sliders;
+                                title: "No metering available";
+                                message: "Level meters will appear when the audio engine is connected.";
+                            }
+                            ActionButton { width: 100%; label: "Open Live Studio audio controls"; icon: Icons.live; has-icon: true; enabled: false; tooltip: "Preview audio controls live in Live Studio; the engine is not connected"; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

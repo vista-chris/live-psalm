@@ -1,0 +1,71 @@
+import { Theme } from "../theme.slint";
+
+export component ActivityRow inherits Rectangle {
+    in-out property <string> time;
+    in-out property <string> title;
+    in-out property <string> detail;
+    in-out property <string> meta;
+    in-out property <string> tone: "neutral";
+
+    height: 62px;
+    background: transparent;
+
+    Rectangle {
+        x: 0;
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border;
+    }
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding-left: 2px;
+        padding-right: 2px;
+        spacing: 11px;
+
+        Text {
+            text: root.time;
+            color: Theme.text-faint;
+            font-size: 11px;
+            width: 62px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Rectangle {
+            width: 7px;
+            height: 7px;
+            border-radius: 4px;
+            background: root.tone == "success" ? Theme.success : root.tone == "error" ? Theme.error : root.tone == "warning" ? Theme.warning : Theme.info;
+        }
+
+        VerticalLayout {
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 1px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 12px;
+                font-weight: 500;
+                overflow: elide;
+            }
+            Text {
+                text: root.detail;
+                color: Theme.text-muted;
+                font-size: 11px;
+                overflow: elide;
+            }
+            Text {
+                text: root.meta;
+                color: Theme.text-faint;
+                font-size: 10px;
+                overflow: elide;
+                letter-spacing: 0.2px;
+            }
+        }
+    }
+}

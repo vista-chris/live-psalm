@@ -1,0 +1,345 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { Card, PanelHeader } from "../components/card.slint";
+import { ActionButton, FillButton } from "../components/button.slint";
+import { AppBadge } from "../components/badge.slint";
+import { Banner } from "../components/banner.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { TextField } from "../components/text-field.slint";
+import { InfoRow } from "../components/info-row.slint";
+import { MediaCard } from "../components/media-card.slint";
+import { AppIcon } from "../components/icon.slint";
+import { KindIcon } from "../components/kind-icon.slint";
+
+// Media library. Folder navigation and search are core commands; previews are
+// native Slint geometry and metadata comes from the workspace snapshot. Import
+// and file-management operations are visibly disabled until a media backend
+// exists, while drag/add-to-scene are real interactions with the scene model.
+export component MediaView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.window-bg;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // Contextual toolbar ------------------------------------------------
+        Rectangle {
+            height: 48px;
+            background: Theme.window-bg;
+
+            Rectangle {
+                x: 0;
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: Theme.border;
+            }
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+
+                Rectangle {
+                    width: 300px;
+
+                    TextField {
+                        text <=> Ui.media-query;
+                        placeholder: "Search name, kind, tags or details";
+                        edited(value) => { Ui.set-media-query(value); }
+                    }
+                }
+
+                Text {
+                    text: Ui.media-count-label;
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                ActionButton {
+                    width: 92px;
+                    label: "Import";
+                    icon: Icons.upload;
+                    has-icon: true;
+                    enabled: false;
+                    tooltip: "Media import is not implemented in Phase 2";
+                }
+                ActionButton {
+                    width: 92px;
+                    label: "Refresh";
+                    icon: Icons.refresh;
+                    has-icon: true;
+                    enabled: false;
+                    tooltip: "Media scanning is not implemented in Phase 2";
+                }
+            }
+        }
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+            spacing: 0px;
+
+            // Folder navigation ---------------------------------------------
+            Rectangle {
+                width: 196px;
+                background: Theme.sidebar-bg;
+
+                VerticalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 6px;
+
+                    Text {
+                        text: "FOLDERS";
+                        color: Theme.text-faint;
+                        font-size: 10px;
+                        font-weight: 600;
+                        letter-spacing: 1.0px;
+                        height: 22px;
+                        vertical-alignment: center;
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        width: 100%;
+
+                        VerticalLayout {
+                            width: 100%;
+                            spacing: 2px;
+
+                            for folder in Ui.media-folders : ActionButton {
+                                width: 100%;
+                                label: folder.label + "  ·  " + folder.count-label;
+                                icon: Icons.folder;
+                                has-icon: true;
+                                selected: folder.active;
+                                clicked => { Ui.set-media-folder(folder.id); }
+                            }
+                        }
+                    }
+
+                    Banner {
+                        message: "Starter library preview. Imports and file operations are not connected in Phase 2.";
+                        tone: "info";
+                    }
+                }
+            }
+
+            // Asset grid -----------------------------------------------------
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.window-bg;
+
+                VerticalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        height: 24px;
+                        spacing: 8px;
+
+                        Text {
+                            text: "Media library";
+                            color: Theme.text;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: "Drag a thumbnail onto a Scene Editor canvas, or use its context menu to add it to the selected scene.";
+                            color: Theme.text-faint;
+                            font-size: 10px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        width: 100%;
+
+                        VerticalLayout {
+                            width: 100%;
+                            spacing: 10px;
+
+                            if Ui.media-items.length == 0 : EmptyState {
+                                state-height: 260px;
+                                icon: Icons.media;
+                                title: "No media matches";
+                                message: "Try another folder or clear the search query. The starter library contains 12 preview assets.";
+                            }
+
+                            FlexboxLayout {
+                                flex-wrap: wrap;
+                                spacing-horizontal: 12px;
+                                spacing-vertical: 12px;
+
+                                for item in Ui.media-items : MediaCard {
+                                    item: item;
+                                    clicked => { Ui.select-media(item.id); }
+                                    add-to-scene => { Ui.add-media-layer("media:" + item.id); }
+                                    import-requested => { Ui.show-dialog("reset"); }
+                                    reset-requested => { Ui.show-dialog("reset"); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Preview / metadata panel --------------------------------------
+            Rectangle {
+                width: 276px;
+                background: Theme.sidebar-bg;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                ScrollView {
+                    width: 100%;
+                    height: 100%;
+
+                    VerticalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 10px;
+                        padding-bottom: 14px;
+                        spacing: 10px;
+
+                        PanelHeader {
+                            title: "Asset details";
+                            subtitle: "Preview and metadata";
+                        }
+
+                        if !Ui.media-has-selection : EmptyState {
+                            state-height: 180px;
+                            icon: Icons.media;
+                            title: "No asset selected";
+                            message: "Choose an asset to inspect its preview and metadata.";
+                        }
+
+                        if Ui.media-has-selection : VerticalLayout {
+                            spacing: 8px;
+
+                            Rectangle {
+                                height: 132px;
+                                border-radius: 8px;
+                                background: Ui.media-selected-color-b;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                clip: true;
+
+                                Rectangle {
+                                    x: 0;
+                                    y: 0;
+                                    width: 100%;
+                                    height: 60%;
+                                    background: Ui.media-selected-color-a;
+                                    opacity: 0.72;
+                                }
+                                KindIcon {
+                                    x: 12px;
+                                    y: 12px;
+                                    kind: Ui.media-selected-kind == "Image" ? "image" : Ui.media-selected-kind == "Video" ? "video" : Ui.media-selected-kind == "Audio" ? "audio" : Ui.media-selected-kind == "PDF" ? "pdf" : "logo";
+                                    icon-size: 18px;
+                                    tint: #f1f3f5;
+                                }
+                                AppBadge {
+                                    x: parent.width - 78px;
+                                    y: 10px;
+                                    width: 66px;
+                                    label: Ui.media-selected-kind;
+                                    tone: "neutral";
+                                }
+                            }
+
+                            Text {
+                                text: Ui.media-selected-name;
+                                color: Theme.text;
+                                font-size: 14px;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                            }
+
+                            for row in Ui.media-detail-rows : InfoRow {
+                                label: row.label;
+                                value: row.value;
+                            }
+
+                            Text {
+                                text: "Tags";
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                font-weight: 500;
+                                height: 14px;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: Ui.media-selected-tags;
+                                color: Theme.text;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+
+                            Text {
+                                text: "File management";
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                font-weight: 500;
+                                height: 14px;
+                                vertical-alignment: center;
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                FillButton {
+                                    horizontal-stretch: 1;
+                                    label: "Rename";
+                                    icon: Icons.text;
+                                    has-icon: true;
+                                    enabled: false;
+                                    tooltip: "File management is not implemented in Phase 2";
+                                }
+                                FillButton {
+                                    horizontal-stretch: 1;
+                                    label: "Delete";
+                                    icon: Icons.trash;
+                                    has-icon: true;
+                                    enabled: false;
+                                    tooltip: "File management is not implemented in Phase 2";
+                                }
+                            }
+                            ActionButton {
+                                width: 100%;
+                                label: "Add to current scene";
+                                icon: Icons.plus;
+                                has-icon: true;
+                                enabled: Ui.media-selected-kind != "Audio" && Ui.media-selected-kind != "PDF";
+                                tooltip: Ui.media-selected-kind == "Audio" || Ui.media-selected-kind == "PDF" ? "Audio and PDF assets are not visual scene layers" : "Adds the selected asset to the scene selected in Live Studio / Scene Editor";
+                                clicked => { Ui.add-media-layer("media:" + Ui.media-selected-id); }
+                            }
+                            Banner {
+                                message: "Import, rename, delete and image decode are not available. Preview geometry and metadata are preview-only.";
+                                tone: "info";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

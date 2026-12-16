@@ -1,0 +1,67 @@
+// Live Psalms design tokens, restored from the original application's
+// src/index.css and tailwind.config.js (graphite surfaces, hairline borders,
+// one light-ink interactive emphasis, and colour reserved for program state).
+import "assets/fonts/Inter-Variable.ttf";
+
+export global Theme {
+    in-out property <bool> dark: true;
+
+    // Original semantic tokens -------------------------------------------------
+    out property <color> background: dark ? #0e0e10 : #f8f8f6;
+    out property <color> foreground: dark ? #e4e4e7 : #1c1c21;
+    out property <color> card: dark ? #151517 : #ffffff;
+    out property <color> popover: dark ? #18181b : #ffffff;
+    out property <color> primary: dark ? #efeff1 : #212127;
+    out property <color> primary-foreground: dark ? #131316 : #ffffff;
+    out property <color> secondary: dark ? #202022 : #f1f0ee;
+    out property <color> secondary-foreground: dark ? #dfdfe2 : #2a2a32;
+    out property <color> muted: dark ? #1f1f21 : #f2f1f0;
+    out property <color> muted-foreground: dark ? #8f8f99 : #666670;
+    out property <color> accent: dark ? #27272a : #edebe9;
+    out property <color> accent-foreground: dark ? #efeff1 : #212127;
+    out property <color> destructive: dark ? #be2d2d : #ba2c2c;
+    out property <color> live: dark ? #d53434 : #be2d2d;
+    out property <color> preview: dark ? #628abc : #3b669b;
+    out property <color> success: dark ? #4a9673 : #317254;
+    out property <color> warning: dark ? #cf9530 : #a5651d;
+    out property <color> border: dark ? #27272a : #dfdfe2;
+    out property <color> input: dark ? #2c2c30 : #d4d4d9;
+    out property <color> ring: dark ? #6f6f7b : #858593;
+
+    // Original radius scale: rounded-sm 2px, rounded-md 4px, rounded-lg 6px.
+    out property <length> radius-sm: 2px;
+    out property <length> radius-md: 4px;
+    out property <length> radius-lg: 6px;
+
+    // Compatibility names used by shared components ---------------------------
+    out property <color> window-bg: background;
+    out property <color> sidebar-bg: card;
+    out property <color> surface: card;
+    out property <color> surface-raised: popover;
+    out property <color> border-strong: input;
+    out property <color> text: foreground;
+    out property <color> text-muted: muted-foreground;
+    out property <color> text-faint: dark ? #73737d : #7c7c85;
+    out property <color> ink: primary;
+    out property <color> ink-contrast: primary-foreground;
+    out property <color> nav-active: accent;
+    out property <color> nav-hover: dark ? #1c1c1f : #e4e2df;
+
+    out property <color> success-soft: rgba(74, 150, 115, 0.15);
+    out property <color> warning-soft: rgba(207, 149, 48, 0.15);
+    out property <color> error: destructive;
+    out property <color> error-soft: rgba(190, 45, 45, 0.15);
+    out property <color> info: preview;
+    out property <color> info-soft: rgba(98, 138, 188, 0.15);
+    out property <color> neutral-soft: secondary;
+    out property <color> live-soft: rgba(213, 52, 52, 0.15);
+    out property <color> preview-soft: rgba(98, 138, 188, 0.15);
+    out property <color> field-bg: dark ? #111113 : #f9f9f8;
+    out property <color> field-border: input;
+    out property <color> disabled-bg: muted;
+    out property <color> focus-ring: ring;
+    out property <color> stage-bg: #000000;
+    out property <color> grid-line: border;
+    out property <color> scrim: rgba(0, 0, 0, 0.60);
+    out property <length> control-height: 32px;
+}

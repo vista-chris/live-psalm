@@ -1,0 +1,47 @@
+import { Theme } from "../theme.slint";
+
+// Multi-line text area for slide bodies and notes.
+export component TextAreaField inherits Rectangle {
+    in-out property <string> text;
+    in-out property <string> placeholder;
+    in-out property <bool> enabled: true;
+    in-out property <bool> read-only: false;
+    in-out property <bool> invalid: false;
+    in-out property <length> area-height: 104px;
+    in-out property <int> field-font-size: 12;
+
+    callback edited(string);
+
+    height: root.area-height;
+    background: root.enabled ? Theme.field-bg : Theme.neutral-soft;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.focus-ring : (root.invalid ? Theme.error : Theme.field-border);
+    border-radius: 6px;
+
+    if root.text == "" && root.placeholder != "" : Text {
+        x: 10px;
+        y: 8px;
+        width: parent.width - 20px;
+        height: 40px;
+        text: root.placeholder;
+        color: Theme.text-faint;
+        font-size: root.field-font-size * 1px;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+
+    input := TextInput {
+        x: 9px;
+        y: 8px;
+        width: parent.width - 18px;
+        height: parent.height - 16px;
+        text <=> root.text;
+        font-size: root.field-font-size * 1px;
+        color: root.enabled ? Theme.text : Theme.text-faint;
+        selection-background-color: Theme.focus-ring;
+        single-line: false;
+        wrap: word-wrap;
+        read-only: !root.enabled || root.read-only;
+        edited => { root.edited(input.text); }
+    }
+}

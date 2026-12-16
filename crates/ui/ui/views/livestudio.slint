@@ -1,0 +1,479 @@
+import { ScrollView, Slider } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Module } from "../types.slint";
+import { Icons } from "../icons.slint";
+import { Card, PanelHeader } from "../components/card.slint";
+import { ActionButton, FillButton } from "../components/button.slint";
+import { AppBadge } from "../components/badge.slint";
+import { Banner } from "../components/banner.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { SceneCard } from "../components/scene-card.slint";
+import { SceneStage } from "../components/scene-stage.slint";
+import { ResizeHandle } from "../components/resize-handle.slint";
+import { SelectField } from "../components/select-field.slint";
+import { AppIcon } from "../components/icon.slint";
+
+// Live Studio. Preview shows the core-owned selected scene schematically.
+// Program, transitions, audio, recording and streaming are deliberately
+// offline: no production engine exists yet, so no live indicator or success
+// state is fabricated. Scene selection and panel layout are real interactions.
+export component LiveStudioView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.window-bg;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // Production toolbar -------------------------------------------------
+        Rectangle {
+            height: 48px;
+            background: Theme.window-bg;
+
+            Rectangle {
+                x: 0;
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: Theme.border;
+            }
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 6px;
+
+                AppBadge {
+                    width: 84px;
+                    label: "OFFLINE";
+                    tone: "neutral";
+                    dot: true;
+                }
+                Text {
+                    width: 92px;
+                    text: "Output mode";
+                    color: Theme.text-faint;
+                    font-size: 10px;
+                    vertical-alignment: center;
+                }
+
+                Rectangle {
+                    width: 1px;
+                    height: 20px;
+                    background: Theme.border;
+                }
+
+                ActionButton {
+                    width: 94px;
+                    label: "Take";
+                    icon: Icons.arrow-right;
+                    has-icon: true;
+                    enabled: false;
+                    tooltip: "Preview → Program switching needs the production engine (Phase 3)";
+                }
+                ActionButton {
+                    width: 92px;
+                    label: "Go Live";
+                    icon: Icons.live;
+                    has-icon: true;
+                    enabled: false;
+                    tooltip: "Live output is not implemented in Phase 2";
+                }
+                ActionButton {
+                    width: 92px;
+                    label: "Record";
+                    icon: Icons.record;
+                    has-icon: true;
+                    enabled: false;
+                    tooltip: "Recording is not implemented in Phase 2";
+                }
+                ActionButton {
+                    width: 92px;
+                    label: "Stream";
+                    icon: Icons.streaming;
+                    has-icon: true;
+                    enabled: false;
+                    tooltip: "Streaming is not implemented in Phase 2";
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                ActionButton {
+                    width: 128px;
+                    label: "Scene Editor";
+                    icon: Icons.scenes;
+                    has-icon: true;
+                    clicked => { Ui.navigate(Module.scene-editor); }
+                }
+            }
+        }
+
+        // Resizable three-panel workspace -----------------------------------
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+            spacing: 0px;
+
+            // Scene collection ----------------------------------------------
+            Rectangle {
+                width: Ui.studio-left-width;
+                background: Theme.sidebar-bg;
+
+                VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 8px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        height: 24px;
+                        spacing: 6px;
+
+                        Text {
+                            text: "SCENES";
+                            color: Theme.text-faint;
+                            font-size: 10px;
+                            font-weight: 600;
+                            letter-spacing: 1.0px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: Ui.scene-meta;
+                            color: Theme.text-faint;
+                            font-size: 10px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    SelectField {
+                        label: "";
+                        options: Ui.scene-options;
+                        index: Ui.scene-index;
+                        selected(index) => { Ui.select-scene(Ui.scene-ids[index]); }
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        width: 100%;
+
+                        VerticalLayout {
+                            width: 100%;
+                            spacing: 6px;
+
+                            for scene in Ui.scenes : SceneCard {
+                                scene: scene;
+                                clicked => { Ui.select-scene(scene.id); }
+                                reset-requested => { Ui.show-dialog("reset"); }
+                            }
+                        }
+                    }
+
+                    ActionButton {
+                        width: 100%;
+                        label: "Add scene";
+                        icon: Icons.plus;
+                        has-icon: true;
+                        enabled: false;
+                        tooltip: "Scene creation arrives with the production engine (Phase 3)";
+                    }
+                }
+            }
+
+            ResizeHandle {
+                panel: "studio-left";
+            }
+
+            // Preview + Program monitors ------------------------------------
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.window-bg;
+
+                VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 10px;
+
+                    Card {
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+
+                        VerticalLayout {
+                            spacing: 0px;
+
+                            Rectangle {
+                                height: 32px;
+                                background: Theme.surface-raised;
+
+                                Rectangle {
+                                    x: 0;
+                                    y: parent.height - 1px;
+                                    width: parent.width;
+                                    height: 1px;
+                                    background: Theme.border;
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 8px;
+
+                                    AppBadge {
+                                        width: 74px;
+                                        label: "PREVIEW";
+                                        tone: "preview";
+                                        dot: true;
+                                    }
+                                    Text {
+                                        text: Ui.scene-name;
+                                        color: Theme.text;
+                                        font-size: 11px;
+                                        font-weight: 500;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: "Schematic · no engine output";
+                                        color: Theme.text-faint;
+                                        font-size: 10px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            SceneStage {
+                                horizontal-stretch: 1;
+                                vertical-stretch: 1;
+                                layers: Ui.stage-layers;
+                                stage-background: Ui.scene-background;
+                                interactive: false;
+                            }
+                        }
+                    }
+
+                    Card {
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+
+                        VerticalLayout {
+                            spacing: 0px;
+
+                            Rectangle {
+                                height: 32px;
+                                background: Theme.surface-raised;
+
+                                Rectangle {
+                                    x: 0;
+                                    y: parent.height - 1px;
+                                    width: parent.width;
+                                    height: 1px;
+                                    background: Theme.border;
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 8px;
+
+                                    AppBadge {
+                                        width: 84px;
+                                        label: "PROGRAM";
+                                        tone: "neutral";
+                                        dot: true;
+                                    }
+                                    Text {
+                                        text: "Program output";
+                                        color: Theme.text;
+                                        font-size: 11px;
+                                        font-weight: 500;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: "Not connected";
+                                        color: Theme.text-faint;
+                                        font-size: 10px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                vertical-stretch: 1;
+                                background: Theme.stage-bg;
+
+                                EmptyState {
+                                    width: 100%;
+                                    height: 100%;
+                                    icon: Icons.monitor;
+                                    title: "Program output is offline";
+                                    message: "Preview → Program switching, transitions and output routing are not implemented in Phase 2. No live signal is being produced.";
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            ResizeHandle {
+                panel: "studio-right";
+            }
+
+            // Production controls -------------------------------------------
+            Rectangle {
+                width: Ui.studio-right-width;
+                background: Theme.sidebar-bg;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                ScrollView {
+                    width: 100%;
+                    height: 100%;
+
+                    VerticalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 10px;
+                        padding-bottom: 14px;
+                        spacing: 10px;
+
+                        PanelHeader {
+                            title: "Production controls";
+                            subtitle: "Scene, transition, audio and output";
+                        }
+
+                        Banner {
+                            height: 62px;
+                            message: "Production engine unavailable in Phase 2. Preview stays schematic and every live/output control below is intentionally disabled.";
+                            tone: "info";
+                        }
+
+                        // Transition ------------------------------------------
+                        PanelHeader {
+                            title: "Transition";
+                            subtitle: "Preview to Program";
+                        }
+                        SelectField {
+                            label: "";
+                            options: ["Cut (not connected)", "Dissolve (not connected)", "Fade (not connected)"];
+                            index: 0;
+                            enabled: false;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+
+                            FillButton {
+                                horizontal-stretch: 1;
+                                label: "Take";
+                                icon: Icons.arrow-right;
+                                has-icon: true;
+                                enabled: false;
+                            }
+                            FillButton {
+                                horizontal-stretch: 1;
+                                label: "Auto";
+                                icon: Icons.play;
+                                has-icon: true;
+                                enabled: false;
+                            }
+                            FillButton {
+                                horizontal-stretch: 1;
+                                label: "Stop";
+                                icon: Icons.stop;
+                                has-icon: true;
+                                enabled: false;
+                            }
+                        }
+
+                        // Audio mixer -----------------------------------------
+                        PanelHeader {
+                            title: "Audio mixer";
+                            subtitle: "Meters and routing";
+                            meta: "Offline";
+                        }
+                        for channel in ["Master", "Mic 1", "Media", "Program"] : VerticalLayout {
+                            spacing: 2px;
+
+                            HorizontalLayout {
+                                height: 18px;
+                                spacing: 6px;
+
+                                Text {
+                                    text: channel;
+                                    color: Theme.text-muted;
+                                    font-size: 10px;
+                                    font-weight: channel == "Master" ? 600 : 400;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                Text {
+                                    text: channel == "Master" ? "−6.0 dB" : "−∞ dB";
+                                    color: Theme.text-faint;
+                                    font-size: 9px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            Slider {
+                                enabled: false;
+                                value: channel == "Master" ? 0.7 : 0.0;
+                            }
+                        }
+                        Text {
+                            text: "Audio engine is not connected. Faders are disabled sample controls, not live mixer state.";
+                            color: Theme.text-faint;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+
+                        // Outputs ---------------------------------------------
+                        PanelHeader {
+                            title: "Outputs";
+                            subtitle: "Displays and recording";
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+
+                            FillButton {
+                                horizontal-stretch: 1;
+                                label: "Displays";
+                                icon: Icons.displays;
+                                has-icon: true;
+                                enabled: false;
+                            }
+                            FillButton {
+                                horizontal-stretch: 1;
+                                label: "Record";
+                                icon: Icons.record;
+                                has-icon: true;
+                                enabled: false;
+                            }
+                        }
+                        ActionButton {
+                            width: 100%;
+                            label: "Start streaming";
+                            icon: Icons.broadcast;
+                            has-icon: true;
+                            enabled: false;
+                            tooltip: "Streaming integration is not implemented in Phase 2";
+                        }
+                        Text {
+                            text: "No recording or stream is active. Output and encoder controls become available with the production engine.";
+                            color: Theme.text-faint;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

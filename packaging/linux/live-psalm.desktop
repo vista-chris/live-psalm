@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Live Psalm
+GenericName=Worship Presentation
+Comment=Native worship presentations, songs, Bible, service planning and live output
+Exec=live-psalm
+TryExec=live-psalm
+Icon=live-psalm
+Terminal=false
+Categories=Graphics;
+StartupNotify=true
+StartupWMClass=live-psalm

@@ -1,0 +1,45 @@
+import { Theme } from "../theme.slint";
+
+// A four-bar waveform in a quiet rounded tile. Drawn with native rectangles so
+// no icon font or image dependency is required.
+export component BrandMark inherits Rectangle {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: Theme.surface-raised;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    Rectangle {
+        x: 9px;
+        y: 12px;
+        width: 3px;
+        height: 12px;
+        border-radius: 2px;
+        background: Theme.text-muted;
+    }
+    Rectangle {
+        x: 14px;
+        y: 8px;
+        width: 3px;
+        height: 20px;
+        border-radius: 2px;
+        background: Theme.text;
+    }
+    Rectangle {
+        x: 19px;
+        y: 10px;
+        width: 3px;
+        height: 16px;
+        border-radius: 2px;
+        background: Theme.text;
+    }
+    Rectangle {
+        x: 24px;
+        y: 13px;
+        width: 3px;
+        height: 10px;
+        border-radius: 2px;
+        background: Theme.text-muted;
+    }
+}

@@ -1,0 +1,91 @@
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { MediaCardRow } from "../types.slint";
+import { KindIcon } from "kind-icon.slint";
+
+// Compact draggable media tile used inside the Scene Editor's media shelf so
+// that the drag source and the stage drop target are visible at the same time.
+export component MediaShelfItem inherits Rectangle {
+    in-out property <MediaCardRow> item;
+
+    callback selected();
+    callback add-requested();
+    callback reset-requested();
+
+    height: 62px;
+    width: 112px;
+    border-radius: 6px;
+    background: touch.has-hover ? Theme.nav-hover : Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.selected(); }
+    }
+
+    VerticalLayout {
+        padding: 4px;
+        spacing: 3px;
+
+        Rectangle {
+            height: 36px;
+            border-radius: 4px;
+            background: root.item.color-b;
+            clip: true;
+
+            Rectangle {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 58%;
+                background: root.item.color-a;
+                opacity: 0.75;
+            }
+
+            KindIcon {
+                x: 5px;
+                y: 5px;
+                kind: root.item.kind-label == "Image" ? "image" : root.item.kind-label == "Video" ? "video" : root.item.kind-label == "Audio" ? "audio" : root.item.kind-label == "PDF" ? "pdf" : "logo";
+                icon-size: 13px;
+                tint: #f1f3f5;
+            }
+
+            DragArea {
+                allow-copy: true;
+                data: Ui.string-to-transfer("media:" + root.item.id);
+            }
+        }
+
+        Text {
+            text: root.item.name;
+            color: Theme.text-muted;
+            font-size: 9px;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    Tooltip { text: @markdown("Drag onto the canvas to add this asset as a layer"); }
+
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "Select asset";
+                enabled: true;
+                activated => { root.selected(); }
+            }
+            MenuItem {
+                title: "Add to current scene";
+                enabled: root.item.kind-label != "Audio" && root.item.kind-label != "PDF";
+                activated => { root.add-requested(); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Reset preview workspace…";
+                enabled: true;
+                activated => { root.reset-requested(); }
+            }
+        }
+    }
+}

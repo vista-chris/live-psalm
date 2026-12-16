@@ -1,0 +1,195 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { Card } from "../components/card.slint";
+import { ActionButton } from "../components/button.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { TextField } from "../components/text-field.slint";
+import { ListRow } from "../components/list-row.slint";
+import { AppBadge } from "../components/badge.slint";
+import { Banner } from "../components/banner.slint";
+
+// Song library: selection and search are core commands; the lyric preview is
+// starter content and no song database/projection engine is implied.
+export component SongsView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.window-bg;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        Rectangle {
+            height: 48px;
+            background: Theme.window-bg;
+
+            Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+
+                Rectangle {
+                    width: 300px;
+                    TextField {
+                        text <=> Ui.song-query;
+                        placeholder: "Search title, author, tag or lyric";
+                        edited(value) => { Ui.set-song-query(value); }
+                    }
+                }
+                Text {
+                    text: Ui.song-count-label;
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                ActionButton { width: 96px; label: "New song"; icon: Icons.plus; has-icon: true; enabled: false; tooltip: "Song creation is not implemented in Phase 2"; }
+                ActionButton { width: 96px; label: "Import"; icon: Icons.upload; has-icon: true; enabled: false; tooltip: "Song import is not implemented in Phase 2"; }
+            }
+        }
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+            spacing: 0px;
+
+            Rectangle {
+                width: 326px;
+                background: Theme.sidebar-bg;
+
+                VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 8px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 6px;
+
+                    Text {
+                        text: "SONGS";
+                        color: Theme.text-faint;
+                        font-size: 10px;
+                        font-weight: 600;
+                        letter-spacing: 1.0px;
+                        height: 22px;
+                        vertical-alignment: center;
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        width: 100%;
+
+                        VerticalLayout {
+                            width: 100%;
+                            spacing: 2px;
+
+                            if Ui.song-rows.length == 0 : EmptyState {
+                                state-height: 200px;
+                                icon: Icons.songs;
+                                title: "No songs match";
+                                message: "Try a different title, author, tag or lyric search.";
+                            }
+
+                            for song in Ui.song-rows : ListRow {
+                                title: song.title;
+                                detail: song.author;
+                                meta: song.key;
+                                active: song.selected;
+                                has-icon: true;
+                                icon: Icons.songs;
+                                clicked => { Ui.select-song(song.id); }
+                            }
+                        }
+                    }
+
+                    Banner {
+                        message: "Starter song library. New songs and imports are not connected in Phase 2.";
+                        tone: "info";
+                    }
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.window-bg;
+
+                if !Ui.song-has-selection : EmptyState {
+                    width: 100%;
+                    height: 100%;
+                    icon: Icons.songs;
+                    title: "Select a song";
+                    message: "Choose a song from the library to read its lyric sections.";
+                }
+
+                if Ui.song-has-selection : ScrollView {
+                    width: 100%;
+                    height: 100%;
+
+                    VerticalLayout {
+                        padding-left: 22px;
+                        padding-right: 22px;
+                        padding-top: 16px;
+                        padding-bottom: 22px;
+                        spacing: 12px;
+
+                        HorizontalLayout {
+                            spacing: 10px;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text { text: Ui.song-title; color: Theme.text; font-size: 20px; font-weight: 600; wrap: word-wrap; }
+                                Text { text: Ui.song-author; color: Theme.text-muted; font-size: 12px; overflow: elide; }
+                            }
+                            AppBadge { width: 136px; label: Ui.song-meta; tone: "neutral"; }
+                        }
+
+                        Text {
+                            text: Ui.song-tags;
+                            color: Theme.text-faint;
+                            font-size: 11px;
+                        }
+
+                        for section in Ui.song-sections : Card {
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 6px;
+
+                                Text {
+                                    text: section.label;
+                                    color: Theme.preview;
+                                    font-size: 10px;
+                                    font-weight: 600;
+                                    letter-spacing: 0.8px;
+                                }
+                                Text {
+                                    text: section.lyrics;
+                                    color: Theme.text;
+                                    font-size: 14px;
+                                    wrap: word-wrap;
+                                    line-height-factor: 1.35;
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            ActionButton { width: 160px; label: "Send to service"; icon: Icons.service; has-icon: true; enabled: false; tooltip: "Linking songs into the run sheet is not implemented in Phase 2"; }
+                            ActionButton { width: 142px; label: "Open in Live"; icon: Icons.live; has-icon: true; enabled: false; tooltip: "Live lyric projection is not implemented in Phase 2"; }
+                        }
+                        Text {
+                            text: "Song text is from the public-domain starter corpus. Usage reporting, transposition and projection are future engine work.";
+                            color: Theme.text-faint;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

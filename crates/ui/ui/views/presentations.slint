@@ -1,0 +1,521 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { Card, PanelHeader } from "../components/card.slint";
+import { ActionButton, FillButton } from "../components/button.slint";
+import { SegmentedControl } from "../components/segmented-control.slint";
+import { TextField } from "../components/text-field.slint";
+import { TextAreaField } from "../components/text-area-field.slint";
+import { SelectField } from "../components/select-field.slint";
+import { Banner } from "../components/banner.slint";
+import { SlideThumbnail } from "../components/slide-thumbnail.slint";
+import { ResizeHandle } from "../components/resize-handle.slint";
+import { AppIcon } from "../components/icon.slint";
+
+// Presentation editor: core-owned slide list, native text/style controls,
+// background selector and a schematic 16:9 stage. The engine that renders and
+// exports slides is not part of Phase 2; save/export/image controls are shown
+// disabled with explanations rather than pretending to succeed.
+export component PresentationsView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.window-bg;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // Contextual toolbar ------------------------------------------------
+        Rectangle {
+            height: 48px;
+            background: Theme.window-bg;
+
+            Rectangle {
+                x: 0;
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: Theme.border;
+            }
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                padding-left: 16px;
+                padding-right: 14px;
+                spacing: 5px;
+
+                ActionButton {
+                    icon-only: true;
+                    has-icon: true;
+                    icon: Icons.chevron-left;
+                    enabled: Ui.has-previous-slide;
+                    tooltip: "Previous slide (Page Up)";
+                    clicked => { Ui.step-slide(-1); }
+                }
+                ActionButton {
+                    icon-only: true;
+                    has-icon: true;
+                    icon: Icons.chevron-right;
+                    enabled: Ui.has-next-slide;
+                    tooltip: "Next slide (Page Down)";
+                    clicked => { Ui.step-slide(1); }
+                }
+
+                Text {
+                    width: 104px;
+                    text: Ui.slide-number-label;
+                    color: Theme.text;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                Rectangle {
+                    width: 1px;
+                    height: 20px;
+                    background: Theme.border;
+                }
+
+                ActionButton {
+                    icon-only: true;
+                    has-icon: true;
+                    icon: Icons.bold;
+                    selected: Ui.slide-bold;
+                    enabled: Ui.has-slide;
+                    tooltip: "Bold";
+                    clicked => { Ui.toggle-slide-bold(); }
+                }
+                ActionButton {
+                    icon-only: true;
+                    has-icon: true;
+                    icon: Icons.italic;
+                    selected: Ui.slide-italic;
+                    enabled: Ui.has-slide;
+                    tooltip: "Italic";
+                    clicked => { Ui.toggle-slide-italic(); }
+                }
+                ActionButton {
+                    icon-only: true;
+                    has-icon: true;
+                    icon: Icons.align-left;
+                    selected: Ui.slide-align == "left";
+                    enabled: Ui.has-slide;
+                    tooltip: "Align left";
+                    clicked => { Ui.set-slide-align("left"); }
+                }
+                ActionButton {
+                    icon-only: true;
+                    has-icon: true;
+                    icon: Icons.align-center;
+                    selected: Ui.slide-align == "center";
+                    enabled: Ui.has-slide;
+                    tooltip: "Align centre";
+                    clicked => { Ui.set-slide-align("center"); }
+                }
+                ActionButton {
+                    icon-only: true;
+                    has-icon: true;
+                    icon: Icons.align-right;
+                    selected: Ui.slide-align == "right";
+                    enabled: Ui.has-slide;
+                    tooltip: "Align right";
+                    clicked => { Ui.set-slide-align("right"); }
+                }
+
+                Rectangle {
+                    width: 1px;
+                    height: 20px;
+                    background: Theme.border;
+                }
+
+                ActionButton {
+                    width: 26px;
+                    label: "−";
+                    enabled: Ui.has-slide && Ui.slide-font-size > 16;
+                    tooltip: "Smaller text";
+                    clicked => { Ui.set-slide-font-size(Ui.slide-font-size - 4); }
+                }
+                Text {
+                    width: 58px;
+                    text: Ui.slide-font-size-label;
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                ActionButton {
+                    width: 26px;
+                    label: "+";
+                    enabled: Ui.has-slide && Ui.slide-font-size < 140;
+                    tooltip: "Larger text";
+                    clicked => { Ui.set-slide-font-size(Ui.slide-font-size + 4); }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                ActionButton {
+                    width: 76px;
+                    label: "Save";
+                    icon: Icons.save;
+                    has-icon: true;
+                    enabled: false;
+                    tooltip: "Persistence arrives with the presentation engine (Phase 3)";
+                }
+                ActionButton {
+                    width: 58px;
+                    label: "Live";
+                    icon: Icons.live;
+                    has-icon: true;
+                    enabled: false;
+                    tooltip: "Preview to live output arrives with the production engine (Phase 3)";
+                }
+            }
+        }
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 0px;
+
+            // Slide list ----------------------------------------------------
+            Rectangle {
+                width: Ui.presentation-list-width;
+                background: Theme.sidebar-bg;
+
+                VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 8px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        height: 24px;
+                        spacing: 6px;
+
+                        Text {
+                            text: "SLIDES";
+                            color: Theme.text-faint;
+                            font-size: 10px;
+                            font-weight: 600;
+                            letter-spacing: 1.0px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: Ui.slide-number-label;
+                            color: Theme.text-faint;
+                            font-size: 10px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        width: 100%;
+
+                        VerticalLayout {
+                            width: 100%;
+                            spacing: 2px;
+
+                            for slide in Ui.slides : SlideThumbnail {
+                                slide: slide;
+                                clicked => { Ui.select-slide(slide.id); }
+                                reset-requested => { Ui.show-dialog("reset"); }
+                            }
+                        }
+                    }
+
+                    ActionButton {
+                        width: 100%;
+                        label: "Add slide";
+                        icon: Icons.plus;
+                        has-icon: true;
+                        enabled: false;
+                        tooltip: "A full slide document engine arrives in Phase 3";
+                    }
+                }
+            }
+
+            ResizeHandle {
+                panel: "presentation-list";
+            }
+
+            // Editor + inspector -------------------------------------------
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 0px;
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: Theme.window-bg;
+
+                    VerticalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        padding-top: 14px;
+                        padding-bottom: 14px;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            height: 22px;
+                            spacing: 8px;
+
+                            Text {
+                                text: Ui.presentation-title;
+                                color: Theme.text;
+                                font-size: 12px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: Ui.presentation-meta;
+                                color: Theme.text-faint;
+                                font-size: 10px;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Rectangle {
+                            vertical-stretch: 1;
+                            background: Theme.stage-bg;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            border-radius: 8px;
+                            clip: true;
+
+                            Rectangle {
+                                x: 16px;
+                                y: 16px;
+                                width: 128px;
+                                height: 20px;
+                                border-radius: 4px;
+                                background: #0d1116aa;
+
+                                Text {
+                                    text: "Schematic preview";
+                                    color: rgba(255, 255, 255, 0.7);
+                                    font-size: 9px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            slide-stage := Rectangle {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                width: min(parent.width - 36px, (parent.height - 36px) * 16 / 9);
+                                height: self.width * 9 / 16;
+                                background: Ui.slide-stage-background;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                clip: true;
+
+                                VerticalLayout {
+                                    padding-left: 36px;
+                                    padding-right: 36px;
+                                    padding-top: 26px;
+                                    padding-bottom: 26px;
+                                    spacing: 12px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: Ui.slide-title-editor;
+                                        color: Ui.slide-stage-foreground;
+                                        font-size: max(11px, slide-stage.height * (Ui.slide-font-size / 1080));
+                                        font-weight: Ui.slide-bold ? 700 : 400;
+                                        font-italic: Ui.slide-italic;
+                                        horizontal-alignment: Ui.slide-align == "left" ? left : Ui.slide-align == "right" ? right : center;
+                                        wrap: word-wrap;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: Ui.slide-body-editor;
+                                        color: Ui.slide-stage-foreground;
+                                        font-size: max(9px, slide-stage.height * (Ui.slide-font-size / 1080) * 0.62);
+                                        font-italic: Ui.slide-italic;
+                                        horizontal-alignment: Ui.slide-align == "left" ? left : Ui.slide-align == "right" ? right : center;
+                                        wrap: word-wrap;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            height: 18px;
+                            spacing: 6px;
+
+                            AppIcon { icon: Icons.info; icon-size: 13px; tint: Theme.text-faint; }
+                            Text {
+                                text: "Preview data only. Slide edits are applied in memory and are not written to the presentation file.";
+                                color: Theme.text-faint;
+                                font-size: 10px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+
+                ResizeHandle {
+                    panel: "presentation-inspector";
+                }
+
+                Rectangle {
+                    width: Ui.presentation-inspector-width;
+                    background: Theme.sidebar-bg;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    ScrollView {
+                        width: 100%;
+                        height: 100%;
+
+                        VerticalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            padding-top: 12px;
+                            padding-bottom: 16px;
+                            spacing: 10px;
+
+                            PanelHeader {
+                                title: "Slide properties";
+                                subtitle: "Text, typography and background";
+                            }
+
+                            SelectField {
+                                label: "Presentation";
+                                options: Ui.presentation-options;
+                                index: Ui.presentation-index;
+                                selected(index) => { Ui.select-presentation(Ui.presentation-ids[index]); }
+                            }
+
+                            Text {
+                                text: "Title";
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                font-weight: 500;
+                                height: 14px;
+                                vertical-alignment: center;
+                            }
+                            TextField {
+                                text <=> Ui.slide-title-editor;
+                                placeholder: "Slide title";
+                                enabled: Ui.has-slide;
+                                edited(value) => { Ui.slide-title-edited(value); }
+                            }
+
+                            Text {
+                                text: "Body";
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                font-weight: 500;
+                                height: 14px;
+                                vertical-alignment: center;
+                            }
+                            TextAreaField {
+                                text <=> Ui.slide-body-editor;
+                                placeholder: "Slide body text";
+                                enabled: Ui.has-slide;
+                                area-height: 108px;
+                                edited(value) => { Ui.slide-body-edited(value); }
+                            }
+
+                            Text {
+                                text: "Background";
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                font-weight: 500;
+                                height: 14px;
+                                vertical-alignment: center;
+                            }
+                            SegmentedControl {
+                                options: ["Midnight", "Slate", "Paper", "Forest"];
+                                index: Ui.slide-background-index;
+                                enabled: Ui.has-slide;
+                                selected(index) => {
+                                    Ui.set-slide-background(index == 0 ? "midnight" : index == 1 ? "slate" : index == 2 ? "paper" : "forest");
+                                }
+                            }
+
+                            Text {
+                                text: "Media";
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                font-weight: 500;
+                                height: 14px;
+                                vertical-alignment: center;
+                            }
+                            Banner {
+                                message: "Image/video backgrounds and media bindings are not connected to an engine in this preview.";
+                                tone: "info";
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+
+                                FillButton {
+                                    horizontal-stretch: 1;
+                                    label: "Background image";
+                                    icon: Icons.image;
+                                    has-icon: true;
+                                    enabled: false;
+                                    tooltip: "Unavailable until the presentation engine exists";
+                                }
+                                FillButton {
+                                    horizontal-stretch: 1;
+                                    label: "Media";
+                                    icon: Icons.film;
+                                    has-icon: true;
+                                    enabled: false;
+                                    tooltip: "Unavailable until the presentation engine exists";
+                                }
+                            }
+
+                            SelectField {
+                                label: "Transition";
+                                options: ["None (preview only)"];
+                                index: 0;
+                                enabled: false;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+
+                                FillButton {
+                                    horizontal-stretch: 1;
+                                    label: "Undo";
+                                    icon: Icons.undo;
+                                    has-icon: true;
+                                    enabled: false;
+                                    tooltip: "Undo history is not implemented yet";
+                                }
+                                FillButton {
+                                    horizontal-stretch: 1;
+                                    label: "Redo";
+                                    icon: Icons.redo;
+                                    has-icon: true;
+                                    enabled: false;
+                                    tooltip: "Undo history is not implemented yet";
+                                }
+                            }
+
+                            Text {
+                                text: "Slide properties are edited through typed core commands. Grouping, transitions, image backgrounds and document persistence remain Phase 3 work.";
+                                color: Theme.text-faint;
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

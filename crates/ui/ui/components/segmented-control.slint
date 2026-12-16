@@ -1,0 +1,57 @@
+import { Theme } from "../theme.slint";
+
+// Original segmented control: 28px shell with 2px radius and 24px inner height.
+export component SegmentedControl inherits Rectangle {
+    in-out property <[string]> options;
+    in-out property <int> index: 0;
+    in-out property <bool> enabled: true;
+    callback selected(int);
+
+    height: 28px;
+    background: Theme.background;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-md;
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding: 2px;
+        spacing: 2px;
+
+        for option[option-index] in root.options : Rectangle {
+            horizontal-stretch: 1;
+            border-radius: Theme.radius-sm;
+            background: option-index == root.index ? Theme.accent : segment-ta.has-hover && root.enabled ? Theme.accent : transparent;
+            opacity: root.enabled ? 1.0 : 0.45;
+
+            accessible-role: button;
+            accessible-label: option;
+            accessible-enabled: root.enabled;
+            accessible-action-default => {
+                if root.enabled {
+                    root.selected(option-index);
+                }
+            }
+
+            segment-ta := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: pointer;
+                clicked => {
+                    root.selected(option-index);
+                }
+            }
+
+
+
+            Text {
+                text: option;
+                color: option-index == root.index ? Theme.accent-foreground : Theme.muted-foreground;
+                font-size: 11px;
+                font-weight: 500;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}

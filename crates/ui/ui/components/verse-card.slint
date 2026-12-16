@@ -1,0 +1,70 @@
+import { Theme } from "../theme.slint";
+import { BibleVerseRow } from "../types.slint";
+
+// Selectable scripture verse card. Keyboard-focusable and announces its
+// reference; selection is a core command, not local-only state.
+export component VerseCard inherits Rectangle {
+    in-out property <BibleVerseRow> verse;
+
+    callback clicked();
+
+    height: root.verse.text == "" ? 44px : 68px;
+    border-radius: 7px;
+    background: root.verse.active ? Theme.nav-active : touch.has-hover ? Theme.nav-hover : Theme.surface;
+    border-width: 1px;
+    border-color: root.verse.active ? Theme.preview : Theme.border;
+
+    accessible-role: button;
+    accessible-label: root.verse.number-label + " " + root.verse.text;
+    accessible-action-default => { root.clicked(); }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { focus-scope.focus(); root.clicked(); }
+    }
+
+    focus-scope := FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(event) => {
+            if !event.repeat && (event.text == Key.Space || event.text == Key.Return) {
+                root.clicked();
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+    }
+
+    if focus-scope.has-focus : Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: 7px;
+        border-width: 1px;
+        border-color: Theme.focus-ring;
+    }
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+
+        Text {
+            width: 26px;
+            text: root.verse.number-label;
+            color: root.verse.active ? Theme.preview : Theme.text-faint;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.verse.text;
+            color: Theme.text;
+            font-size: 12px;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+}

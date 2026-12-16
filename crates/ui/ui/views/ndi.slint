@@ -1,0 +1,94 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { Card, PanelHeader } from "../components/card.slint";
+import { ActionButton } from "../components/button.slint";
+import { AppBadge } from "../components/badge.slint";
+import { Banner } from "../components/banner.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { InfoRow } from "../components/info-row.slint";
+
+// NDI settings interface. The native NDI runtime is not linked in Phase 2, so
+// source discovery and receive/send settings are honest unavailable states.
+export component NdiView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.window-bg;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        Rectangle {
+            height: 48px;
+            background: Theme.window-bg;
+            Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+
+                AppBadge { width: 120px; label: "NOT CONNECTED"; tone: "warning"; dot: true; }
+                Text { text: "NDI runtime is not linked."; color: Theme.text-muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                ActionButton { width: 128px; label: "Discover sources"; icon: Icons.refresh; has-icon: true; enabled: false; tooltip: "NDI discovery is not implemented in Phase 2"; }
+                ActionButton { width: 106px; label: "Add source"; icon: Icons.plus; has-icon: true; enabled: false; tooltip: "NDI integration is not implemented in Phase 2"; }
+            }
+        }
+
+        ScrollView {
+            width: 100%;
+            height: 100%;
+
+            VerticalLayout {
+                padding-left: 22px;
+                padding-right: 22px;
+                padding-top: 16px;
+                padding-bottom: 22px;
+                spacing: 12px;
+
+                Banner {
+                    message: "NDI discovery, receive and send are interface-only in Phase 2. No runtime is linked, no network discovery is performed and no NDI socket is opened.";
+                    tone: "info";
+                }
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 12px;
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+
+                            PanelHeader { title: "NDI sources"; subtitle: "Discovered network sources"; meta: "None"; }
+                            EmptyState {
+                                state-height: 210px;
+                                icon: Icons.ndi;
+                                title: "No sources discovered";
+                                message: "NDI discovery is unavailable in Phase 2. The list is empty rather than showing simulated sources.";
+                            }
+                            ActionButton { width: 100%; label: "Scan network"; icon: Icons.refresh; has-icon: true; enabled: false; tooltip: "NDI discovery is not implemented in Phase 2"; }
+                        }
+                    }
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 2px;
+
+                            PanelHeader { title: "NDI capability"; subtitle: "Runtime status"; }
+                            InfoRow { label: "NDI runtime"; value: "Not linked"; }
+                            InfoRow { label: "Discovery"; value: "Unavailable"; }
+                            InfoRow { label: "Sources"; value: "None"; }
+                            InfoRow { label: "Send / receive"; value: "Not implemented"; }
+                            InfoRow { label: "Platform"; value: Ui.platform-name; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

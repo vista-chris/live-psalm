@@ -1,0 +1,161 @@
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { LsButton } from "ui-button.slint";
+import { SelectField } from "select-field.slint";
+
+component VerticalRule inherits Rectangle {
+    width: 1px;
+    height: 24px;
+    background: Theme.border;
+}
+
+component MiniTextButton inherits Rectangle {
+    in-out property <string> label;
+    callback clicked();
+    height: 24px;
+    border-radius: Theme.radius-sm;
+    background: touch.has-hover ? Theme.accent : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding-left: 5px;
+        padding-right: 5px;
+        Text { text: root.label; color: Theme.muted-foreground; font-size: 10px; font-weight: 500; vertical-alignment: center; }
+    }
+}
+
+// Restored original 56px production footer: stream transport and telemetry on
+// the left, centered transition, then countdown/timer and screen overrides.
+export component BottomBar inherits Rectangle {
+    width: 100%;
+    height: 56px;
+    background: Theme.card;
+
+    property <int> timer-remaining: 0;
+    property <bool> timer-running: false;
+
+    Timer {
+        interval: 1s;
+        running: root.timer-running;
+        triggered => {
+            if root.timer-remaining > 0 {
+                root.timer-remaining -= 1;
+            }
+            if root.timer-remaining <= 0 {
+                root.timer-running = false;
+            }
+        }
+    }
+
+
+    Rectangle { x: 0; y: 0; width: parent.width; height: 1px; background: Theme.border; }
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        vertical-stretch: 1;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        // Left: stream transport + telemetry ---------------------------------
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            alignment: start;
+
+            LsButton {
+                label: "Start stream";
+                variant: "live";
+                size: "sm";
+                enabled: false;
+                tooltip: "Streaming transport is outside Phase 3.5";
+            }
+            VerticalRule { }
+            Rectangle {
+                height: 28px;
+                border-width: 1px;
+                border-color: Theme.border;
+                border-radius: Theme.radius-md;
+                background: Theme.field-bg;
+
+                accessible-role: button;
+                accessible-label: "Broadcast status. Open streaming setup.";
+                accessible-action-default => { Ui.open-streaming(); }
+
+                TouchArea { mouse-cursor: pointer; clicked => { Ui.open-streaming(); } }
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 6px;
+                    alignment: center;
+                    Rectangle { width: 6px; height: 6px; border-radius: 3px; background: rgba(143, 143, 153, 0.4); }
+                    Text { text: "Offline"; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; }
+                }
+            }
+        }
+
+        // Center: transition ------------------------------------------------
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: center;
+            if root.width >= 1280px : Text { text: "Program transition"; color: Theme.muted-foreground; font-size: 11px; font-weight: 500; vertical-alignment: center; }
+            Rectangle {
+                width: 132px;
+                SelectField {
+                    width: 100%;
+                    label: "";
+                    options: ["Slide default", "Fade", "Cut", "Push left"];
+                    index: Ui.program-transition-index;
+                    selected(index) => { Ui.set-program-transition(index == 0 ? "default" : index == 1 ? "fade" : index == 2 ? "none" : "slide_left"); }
+                }
+            }
+        }
+
+        // Right: timer + screen overrides -----------------------------------
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            Rectangle { horizontal-stretch: 1; }
+
+            Rectangle {
+                height: 36px;
+                border-width: 1px;
+                border-color: Theme.border;
+                border-radius: Theme.radius-md;
+                background: Theme.field-bg;
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    padding-left: 8px;
+                    padding-right: 4px;
+                    spacing: 5px;
+                    alignment: center;
+                    Text { text: "↓"; color: Theme.muted-foreground; font-size: 10px; font-weight: 500; vertical-alignment: center; }
+                    Text { text: root.timer-remaining + " s"; color: Theme.foreground; font-size: 15px; font-weight: 500; vertical-alignment: center; }
+                    if root.width >= 1280px : MiniTextButton { label: "1m"; clicked => { root.timer-remaining = 60; root.timer-running = true; } }
+                    if root.width >= 1280px : MiniTextButton { label: "5m"; clicked => { root.timer-remaining = 300; root.timer-running = true; } }
+                    if root.width >= 1280px : MiniTextButton { label: "10m"; clicked => { root.timer-remaining = 600; root.timer-running = true; } }
+                    MiniTextButton { label: root.timer-running ? "Pause" : "Start"; clicked => { root.timer-running = !root.timer-running; } }
+                    MiniTextButton { label: "Reset"; clicked => { root.timer-running = false; root.timer-remaining = 0; } }
+                }
+            }
+
+            VerticalRule { }
+
+            if root.width >= 1280px : Rectangle {
+                width: 40px;
+                height: 18px;
+                background: transparent;
+                Text { text: "Screen"; color: Theme.muted-foreground; font-size: 11px; font-weight: 500; width: 100%; height: 100%; vertical-alignment: center; }
+            }
+            LsButton { label: "Black"; size: "xs"; variant: Ui.program-black ? "live" : "ghost"; tooltip: "Toggle black output"; clicked => { Ui.toggle-program-black(); } }
+            LsButton { label: "Clear"; size: "xs"; variant: Ui.program-cleared ? "live" : "ghost"; tooltip: "Toggle cleared output"; clicked => { Ui.toggle-program-clear(); } }
+            LsButton { label: "Restore"; size: "xs"; variant: "ghost"; tooltip: "Restore normal Program output"; clicked => { Ui.restore-program-output(); } }
+        }
+    }
+}

@@ -1,0 +1,43 @@
+import { Theme } from "../theme.slint";
+
+// Compact status/count label. Callers set width where exact sizing matters.
+export component AppBadge inherits Rectangle {
+    in-out property <string> label;
+    in-out property <string> tone: "neutral";
+    in-out property <bool> dot: false;
+
+    height: 22px;
+    width: 70px;
+    border-radius: 11px;
+    border-width: 1px;
+    border-color: root.tone == "success" ? Theme.success : root.tone == "warning" ? Theme.warning : root.tone == "error" ? Theme.error : root.tone == "preview" ? Theme.preview : root.tone == "live" ? Theme.live : root.tone == "info" ? Theme.info : Theme.border;
+    background: root.tone == "success" ? Theme.success-soft : root.tone == "warning" ? Theme.warning-soft : root.tone == "error" ? Theme.error-soft : root.tone == "preview" ? Theme.preview-soft : root.tone == "live" ? Theme.live-soft : root.tone == "info" ? Theme.info-soft : Theme.neutral-soft;
+
+    accessible-role: text;
+    accessible-label: root.label;
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 5px;
+        alignment: center;
+
+        if root.dot : Rectangle {
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: root.tone == "success" ? Theme.success : root.tone == "warning" ? Theme.warning : root.tone == "error" ? Theme.error : root.tone == "preview" ? Theme.preview : root.tone == "live" ? Theme.live : root.tone == "info" ? Theme.info : Theme.text-faint;
+        }
+        Text {
+            text: root.label;
+            color: root.tone == "success" ? Theme.success : root.tone == "warning" ? Theme.warning : root.tone == "error" ? Theme.error : root.tone == "preview" ? Theme.preview : root.tone == "live" ? Theme.live : root.tone == "info" ? Theme.info : Theme.text-muted;
+            font-size: 11px;
+            font-weight: 500;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+}

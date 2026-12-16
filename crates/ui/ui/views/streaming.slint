@@ -1,0 +1,150 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { Card, PanelHeader } from "../components/card.slint";
+import { ActionButton } from "../components/button.slint";
+import { AppBadge } from "../components/badge.slint";
+import { Banner } from "../components/banner.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { InfoRow } from "../components/info-row.slint";
+import { SelectField } from "../components/select-field.slint";
+import { TextField } from "../components/text-field.slint";
+
+// Streaming settings interface. Encoder/session implementation is absent, so
+// controls are visible, disabled and explained; no "live" state is invented.
+export component StreamingView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.window-bg;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        Rectangle {
+            height: 48px;
+            background: Theme.window-bg;
+            Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+
+                AppBadge { width: 80px; label: "OFFLINE"; tone: "neutral"; dot: true; }
+                Text { text: "No stream session is configured or running."; color: Theme.text-muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                ActionButton { width: 112px; label: "Start stream"; icon: Icons.broadcast; has-icon: true; enabled: false; tooltip: "Streaming is not implemented in Phase 2"; }
+                ActionButton { width: 100px; label: "Stop"; icon: Icons.stop; has-icon: true; enabled: false; tooltip: "No stream is running"; }
+            }
+        }
+
+        ScrollView {
+            width: 100%;
+            height: 100%;
+
+            VerticalLayout {
+                padding-left: 22px;
+                padding-right: 22px;
+                padding-top: 16px;
+                padding-bottom: 22px;
+                spacing: 12px;
+
+                Banner {
+                    message: "Streaming is a set of interface placeholders in Phase 2. No encoder, RTMP/RTMPS client or destination service is connected.";
+                    tone: "info";
+                }
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 12px;
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+
+                            PanelHeader { title: "Destinations"; subtitle: "Configured stream targets"; }
+                            EmptyState {
+                                state-height: 170px;
+                                icon: Icons.streaming;
+                                title: "No destinations configured";
+                                message: "Destination setup is not implemented in this build.";
+                            }
+
+                            ActionButton { width: 100%; label: "Add destination"; icon: Icons.plus; has-icon: true; enabled: false; tooltip: "Streaming integration is not implemented in Phase 2"; }
+                        }
+                    }
+
+                    Card {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 2px;
+
+                            PanelHeader { title: "Stream capability"; subtitle: "Engine and network status"; }
+                            InfoRow { label: "Stream engine"; value: "Not implemented"; }
+                            InfoRow { label: "Encoder"; value: "Not configured"; }
+                            InfoRow { label: "Active session"; value: "None"; }
+                            InfoRow { label: "Recording"; value: "Not implemented"; }
+                            InfoRow { label: "Platform"; value: Ui.platform-name; }
+                        }
+                    }
+                }
+
+                Card {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+
+                        PanelHeader { title: "Encoding settings"; subtitle: "Placeholder controls for the future encoder"; meta: "Disabled"; }
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 10px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                SelectField { label: "Video codec"; options: ["Not configured"]; index: 0; enabled: false; }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                SelectField { label: "Audio codec"; options: ["Not configured"]; index: 0; enabled: false; }
+                            }
+                        }
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 10px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                SelectField { label: "Resolution"; options: ["Not configured"]; index: 0; enabled: false; }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                SelectField { label: "Frame rate"; options: ["Not configured"]; index: 0; enabled: false; }
+                            }
+                        }
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 10px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                SelectField { label: "Video bitrate"; options: ["Not configured"]; index: 0; enabled: false; }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                TextField { text: ""; placeholder: "Stream key — not configured"; enabled: false; }
+                            }
+                        }
+
+                        Text {
+                            text: "These fields are disabled because there is no encoder backend. A future stream setup will use the application core for persistence and secure storage.";
+                            color: Theme.text-faint;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

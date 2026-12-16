@@ -1,0 +1,15 @@
+import { Icons } from "../icons.slint";
+import { Theme } from "../theme.slint";
+
+// Renders one monochrome icon from the shared asset set with a theme tint.
+export component AppIcon inherits Image {
+    in-out property <image> icon;
+    in-out property <length> icon-size: 16px;
+    in-out property <color> tint: Theme.text-muted;
+
+    width: root.icon-size;
+    height: root.icon-size;
+    source: root.icon;
+    colorize: root.tint;
+    accessible-role: none;
+}

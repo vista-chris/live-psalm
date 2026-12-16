@@ -1,0 +1,648 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Module } from "../types.slint";
+import { Icons } from "../icons.slint";
+import { Card, PanelHeader } from "../components/card.slint";
+import { ActionButton, FillButton } from "../components/button.slint";
+import { AppBadge } from "../components/badge.slint";
+import { Banner } from "../components/banner.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { SelectField } from "../components/select-field.slint";
+import { ToggleSwitch } from "../components/toggle-switch.slint";
+import { TextField } from "../components/text-field.slint";
+import { LayerRowItem } from "../components/layer-row.slint";
+import { MediaShelfItem } from "../components/media-shelf-item.slint";
+import { SceneStage } from "../components/scene-stage.slint";
+import { ResizeHandle } from "../components/resize-handle.slint";
+import { AppIcon } from "../components/icon.slint";
+
+// Scene Editor: a native schematic stage driven by the same core scene
+// document as Live Studio. Coordinates are the future GPU engine's scene space
+// (1920×1080). Selection, multi-selection, nudging, snapping, alignment,
+// visibility, locking and typed numeric properties are real core commands.
+export component SceneEditorView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.window-bg;
+
+    // When true the surrounding native "Edit scene" dialog supplies the
+    // header, source row and footer, and this component renders only the
+    // original 208px Layers / stage / 256px Properties body.
+    in-out property <bool> embedded: false;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // Contextual scene toolbar -------------------------------------------
+        if !root.embedded : Rectangle {
+            height: 48px;
+            background: Theme.window-bg;
+
+            Rectangle {
+                x: 0;
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: Theme.border;
+            }
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 6px;
+
+                Rectangle {
+                    width: 196px;
+
+                    SelectField {
+                        label: "";
+                        options: Ui.scene-options;
+                        index: Ui.scene-index;
+                        selected(index) => { Ui.select-scene(Ui.scene-ids[index]); }
+                    }
+                }
+
+                Text {
+                    width: 74px;
+                    text: Ui.scene-meta;
+                    color: Theme.text-faint;
+                    font-size: 10px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                Rectangle {
+                    width: 1px;
+                    height: 20px;
+                    background: Theme.border;
+                }
+
+                ActionButton {
+                    icon-only: true;
+                    has-icon: true;
+                    icon: Icons.align-left;
+                    enabled: Ui.has-selection && !(Ui.has-single-layer && Ui.selected-layer-locked);
+                    tooltip: "Align left";
+                    clicked => { Ui.align-selection("left"); }
+                }
+                ActionButton {
+                    icon-only: true;
+                    has-icon: true;
+                    icon: Icons.align-center;
+                    enabled: Ui.has-selection && !(Ui.has-single-layer && Ui.selected-layer-locked);
+                    tooltip: "Align centre";
+                    clicked => { Ui.align-selection("center"); }
+                }
+                ActionButton {
+                    icon-only: true;
+                    has-icon: true;
+                    icon: Icons.align-right;
+                    enabled: Ui.has-selection && !(Ui.has-single-layer && Ui.selected-layer-locked);
+                    tooltip: "Align right";
+                    clicked => { Ui.align-selection("right"); }
+                }
+                ActionButton {
+                    icon-only: true;
+                    has-icon: true;
+                    icon: Icons.align-top;
+                    enabled: Ui.has-selection && !(Ui.has-single-layer && Ui.selected-layer-locked);
+                    tooltip: "Align top";
+                    clicked => { Ui.align-selection("top"); }
+                }
+                ActionButton {
+                    icon-only: true;
+                    has-icon: true;
+                    icon: Icons.align-middle;
+                    enabled: Ui.has-selection && !(Ui.has-single-layer && Ui.selected-layer-locked);
+                    tooltip: "Align middle";
+                    clicked => { Ui.align-selection("middle"); }
+                }
+                ActionButton {
+                    icon-only: true;
+                    has-icon: true;
+                    icon: Icons.align-bottom;
+                    enabled: Ui.has-selection && !(Ui.has-single-layer && Ui.selected-layer-locked);
+                    tooltip: "Align bottom";
+                    clicked => { Ui.align-selection("bottom"); }
+                }
+
+                Rectangle {
+                    width: 1px;
+                    height: 20px;
+                    background: Theme.border;
+                }
+
+                Text {
+                    text: "Snap";
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                ToggleSwitch {
+                    checked <=> Ui.snap-enabled;
+                    tooltip: "Snap layer moves to a 10 px grid";
+                    toggled(value) => { Ui.set-snap-enabled(value); }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                ActionButton {
+                    width: 142px;
+                    label: "Open Live Studio";
+                    icon: Icons.live;
+                    has-icon: true;
+                    clicked => { Ui.navigate(Module.live-studio); }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+            spacing: 0px;
+
+            // Layer hierarchy / source list ---------------------------------
+            Rectangle {
+                width: Ui.scene-left-width;
+                background: Theme.sidebar-bg;
+
+                VerticalLayout {
+                    padding-left: 9px;
+                    padding-right: 8px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        height: 24px;
+                        spacing: 6px;
+
+                        Text {
+                            text: "LAYERS & SOURCES";
+                            color: Theme.text-faint;
+                            font-size: 9px;
+                            font-weight: 600;
+                            letter-spacing: 0.9px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: Ui.scene-meta;
+                            color: Theme.text-faint;
+                            font-size: 9px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Text {
+                        text: "Topmost layer first · Shift/Ctrl-click for multi-select";
+                        color: Theme.text-faint;
+                        font-size: 9px;
+                        wrap: word-wrap;
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        width: 100%;
+
+                        VerticalLayout {
+                            width: 100%;
+                            spacing: 1px;
+
+                            if Ui.layer-rows.length == 0 : Text {
+                                text: "This scene has no layers.";
+                                color: Theme.text-faint;
+                                font-size: 11px;
+                                height: 40px;
+                            }
+
+                            for layer in Ui.layer-rows : LayerRowItem {
+                                layer: layer;
+                                clicked(additive) => { Ui.select-layer(layer.id, additive); }
+                                toggle-visible => { Ui.toggle-layer-visible(layer.id, !layer.visible); }
+                                toggle-lock => { Ui.toggle-layer-locked(layer.id, !layer.locked); }
+                                reset-requested => { Ui.show-dialog("reset"); }
+                            }
+                        }
+                    }
+
+                    if !root.embedded : Banner {
+                        message: "Drag media thumbnails from the Media library onto the canvas to add them as layers.";
+                        tone: "info";
+                    }
+
+                    if !root.embedded : HorizontalLayout {
+                        spacing: 6px;
+
+                        FillButton {
+                            horizontal-stretch: 1;
+                            label: "Media";
+                            icon: Icons.media;
+                            has-icon: true;
+                            clicked => { Ui.navigate(Module.media); }
+                        }
+                        FillButton {
+                            horizontal-stretch: 1;
+                            label: "Add source";
+                            icon: Icons.plus;
+                            has-icon: true;
+                            enabled: false;
+                            tooltip: "New source creation arrives with the device engine (Phase 3)";
+                        }
+                    }
+                }
+            }
+
+            if !root.embedded : ResizeHandle {
+                panel: "scene-left";
+            }
+
+            // Interactive schematic canvas ----------------------------------
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.window-bg;
+
+                VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 8px;
+
+                    SceneStage {
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+                        layers: Ui.stage-layers;
+                        stage-background: Ui.scene-background;
+                        interactive: true;
+                        has-selection: Ui.has-selection;
+                        layer-selected(id, additive) => { Ui.select-layer(id, additive); }
+                        layer-moved(id, dx, dy) => { Ui.nudge-layer(id, dx, dy); }
+                        canvas-clicked => { Ui.clear-layer-selection(); }
+                        media-dropped(transfer) => { Ui.add-media-layer(transfer); }
+                        reset-requested => { Ui.show-dialog("reset"); }
+                    }
+
+                    HorizontalLayout {
+                        height: 18px;
+                        spacing: 6px;
+
+                        AppIcon { icon: Icons.info; icon-size: 13px; tint: Theme.text-faint; }
+                        Text {
+                            text: "Schematic 1920 × 1080 scene. Drag a selected layer to move it; snapping rounds to the 10 px grid.";
+                            color: Theme.text-faint;
+                            font-size: 10px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                    }
+
+                    if !root.embedded : Rectangle {
+                        height: 90px;
+                        border-radius: 8px;
+                        background: Theme.sidebar-bg;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        VerticalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            padding-top: 6px;
+                            padding-bottom: 6px;
+                            spacing: 4px;
+
+                            Text {
+                                text: "MEDIA · DRAG ONTO THE CANVAS";
+                                color: Theme.text-faint;
+                                font-size: 9px;
+                                font-weight: 600;
+                                letter-spacing: 0.8px;
+                                height: 12px;
+                                vertical-alignment: center;
+                            }
+
+                            ScrollView {
+                                height: 62px;
+                                width: 100%;
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+
+                                    for item in Ui.visual-media : MediaShelfItem {
+                                        item: item;
+                                        selected => { Ui.select-media(item.id); }
+                                        add-requested => { Ui.add-media-layer("media:" + item.id); }
+                                        reset-requested => { Ui.show-dialog("reset"); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !root.embedded : ResizeHandle {
+                panel: "scene-inspector";
+            }
+
+            // Properties inspector -----------------------------------------
+            Rectangle {
+                width: Ui.scene-inspector-width;
+                background: Theme.sidebar-bg;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                ScrollView {
+                    width: 100%;
+                    height: 100%;
+
+                    VerticalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 10px;
+                        padding-bottom: 14px;
+                        spacing: 8px;
+
+                        PanelHeader {
+                            title: "Properties";
+                            subtitle: "Selection, transform, crop and state";
+                        }
+
+                        if !Ui.has-selection : EmptyState {
+                            state-height: 150px;
+                            icon: Icons.layers;
+                            title: "No layer selected";
+                            message: "Select a layer in the hierarchy or on the canvas to edit its properties.";
+                        }
+
+                        if Ui.has-selection && !Ui.has-single-layer : Card {
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 6px;
+
+                                AppBadge {
+                                    width: 120px;
+                                    label: "Multi-selection";
+                                    tone: "preview";
+                                    dot: true;
+                                }
+                                Text {
+                                    text: Ui.selected-layer-summary;
+                                    color: Theme.text-muted;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: "Select exactly one layer to edit numeric transform and crop fields. Alignment and dragging apply to the unlocked layers in this selection.";
+                                    color: Theme.text-faint;
+                                    font-size: 10px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        if Ui.has-single-layer : VerticalLayout {
+                            spacing: 6px;
+
+                            HorizontalLayout {
+                                height: 26px;
+                                spacing: 8px;
+
+                                Text {
+                                    text: Ui.selected-layer-name;
+                                    color: Theme.text;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                AppBadge {
+                                    width: 70px;
+                                    label: Ui.selected-layer-kind;
+                                    tone: "neutral";
+                                }
+                            }
+
+                            if Ui.selected-layer-locked : Banner {
+                                message: "This layer is locked. Unlock it before changing geometry, crop or opacity.";
+                                tone: "warning";
+                            }
+
+                            Text {
+                                text: "Position";
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                font-weight: 500;
+                                height: 14px;
+                                vertical-alignment: center;
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        Text { text: "X"; color: Theme.text-faint; font-size: 9px; height: 12px; }
+                                        TextField {
+                                            text <=> Ui.layer-x;
+                                            enabled: !Ui.selected-layer-locked;
+                                            field-font-size: 11;
+                                            edited(value) => { Ui.update-layer-field("x", value); }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        Text { text: "Y"; color: Theme.text-faint; font-size: 9px; height: 12px; }
+                                        TextField {
+                                            text <=> Ui.layer-y;
+                                            enabled: !Ui.selected-layer-locked;
+                                            field-font-size: 11;
+                                            edited(value) => { Ui.update-layer-field("y", value); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: "Size";
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                font-weight: 500;
+                                height: 14px;
+                                vertical-alignment: center;
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        Text { text: "Width"; color: Theme.text-faint; font-size: 9px; height: 12px; }
+                                        TextField {
+                                            text <=> Ui.layer-width;
+                                            enabled: !Ui.selected-layer-locked;
+                                            field-font-size: 11;
+                                            edited(value) => { Ui.update-layer-field("width", value); }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        Text { text: "Height"; color: Theme.text-faint; font-size: 9px; height: 12px; }
+                                        TextField {
+                                            text <=> Ui.layer-height;
+                                            enabled: !Ui.selected-layer-locked;
+                                            field-font-size: 11;
+                                            edited(value) => { Ui.update-layer-field("height", value); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        Text { text: "Rotation°"; color: Theme.text-faint; font-size: 9px; height: 12px; }
+                                        TextField {
+                                            text <=> Ui.layer-rotation;
+                                            enabled: !Ui.selected-layer-locked;
+                                            field-font-size: 11;
+                                            edited(value) => { Ui.update-layer-field("rotation", value); }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        Text { text: "Opacity %"; color: Theme.text-faint; font-size: 9px; height: 12px; }
+                                        TextField {
+                                            text <=> Ui.layer-opacity;
+                                            enabled: !Ui.selected-layer-locked;
+                                            field-font-size: 11;
+                                            edited(value) => { Ui.update-layer-field("opacity", value); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: "Crop %";
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                font-weight: 500;
+                                height: 14px;
+                                vertical-alignment: center;
+                            }
+                            HorizontalLayout {
+                                spacing: 5px;
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        Text { text: "Top"; color: Theme.text-faint; font-size: 9px; height: 12px; }
+                                        TextField {
+                                            text <=> Ui.layer-crop-top;
+                                            enabled: !Ui.selected-layer-locked;
+                                            field-font-size: 11;
+                                            edited(value) => { Ui.update-layer-field("crop_top", value); }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        Text { text: "Right"; color: Theme.text-faint; font-size: 9px; height: 12px; }
+                                        TextField {
+                                            text <=> Ui.layer-crop-right;
+                                            enabled: !Ui.selected-layer-locked;
+                                            field-font-size: 11;
+                                            edited(value) => { Ui.update-layer-field("crop_right", value); }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        Text { text: "Bottom"; color: Theme.text-faint; font-size: 9px; height: 12px; }
+                                        TextField {
+                                            text <=> Ui.layer-crop-bottom;
+                                            enabled: !Ui.selected-layer-locked;
+                                            field-font-size: 11;
+                                            edited(value) => { Ui.update-layer-field("crop_bottom", value); }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        Text { text: "Left"; color: Theme.text-faint; font-size: 9px; height: 12px; }
+                                        TextField {
+                                            text <=> Ui.layer-crop-left;
+                                            enabled: !Ui.selected-layer-locked;
+                                            field-font-size: 11;
+                                            edited(value) => { Ui.update-layer-field("crop_left", value); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: "State";
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                font-weight: 500;
+                                height: 14px;
+                                vertical-alignment: center;
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+
+                                FillButton {
+                                    horizontal-stretch: 1;
+                                    label: Ui.selected-layer-visible ? "Visible" : "Hidden";
+                                    icon: Ui.selected-layer-visible ? Icons.eye : Icons.eye-off;
+                                    has-icon: true;
+                                    selected: Ui.selected-layer-visible;
+                                    clicked => { Ui.toggle-layer-visible(Ui.selected-layer-id, !Ui.selected-layer-visible); }
+                                }
+                                FillButton {
+                                    horizontal-stretch: 1;
+                                    label: Ui.selected-layer-locked ? "Locked" : "Unlocked";
+                                    icon: Ui.selected-layer-locked ? Icons.lock : Icons.unlock;
+                                    has-icon: true;
+                                    selected: Ui.selected-layer-locked;
+                                    clicked => { Ui.toggle-layer-locked(Ui.selected-layer-id, !Ui.selected-layer-locked); }
+                                }
+                            }
+
+                            Text {
+                                text: "Changes apply to the in-memory scene preview. Visibility and lock are saved with the scene in Phase 3.";
+                                color: Theme.text-faint;
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,218 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { AppIcon } from "icon.slint";
+import { LsButton } from "ui-button.slint";
+import { LsInput } from "ui-input.slint";
+import { LsEmptyState } from "ui-empty-state.slint";
+import { KindIcon } from "kind-icon.slint";
+
+component SegmentedChoice2 inherits Rectangle {
+    in-out property <string> first;
+    in-out property <string> second;
+    in-out property <bool> first-active;
+    callback first-clicked();
+    callback second-clicked();
+
+    height: 28px;
+    background: Theme.background;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-md;
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding: 2px;
+        spacing: 2px;
+        Rectangle {
+            horizontal-stretch: 1;
+            border-radius: Theme.radius-sm;
+            background: root.first-active ? Theme.accent : transparent;
+            Text { text: root.first; color: root.first-active ? Theme.accent-foreground : Theme.muted-foreground; font-size: 11px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
+            TouchArea { clicked => { root.first-clicked(); } }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            border-radius: Theme.radius-sm;
+            background: !root.first-active ? Theme.accent : transparent;
+            Text { text: root.second; color: !root.first-active ? Theme.accent-foreground : Theme.muted-foreground; font-size: 11px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
+            TouchArea { clicked => { root.second-clicked(); } }
+        }
+    }
+}
+
+component SegmentedChoice3 inherits Rectangle {
+    in-out property <string> first;
+    in-out property <string> second;
+    in-out property <string> third;
+    in-out property <int> active: 0;
+    callback selected(int);
+
+    height: 28px;
+    background: Theme.background;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-md;
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding: 2px;
+        spacing: 2px;
+        for label[index] in [root.first, root.second, root.third] : Rectangle {
+            horizontal-stretch: 1;
+            border-radius: Theme.radius-sm;
+            background: index == root.active ? Theme.accent : transparent;
+            Text { text: label; color: index == root.active ? Theme.accent-foreground : Theme.muted-foreground; font-size: 11px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
+            TouchArea { clicked => { root.selected(index); } }
+        }
+    }
+}
+
+export component MediaLibraryTab inherits Rectangle {
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    background: Theme.card;
+    property <bool> backgrounds-mode: Ui.media-folder == "backgrounds";
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        vertical-stretch: 1;
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 10px;
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+
+            LsInput {
+                horizontal-stretch: 1;
+                text <=> Ui.media-query;
+                placeholder: "Search media";
+                has-leading-icon: true;
+                leading-icon: Icons.search;
+                edited(value) => { Ui.set-media-query(value); }
+                accepted(value) => { Ui.set-media-query(value); }
+            }
+            LsButton {
+                label: "Upload";
+                size: "xs";
+                clicked => { Ui.show-notice("Media upload is not part of the Phase 2 UI preview.", "warning"); }
+            }
+        }
+
+        SegmentedChoice2 {
+            first: "Backgrounds";
+            second: "Media";
+            first-active: root.backgrounds-mode;
+            first-clicked => { Ui.set-media-folder("backgrounds"); }
+            second-clicked => { Ui.set-media-folder("all"); }
+        }
+
+        SegmentedChoice3 {
+            first: "All";
+            second: "Videos";
+            third: "Images";
+            active: Ui.media-folder == "video" ? 1 : Ui.media-folder == "images" ? 2 : 0;
+            selected(index) => {
+                Ui.set-media-folder(index == 1 ? "video" : index == 2 ? "images" : root.backgrounds-mode ? "backgrounds" : "all");
+            }
+        }
+
+        if root.backgrounds-mode : HorizontalLayout {
+            horizontal-stretch: 1;
+            height: 28px;
+            spacing: 6px;
+            Text { text: "Apply to"; color: Theme.muted-foreground; font-size: 11px; font-weight: 500; vertical-alignment: center; }
+            Rectangle {
+                horizontal-stretch: 1;
+                SegmentedChoice3 {
+                    width: 100%;
+                    first: "Every slide";
+                    second: "This item";
+                    third: "Selected slide";
+                    active: Ui.quick-bg-scope == "item" ? 1 : Ui.quick-bg-scope == "slide" ? 2 : 0;
+                    selected(index) => { Ui.set-quick-bg-scope(index == 1 ? "item" : index == 2 ? "slide" : "global"); }
+                }
+            }
+        }
+
+        LsInput {
+            enabled: false;
+            placeholder: "No backgrounds applied";
+            tooltip: "Background application is not connected to the production engine in Phase 2.";
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            width: 100%;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                width: 100%;
+                spacing: 8px;
+
+                if Ui.media-items.length == 0 : LsEmptyState {
+                    title: "No matching media";
+                    description: "Try a different search, mode or category.";
+                    state-height: 150px;
+                }
+
+                FlexboxLayout {
+                    horizontal-stretch: 1;
+                    flex-wrap: wrap;
+                    spacing-horizontal: 8px;
+                    spacing-vertical: 8px;
+
+                    for item in Ui.media-items : Rectangle {
+                        width: 128px;
+                        height: 92px;
+                        background: transparent;
+
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { Ui.select-media(item.id); }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+                            Rectangle {
+                                height: 66px;
+                                border-width: 1px;
+                                border-color: item.selected ? Theme.preview : Theme.border;
+                                border-radius: Theme.radius-sm;
+                                background: item.color-b;
+                                clip: true;
+
+                                Rectangle {
+                                    x: 0; y: 0; width: 100%; height: 58%; background: item.color-a; opacity: 0.7;
+                                }
+                                KindIcon {
+                                    x: 6px; y: 6px;
+                                    kind: item.kind-label == "Image" ? "image" : item.kind-label == "Video" ? "video" : item.kind-label == "Audio" ? "audio" : item.kind-label == "PDF" ? "pdf" : "logo";
+                                    icon-size: 13px;
+                                    tint: #f1f3f5;
+                                }
+                                if item.duration != "—" : Text {
+                                    x: 6px;
+                                    y: parent.height - 17px;
+                                    text: item.duration;
+                                    color: #f1f3f5;
+                                    font-size: 10px;
+                                }
+                                if item.selected : Rectangle {
+                                    x: parent.width - 8px; y: 4px; width: 6px; height: 6px; border-radius: 3px; background: Theme.preview;
+                                }
+                            }
+                            Text { text: item.name; color: Theme.foreground; font-size: 11px; font-weight: 500; overflow: elide; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

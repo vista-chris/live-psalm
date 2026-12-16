@@ -1,0 +1,17 @@
+[package]
+name = "render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+content.workspace = true
+ab_glyph = "=0.2.33"
+fontdb = { version = "=0.24.0", default-features = false, features = ["std", "fs", "memmap"] }
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
+tiny-skia = "=0.11.4"
+thiserror.workspace = true
+
+[lints]
+workspace = true

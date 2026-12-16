@@ -1,0 +1,212 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { LsButton, LsIconButton } from "ui-button.slint";
+import { LsInput } from "ui-input.slint";
+import { TextAreaField } from "text-area-field.slint";
+
+component FieldLabel inherits Text {
+    color: Theme.muted-foreground;
+    font-size: 11px;
+    font-weight: 500;
+    height: 16px;
+    vertical-alignment: center;
+}
+
+// Original-song-editor workflow: title, artist/author, raw lyrics with
+// section shortcut buttons and the three save destinations.
+export component SongEditorDialog inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.scrim;
+
+    function append-heading(label: string) {
+        Ui.song-editor-lyrics = Ui.song-editor-lyrics
+            + (Ui.song-editor-lyrics == "" ? "" : "\n\n")
+            + label + "\n";
+    }
+
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { Ui.close-song-editor(); }
+    }
+
+    panel := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(parent.width - 40px, 820px);
+        height: min(parent.height - 40px, 760px);
+        background: Theme.popover;
+        border-width: 1px;
+        border-color: Theme.border;
+        border-radius: Theme.radius-lg;
+        clip: true;
+
+        TouchArea { width: 100%; height: 100%; }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+            spacing: 0px;
+
+            Rectangle {
+                height: 62px;
+                background: Theme.popover;
+                Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    padding-left: 20px;
+                    padding-right: 10px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 1px;
+                        Text {
+                            text: Ui.song-editor-id == "" ? "New song" : "Edit song";
+                            color: Theme.foreground;
+                            font-size: 14px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: "Write lyrics using section headings. Blank lines after two or more lines start the next verse.";
+                            color: Theme.muted-foreground;
+                            font-size: 11px;
+                            overflow: elide;
+                        }
+                    }
+                    LsIconButton {
+                        icon: Icons.close;
+                        size: "sm";
+                        variant: "ghost";
+                        tooltip: "Close song editor";
+                        clicked => { Ui.close-song-editor(); }
+                    }
+                }
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+                width: 100%;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    padding-top: 14px;
+                    padding-bottom: 14px;
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 10px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            FieldLabel { text: "Title"; }
+                            LsInput { text <=> Ui.song-editor-title; placeholder: "Song title"; }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            FieldLabel { text: "Artist"; }
+                            LsInput { text <=> Ui.song-editor-artist; placeholder: "Artist or band"; }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 10px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            FieldLabel { text: "Author"; }
+                            LsInput { text <=> Ui.song-editor-author; placeholder: "Author or translator"; }
+                        }
+                        VerticalLayout {
+                            width: 140px;
+                            spacing: 4px;
+                            FieldLabel { text: "Language"; }
+                            LsInput { text <=> Ui.song-editor-language; placeholder: "en"; }
+                        }
+                        VerticalLayout {
+                            width: 110px;
+                            spacing: 4px;
+                            FieldLabel { text: "Key"; }
+                            LsInput { text <=> Ui.song-editor-key; placeholder: "G"; }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 10px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            FieldLabel { text: "Categories"; }
+                            LsInput { text <=> Ui.song-editor-categories; placeholder: "Worship, Grace"; }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            FieldLabel { text: "Copyright"; }
+                            LsInput { text <=> Ui.song-editor-copyright; placeholder: "Public domain or licence"; }
+                        }
+                    }
+
+                    FieldLabel { text: "Lyrics"; }
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 6px;
+                        LsButton { label: "Verse"; size: "xs"; variant: "secondary"; clicked => { root.append-heading("Verse 1"); } }
+                        LsButton { label: "Chorus"; size: "xs"; variant: "secondary"; clicked => { root.append-heading("Chorus"); } }
+                        LsButton { label: "Bridge"; size: "xs"; variant: "secondary"; clicked => { root.append-heading("Bridge"); } }
+                        LsButton { label: "Pre-Chorus"; size: "xs"; variant: "secondary"; clicked => { root.append-heading("Pre-Chorus"); } }
+                        LsButton { label: "Tag"; size: "xs"; variant: "secondary"; clicked => { root.append-heading("Tag"); } }
+                        LsButton { label: "Outro"; size: "xs"; variant: "secondary"; clicked => { root.append-heading("Outro"); } }
+                        Rectangle { horizontal-stretch: 1; }
+                        LsButton { label: "Load lyrics file…"; size: "xs"; variant: "ghost"; clicked => { Ui.open-file-dialog("song-text", ""); } }
+                    }
+                    TextAreaField {
+                        text <=> Ui.song-editor-lyrics;
+                        area-height: 300px;
+                        field-font-size: 13;
+                        placeholder: "Verse 1\nAmazing grace! how sweet the sound\n...";
+                    }
+                    Text {
+                        text: "Section headings recognised: Verse, Chorus, Bridge, Pre-Chorus, Tag, Outro/Ending and Intro.";
+                        color: Theme.muted-foreground;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 60px;
+                background: Theme.card;
+                Rectangle { x: 0; y: 0; width: parent.width; height: 1px; background: Theme.border; }
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    padding-left: 20px;
+                    padding-right: 16px;
+                    spacing: 8px;
+                    Text {
+                        text: "Save to the library, add to the current service, or take it live.";
+                        color: Theme.muted-foreground;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    LsButton { label: "Cancel"; size: "sm"; variant: "ghost"; clicked => { Ui.close-song-editor(); } }
+                    LsButton { label: "Save to library"; size: "sm"; variant: "secondary"; clicked => { Ui.save-song("library"); } }
+                    LsButton { label: "Save & add"; size: "sm"; variant: "secondary"; clicked => { Ui.save-song("service"); } }
+                    LsButton { label: "Save & go live"; size: "sm"; variant: "primary"; clicked => { Ui.save-song("go-live"); } }
+                }
+            }
+        }
+    }
+}

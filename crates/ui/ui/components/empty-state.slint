@@ -1,0 +1,49 @@
+import { Theme } from "../theme.slint";
+import { AppIcon } from "icon.slint";
+
+// Calm empty state used where a list has no rows for the current query/folder.
+export component EmptyState inherits Rectangle {
+    in-out property <string> title;
+    in-out property <string> message;
+    in-out property <bool> has-icon: true;
+    in-out property <image> icon;
+    in-out property <length> state-height: 160px;
+
+    height: root.state-height;
+    background: transparent;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+
+        if root.has-icon : Rectangle {
+            width: 42px;
+            height: 42px;
+            border-radius: 21px;
+            background: Theme.neutral-soft;
+
+            AppIcon {
+                x: 12px;
+                y: 12px;
+                icon: root.icon;
+                icon-size: 18px;
+                tint: Theme.text-faint;
+            }
+        }
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.message;
+            color: Theme.text-muted;
+            font-size: 12px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}

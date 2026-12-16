@@ -1,0 +1,125 @@
+import { Theme } from "../theme.slint";
+import { SceneRow } from "../types.slint";
+
+// Scene collection card with a schematic stage thumbnail (no rendered engine
+// output yet). Selecting a scene is a real core command.
+export component SceneCard inherits Rectangle {
+    in-out property <SceneRow> scene;
+    callback clicked();
+    callback reset-requested();
+
+    height: 64px;
+    border-radius: 8px;
+    background: root.scene.selected ? Theme.nav-active : touch.has-hover ? Theme.nav-hover : Theme.surface;
+    border-width: 1px;
+    border-color: root.scene.selected ? Theme.preview : Theme.border;
+
+    accessible-role: button;
+    accessible-label: root.scene.name + ", " + root.scene.layer-count;
+    accessible-action-default => { root.clicked(); }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { focus-scope.focus(); root.clicked(); }
+    }
+
+    focus-scope := FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(event) => {
+            if !event.repeat && (event.text == Key.Space || event.text == Key.Return) {
+                root.clicked();
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+    }
+
+    if focus-scope.has-focus : Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.focus-ring;
+    }
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding: 7px;
+        spacing: 10px;
+
+        Rectangle {
+            width: 80px;
+            height: 48px;
+            border-radius: 4px;
+            background: root.scene.background;
+            border-width: 1px;
+            border-color: Theme.border;
+            clip: true;
+
+            Rectangle {
+                x: 8px;
+                y: 27px;
+                width: 38px;
+                height: 10px;
+                border-radius: 2px;
+                background: root.scene.accent;
+                opacity: 0.92;
+            }
+            Rectangle {
+                x: 54px;
+                y: 8px;
+                width: 16px;
+                height: 16px;
+                border-radius: 4px;
+                background: root.scene.accent;
+                opacity: 0.4;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: root.scene.name;
+                color: Theme.text;
+                font-size: 12px;
+                font-weight: root.scene.selected ? 600 : 500;
+                overflow: elide;
+            }
+            Text {
+                text: root.scene.layer-count;
+                color: Theme.text-faint;
+                font-size: 10px;
+                overflow: elide;
+            }
+        }
+    }
+
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "Select scene";
+                enabled: true;
+                activated => { root.clicked(); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Duplicate scene — not available";
+                enabled: false;
+            }
+            MenuItem {
+                title: "Delete scene — not available";
+                enabled: false;
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Reset preview workspace…";
+                enabled: true;
+                activated => { root.reset-requested(); }
+            }
+        }
+    }
+}

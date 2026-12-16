@@ -1,0 +1,139 @@
+import { Theme } from "../theme.slint";
+import { LayerRow } from "../types.slint";
+import { KindIcon } from "kind-icon.slint";
+import { Icons } from "../icons.slint";
+import { AppIcon } from "icon.slint";
+
+// One row in the layer hierarchy. Multi-select uses Shift or Ctrl while
+// clicking. Visibility and lock controls are real core commands; right-click
+// opens the same operations plus disabled future actions.
+export component LayerRowItem inherits Rectangle {
+    in-out property <LayerRow> layer;
+
+    callback clicked(bool);
+    callback toggle-visible();
+    callback toggle-lock();
+    callback reset-requested();
+
+    property <string> visibility-tip: root.layer.visible ? "Hide layer" : "Show layer";
+    property <string> lock-tip: root.layer.locked ? "Unlock layer" : "Lock layer";
+
+    height: 36px;
+    border-radius: 5px;
+    background: root.layer.selected ? Theme.nav-active : hover.has-hover ? Theme.nav-hover : transparent;
+
+    accessible-role: button;
+    accessible-label: root.layer.name + ", " + root.layer.kind-label;
+
+    hover := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.clicked(event.modifiers.shift || event.modifiers.control);
+            }
+        }
+    }
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding-left: 6px;
+        padding-right: 4px;
+        spacing: 7px;
+
+        KindIcon {
+            kind: root.layer.kind;
+            tint: root.layer.selected ? Theme.text : Theme.text-muted;
+        }
+
+        Text {
+            text: root.layer.name;
+            color: root.layer.visible ? Theme.text : Theme.text-faint;
+            font-size: 11px;
+            font-weight: root.layer.selected ? 600 : 500;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+
+        Rectangle {
+            width: 24px;
+            height: 24px;
+            border-radius: 4px;
+            background: eye-ta.has-hover ? Theme.surface-raised : transparent;
+
+            AppIcon {
+                x: 5px;
+                y: 5px;
+                icon: root.layer.visible ? Icons.eye : Icons.eye-off;
+                icon-size: 14px;
+                tint: root.layer.visible ? Theme.text-muted : Theme.text-faint;
+            }
+
+            eye-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.toggle-visible(); }
+            }
+            Tooltip { text: @markdown("\{root.visibility-tip}"); }
+        }
+
+        Rectangle {
+            width: 24px;
+            height: 24px;
+            border-radius: 4px;
+            background: lock-ta.has-hover ? Theme.surface-raised : transparent;
+
+            AppIcon {
+                x: 5px;
+                y: 5px;
+                icon: root.layer.locked ? Icons.lock : Icons.unlock;
+                icon-size: 14px;
+                tint: root.layer.locked ? Theme.warning : Theme.text-faint;
+            }
+
+            lock-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.toggle-lock(); }
+            }
+            Tooltip { text: @markdown("\{root.lock-tip}"); }
+        }
+    }
+
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "Select layer";
+                enabled: true;
+                activated => { root.clicked(false); }
+            }
+            MenuItem {
+                title: root.layer.visible ? "Hide layer" : "Show layer";
+                enabled: true;
+                activated => { root.toggle-visible(); }
+            }
+            MenuItem {
+                title: root.layer.locked ? "Unlock layer" : "Lock layer";
+                enabled: true;
+                activated => { root.toggle-lock(); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Bring forward — not available";
+                enabled: false;
+            }
+            MenuItem {
+                title: "Send backward — not available";
+                enabled: false;
+            }
+            MenuItem {
+                title: "Delete layer — not available";
+                enabled: false;
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Reset preview workspace…";
+                enabled: true;
+                activated => { root.reset-requested(); }
+            }
+        }
+    }
+}

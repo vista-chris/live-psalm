@@ -1,0 +1,222 @@
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { AppIcon } from "icon.slint";
+import { LsButton } from "ui-button.slint";
+import { Kbd } from "kbd.slint";
+
+// Restored original application header: 48px, logo + Live Psalms identity,
+// service/display subtitle, centered command field, Outputs and More menus.
+export component HeaderBar inherits Rectangle {
+    horizontal-stretch: 1;
+    height: 48px;
+    background: Theme.card;
+
+    Rectangle {
+        x: 0;
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border;
+    }
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        // Identity ----------------------------------------------------------
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: 5px;
+                clip: true;
+
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: @image-url("../assets/logo.png");
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 0px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: "Live Psalms";
+                        color: Theme.foreground;
+                        font-size: 13px;
+                        font-weight: 600;
+                        letter-spacing: -0.1px;
+                    }
+                    Rectangle {
+                        width: 4px;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: Theme.muted-foreground;
+                    }
+                    Text {
+                        text: "Saved";
+                        color: Theme.muted-foreground;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: Ui.service-title;
+                        color: Theme.muted-foreground;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: "·";
+                        color: Theme.muted-foreground;
+                        font-size: 11px;
+                    }
+                    Text {
+                        text: Ui.display-count-label;
+                        color: Theme.muted-foreground;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+
+        // Command field -----------------------------------------------------
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 32px;
+            background: transparent;
+
+            command := Rectangle {
+                x: (parent.width - self.width) / 2;
+                width: min(420px, parent.width);
+                height: 32px;
+                border-width: 1px;
+                border-color: command-touch.has-hover ? Theme.ring : Theme.border;
+                border-radius: Theme.radius-md;
+                background: Theme.background;
+
+                accessible-role: button;
+                accessible-label: "Search songs, scripture, media";
+                accessible-action-default => {
+                    Ui.open-search();
+                    Ui.set-song-query("");
+                    Ui.set-media-query("");
+                }
+
+                command-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        Ui.open-search();
+                        Ui.set-song-query("");
+                        Ui.set-media-query("");
+                    }
+                }
+
+
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 8px;
+
+                    AppIcon {
+                        icon: Icons.search;
+                        icon-size: 14px;
+                        tint: Theme.muted-foreground;
+                    }
+                    Text {
+                        text: "Search songs, scripture, media";
+                        color: Theme.muted-foreground;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    Kbd { width: 26px; keys: "Ctrl"; }
+                    Kbd { width: 20px; keys: "K"; }
+                }
+            }
+        }
+
+        // Actions -----------------------------------------------------------
+        HorizontalLayout {
+            spacing: 6px;
+
+            outputs-button := Rectangle {
+                width: 108px;
+                height: 32px;
+                border-width: 1px;
+                border-color: Theme.border;
+                border-radius: Theme.radius-md;
+                background: outputs-touch.has-hover ? Theme.accent : Theme.secondary;
+
+                accessible-role: button;
+                accessible-label: "Outputs";
+                accessible-action-default => {
+                    Ui.open-menu("header-outputs", outputs-button.absolute-position.x, outputs-button.absolute-position.y + outputs-button.height + 6px);
+                }
+
+                outputs-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        Ui.open-menu("header-outputs", outputs-button.absolute-position.x, outputs-button.absolute-position.y + outputs-button.height + 6px);
+                    }
+                }
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    padding-left: 10px;
+                    padding-right: 8px;
+                    spacing: 6px;
+                    alignment: center;
+
+                    Text {
+                        text: "Outputs";
+                        color: Theme.secondary-foreground;
+                        font-size: 12px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        width: 16px;
+                        height: 16px;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.muted;
+
+                        Text {
+                            text: "0";
+                            color: Theme.muted-foreground;
+                            font-size: 10px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            more-button := LsButton {
+                label: "More";
+                variant: "ghost";
+                size: "sm";
+                clicked => {
+                    Ui.open-menu("header-more", more-button.absolute-position.x, more-button.absolute-position.y + more-button.height + 6px);
+                }
+            }
+        }
+    }
+}

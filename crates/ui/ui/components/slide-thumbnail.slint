@@ -1,0 +1,121 @@
+import { Theme } from "../theme.slint";
+import { PresentationSlideRow } from "../types.slint";
+
+// Slide list item with a schematic 16:9 thumbnail. Selection and the reset
+// request flow through callbacks to the Rust adapter; unavailable actions are
+// present but disabled rather than pretending to work.
+export component SlideThumbnail inherits Rectangle {
+    in-out property <PresentationSlideRow> slide;
+
+    callback clicked();
+    callback reset-requested();
+
+    height: 86px;
+    background: root.slide.selected ? Theme.nav-active : touch.has-hover ? Theme.nav-hover : transparent;
+    border-radius: 8px;
+
+    accessible-role: button;
+    accessible-label: "Slide " + root.slide.number-label + ": " + root.slide.title;
+    accessible-action-default => { root.clicked(); }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { focus-scope.focus(); root.clicked(); }
+    }
+
+    focus-scope := FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(event) => {
+            if !event.repeat && (event.text == Key.Space || event.text == Key.Return) {
+                root.clicked();
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+    }
+
+    if focus-scope.has-focus : Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.focus-ring;
+    }
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding: 8px;
+        spacing: 10px;
+
+        Rectangle {
+            width: 96px;
+            height: 54px;
+            border-radius: 4px;
+            background: root.slide.background;
+            border-width: root.slide.selected ? 2px : 1px;
+            border-color: root.slide.selected ? Theme.preview : Theme.border;
+
+            Text {
+                x: 6px;
+                y: 5px;
+                width: parent.width - 12px;
+                height: parent.height - 10px;
+                text: root.slide.title;
+                color: root.slide.foreground;
+                font-size: 8px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: root.slide.number-label + "  " + root.slide.title;
+                color: Theme.text;
+                font-size: 11px;
+                font-weight: root.slide.selected ? 600 : 500;
+                overflow: elide;
+            }
+            Text {
+                text: root.slide.snippet;
+                color: Theme.text-faint;
+                font-size: 10px;
+                overflow: elide;
+                wrap: word-wrap;
+                max-lines: 2;
+            }
+        }
+    }
+
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "Select slide";
+                enabled: true;
+                activated => { root.clicked(); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Duplicate slide — not available";
+                enabled: false;
+            }
+            MenuItem {
+                title: "Delete slide — not available";
+                enabled: false;
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Reset preview workspace…";
+                enabled: true;
+                activated => { root.reset-requested(); }
+            }
+        }
+    }
+}

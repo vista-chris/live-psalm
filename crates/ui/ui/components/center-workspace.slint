@@ -1,0 +1,797 @@
+import { ScrollView, Slider } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { AppIcon } from "icon.slint";
+import { LsButton, LsIconButton } from "ui-button.slint";
+import { LsInput } from "ui-input.slint";
+import { LsCheckbox } from "ui-checkbox.slint";
+import { LsEmptyState } from "ui-empty-state.slint";
+import { SegmentedControl } from "segmented-control.slint";
+import { SlidePreviewCanvas } from "slide-canvas.slint";
+import { SceneStage } from "scene-stage.slint";
+import { SelectField } from "select-field.slint";
+
+component DockTabButton inherits Rectangle {
+    in-out property <string> label;
+    in-out property <bool> active: false;
+    in-out property <bool> indicator: false;
+    callback clicked();
+
+    height: 28px;
+    border-radius: Theme.radius-md;
+    background: root.active ? Theme.accent : touch.has-hover ? Theme.nav-hover : transparent;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        alignment: center;
+        Text { text: root.label; color: root.active ? Theme.accent-foreground : Theme.muted-foreground; font-size: 11px; font-weight: 500; vertical-alignment: center; }
+        if root.indicator : Rectangle { width: 4px; height: 4px; border-radius: 2px; background: Theme.foreground; opacity: 0.6; }
+    }
+}
+
+component PadKey inherits Rectangle {
+    in-out property <string> label;
+    callback clicked();
+    width: 32px;
+    height: 28px;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-sm;
+    background: touch.has-hover ? Theme.accent : Theme.card;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    Text { text: root.label; color: Theme.muted-foreground; font-size: 11px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
+}
+
+export component CenterWorkspace inherits Rectangle {
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    background: Theme.background;
+
+    property <string> stage-message;
+    property <bool> stage-flash: false;
+    property <string> pager-label;
+    property <string> pager-code;
+    property <bool> pager-auto-clear: true;
+    property <[string]> pad-keys: ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    property <length> monitor-w: (root.width - 64px) / 3;
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        vertical-stretch: 1;
+        spacing: 0px;
+
+        // Monitors ----------------------------------------------------------
+        Rectangle {
+            height: 218px;
+            background: Theme.background;
+
+            Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+
+            // Preview -------------------------------------------------------
+            Rectangle {
+                x: 16px;
+                y: 10px;
+                width: root.monitor-w;
+                height: 198px;
+                background: transparent;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 0px;
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            height: 20px;
+                            spacing: 8px;
+                            Text { text: "PREVIEW"; color: Theme.preview; font-size: 10px; font-weight: 600; letter-spacing: 0.8px; vertical-alignment: center; }
+                            Text {
+                                text: Ui.preview-kind == "scene" ? Ui.scene-name : (Ui.has-slide ? Ui.slide-title-editor : "Nothing selected");
+                                color: Theme.muted-foreground;
+                                font-size: 11px;
+                                horizontal-stretch: 1;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                        Rectangle { height: 4px; background: transparent; }
+                        Rectangle {
+                            height: 141px;
+                            background: transparent;
+
+                            Rectangle {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                width: min(parent.width, 250px);
+                                height: self.width * 9 / 16;
+                                background: #000000;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                border-radius: Theme.radius-md;
+                                clip: true;
+
+                                if Ui.preview-kind == "scene" : SceneStage {
+                                    width: 100%; height: 100%;
+                                    layers: Ui.stage-layers;
+                                    stage-background: Ui.scene-background;
+                                    interactive: false;
+                                }
+                                if Ui.preview-kind != "scene" && Ui.preview-image-ready : Image {
+                                    width: 100%;
+                                    height: 100%;
+                                    source: Ui.preview-image;
+                                }
+                                if Ui.preview-kind != "scene" && !Ui.preview-image-ready && Ui.has-slide : SlidePreviewCanvas {
+                                    width: 100%; height: 100%;
+                                    content: Ui.slide-body-editor;
+                                    slide-background: Ui.slide-stage-background;
+                                    foreground: Ui.slide-stage-foreground;
+                                    font-size: Ui.slide-font-size;
+                                    bold: Ui.slide-bold;
+                                    italic: Ui.slide-italic;
+                                    align: Ui.slide-align;
+                                }
+                                if Ui.preview-kind != "scene" && !Ui.has-slide : Text {
+                                    x: 8px; y: 0; width: parent.width - 16px; height: parent.height;
+                                    text: "No slide in preview";
+                                    color: rgba(255, 255, 255, 0.3);
+                                    font-size: 11px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        Rectangle { height: 4px; background: transparent; }
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            height: 28px;
+                            spacing: 4px;
+
+                            if root.width >= 900px : Text {
+                                text: Ui.preview-kind == "scene" ? Ui.scene-meta : (Ui.has-slide ? Ui.slide-preview-snippet : "Choose an item in the service");
+                                color: Theme.muted-foreground;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            if root.width < 900px : Rectangle { horizontal-stretch: 1; }
+                            LsButton {
+                                label: "Multiview";
+                                icon: Icons.dashboard;
+                                icon-size: 12px;
+                                has-icon: true;
+                                size: "xs";
+                                variant: "ghost";
+                                enabled: false;
+                                tooltip: "Scene multiview requires the scene output engine (not part of Phase 3.5)";
+                            }
+                            SegmentedControl {
+                                width: 88px;
+                                options: ["Slides", "Scenes"];
+                                index: Ui.preview-kind == "scene" ? 1 : 0;
+                                selected(index) => { Ui.set-preview-kind(index == 1 ? "scene" : "slide"); }
+                            }
+                            LsButton {
+                                label: "Take live";
+                                size: "xs";
+                                variant: "secondary";
+                                enabled: Ui.preview-kind != "scene" && Ui.has-slide;
+                                clicked => { Ui.take-preview-live(); }
+                            }
+                        }
+                    }
+                }
+
+            // Program -------------------------------------------------------
+            Rectangle {
+                x: 16px + root.monitor-w + 16px;
+                y: 10px;
+                width: root.monitor-w;
+                height: 198px;
+                background: transparent;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 0px;
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            height: 20px;
+                            spacing: 8px;
+                            Text { text: "PROGRAM"; color: Theme.muted-foreground; font-size: 10px; font-weight: 600; letter-spacing: 0.8px; vertical-alignment: center; }
+                            Text {
+                                text: Ui.program-black ? "Black" : Ui.program-cleared ? "Clear" : Ui.program-has-slide ? Ui.program-title + " · " + Ui.program-slide-label : "Nothing on air";
+                                color: Theme.muted-foreground;
+                                font-size: 11px;
+                                horizontal-stretch: 1;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                        Rectangle { height: 4px; background: transparent; }
+                        Rectangle {
+                            height: 141px;
+                            background: transparent;
+
+                            Rectangle {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                width: min(parent.width, 250px);
+                                height: self.width * 9 / 16;
+                                background: #000000;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                border-radius: Theme.radius-md;
+                                clip: true;
+
+                                if Ui.program-has-slide && !Ui.program-black && !Ui.program-cleared && Ui.program-image-ready : Image {
+                                    width: 100%;
+                                    height: 100%;
+                                    source: Ui.program-image;
+                                }
+                                if Ui.program-has-slide && !Ui.program-black && !Ui.program-cleared && !Ui.program-image-ready : SlidePreviewCanvas {
+                                    width: 100%;
+                                    height: 100%;
+                                    content: Ui.program-content;
+                                    slide-background: Ui.program-background;
+                                    foreground: Ui.program-foreground;
+                                    font-size: Ui.program-font-size;
+                                    bold: Ui.program-bold;
+                                    italic: Ui.program-italic;
+                                    align: Ui.program-align;
+                                }
+                                if Ui.program-black : VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    vertical-stretch: 1;
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: "BLACK"; color: rgba(255, 255, 255, 0.4); font-size: 10px; font-weight: 600; letter-spacing: 0.8px; horizontal-alignment: center; }
+                                }
+                                if Ui.program-cleared || !Ui.program-has-slide : VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    vertical-stretch: 1;
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: "CLEAR"; color: rgba(255, 255, 255, 0.25); font-size: 10px; font-weight: 600; letter-spacing: 0.8px; horizontal-alignment: center; }
+                                    Text { text: "Nothing is being projected"; color: rgba(255, 255, 255, 0.2); font-size: 11px; horizontal-alignment: center; }
+                                }
+                            }
+                        }
+                        Rectangle { height: 4px; background: transparent; }
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            height: 28px;
+                            spacing: 6px;
+                            LsButton {
+                                label: "Show Livestream on Audience";
+                                size: "xs";
+                                variant: "ghost";
+                                enabled: false;
+                                tooltip: "Livestream mirroring is a later-phase streaming feature";
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            if root.width >= 900px : Text { text: "Modern Worship"; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; }
+                        }
+                    }
+                }
+
+            // Broadcast -----------------------------------------------------
+            Rectangle {
+                x: 16px + (root.monitor-w + 16px) * 2;
+                y: 10px;
+                width: root.monitor-w;
+                height: 198px;
+                background: transparent;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 0px;
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            height: 20px;
+                            spacing: 8px;
+                            Text { text: "BROADCAST"; color: Theme.muted-foreground; font-size: 10px; font-weight: 600; letter-spacing: 0.8px; vertical-alignment: center; }
+                            Text { text: "Idle"; color: Theme.muted-foreground; font-size: 11px; horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center; }
+                        }
+                        Rectangle { height: 4px; background: transparent; }
+                        Rectangle {
+                            height: 141px;
+                            background: transparent;
+
+                            Rectangle {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                width: min(parent.width, 250px);
+                                height: self.width * 9 / 16;
+                                background: #000000;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                border-radius: Theme.radius-md;
+                                clip: true;
+
+                                SceneStage {
+                                    width: 100%; height: 100%;
+                                    layers: Ui.stage-layers;
+                                    stage-background: Ui.scene-background;
+                                    interactive: false;
+                                }
+                            }
+                        }
+                        Rectangle { height: 4px; background: transparent; }
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            height: 28px;
+                            spacing: 6px;
+                            Text { text: "Audio source not connected"; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            LsButton { label: "Setup"; size: "xs"; variant: "ghost"; clicked => { Ui.open-streaming(); } }
+                        }
+                    }
+                }
+        }
+        // Operator toolbar ---------------------------------------------------
+        Rectangle {
+            height: 40px;
+            background: Theme.background;
+            Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 4px;
+                DockTabButton { label: "Scenes"; active: Ui.active-dock == "scenes"; clicked => { Ui.toggle-dock("scenes"); } }
+                DockTabButton { label: "Backgrounds"; active: Ui.active-dock == "bgs"; clicked => { Ui.toggle-dock("bgs"); } }
+                DockTabButton { label: "Stage message"; active: Ui.active-dock == "stage-msg"; clicked => { Ui.toggle-dock("stage-msg"); } }
+                DockTabButton { label: "Pager"; active: Ui.active-dock == "pager"; clicked => { Ui.toggle-dock("pager"); } }
+                DockTabButton { label: "Pads"; active: Ui.active-dock == "pads"; clicked => { Ui.toggle-dock("pads"); } }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: "Auto-advance"; color: Theme.muted-foreground; font-size: 11px; font-weight: 500; vertical-alignment: center; }
+                Rectangle {
+                    width: 82px;
+                    SelectField { width: 100%; label: ""; options: ["Off"]; index: 0; enabled: false; }
+                }
+                SegmentedControl {
+                    width: 148px;
+                    options: ["Slides", "List", "Reflow"];
+                    index: Ui.center-view-mode == "list" ? 1 : Ui.center-view-mode == "reflow" ? 2 : 0;
+                    selected(index) => { Ui.set-center-view(index == 1 ? "list" : index == 2 ? "reflow" : "grid"); }
+                }
+                LsButton { label: "Slide settings"; size: "xs"; variant: "secondary"; clicked => { Ui.open-slide-settings(); } }
+            }
+        }
+
+        // Operator drawers --------------------------------------------------
+        if Ui.active-dock == "scenes" : Rectangle {
+            height: 296px;
+            background: Theme.card;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    height: 28px;
+                    spacing: 6px;
+                    Text { text: "Scenes"; color: Theme.foreground; font-size: 12px; font-weight: 500; vertical-alignment: center; }
+                    Text { text: "Preview a scene, or edit its layers and properties."; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    LsButton { label: "Edit scene"; size: "xs"; variant: "secondary"; clicked => { Ui.open-scene-editor(); } }
+                    LsButton { label: "Add scene"; size: "xs"; variant: "ghost"; enabled: false; tooltip: "New scene creation is not part of Phase 3.5"; }
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    width: 100%;
+                    FlexboxLayout {
+                        horizontal-stretch: 1;
+                        flex-wrap: wrap;
+                        spacing-horizontal: 10px;
+                        spacing-vertical: 10px;
+                        for scene in Ui.scenes : Rectangle {
+                            width: 168px;
+                            height: 104px;
+                            border-width: 1px;
+                            border-color: scene.selected ? Theme.preview : Theme.border;
+                            border-radius: Theme.radius-md;
+                            background: Theme.background;
+                            clip: true;
+
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { Ui.select-scene(scene.id); Ui.set-preview-kind("scene"); }
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 0px;
+                                Rectangle {
+                                    height: 78px;
+                                    background: scene.background;
+                                    clip: true;
+                                    Rectangle { x: 16px; y: 47px; width: 80px; height: 18px; border-radius: 2px; background: scene.accent; opacity: 0.92; }
+                                    Rectangle { x: 112px; y: 12px; width: 28px; height: 28px; border-radius: 4px; background: scene.accent; opacity: 0.4; }
+                                }
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    height: 24px;
+                                    padding-left: 6px;
+                                    padding-right: 4px;
+                                    spacing: 4px;
+                                    Text { text: scene.name; color: Theme.foreground; font-size: 11px; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                    LsButton {
+                                        label: "Edit";
+                                        size: "xs";
+                                        variant: "ghost";
+                                        tooltip: "Edit scene";
+                                        clicked => { Ui.select-scene(scene.id); Ui.open-scene-editor(); }
+                                    }
+                                }
+                            }
+
+                            ContextMenuArea {
+                                Menu {
+                                    MenuItem { title: "Preview scene"; enabled: true; activated => { Ui.select-scene(scene.id); Ui.set-preview-kind("scene"); } }
+                                    MenuItem { title: "Edit scene…"; enabled: true; activated => { Ui.select-scene(scene.id); Ui.open-scene-editor(); } }
+                                    MenuSeparator { }
+                                    MenuItem { title: "Send to broadcast — not available in this build"; enabled: false; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if Ui.active-dock == "bgs" : Rectangle {
+            height: 130px;
+            background: Theme.card;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    height: 28px;
+                    spacing: 8px;
+                    Text { text: "Apply to"; color: Theme.muted-foreground; font-size: 11px; font-weight: 500; vertical-alignment: center; }
+                    SegmentedControl {
+                        width: 260px;
+                        options: ["Every slide", "This item", "Selected slide"];
+                        index: Ui.quick-bg-scope == "item" ? 1 : Ui.quick-bg-scope == "slide" ? 2 : 0;
+                        selected(index) => { Ui.set-quick-bg-scope(index == 1 ? "item" : index == 2 ? "slide" : "global"); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    LsButton {
+                        label: "Clear background";
+                        size: "xs";
+                        variant: "ghost";
+                        enabled: false;
+                        tooltip: "Scene background application is not part of Phase 3.5";
+                    }
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    width: 100%;
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 8px;
+                        for item in Ui.visual-media : Rectangle {
+                            width: 112px;
+                            height: 64px;
+                            border-width: 1px;
+                            border-color: item.selected ? Theme.foreground : Theme.border;
+                            border-radius: Theme.radius-sm;
+                            background: item.color-b;
+                            clip: true;
+
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { Ui.select-media(item.id); }
+                            }
+                            Rectangle { x: 0; y: 0; width: 100%; height: 58%; background: item.color-a; opacity: 0.7; }
+                            Rectangle {
+                                x: 0; y: parent.height - 17px; width: 100%; height: 17px; background: rgba(0, 0, 0, 0.65);
+                                Text { x: 4px; y: 0; width: parent.width - 8px; height: parent.height; text: item.name; color: rgba(255, 255, 255, 0.86); font-size: 10px; vertical-alignment: center; overflow: elide; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if Ui.active-dock == "stage-msg" : Rectangle {
+            height: 108px;
+            background: Theme.card;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    height: 32px;
+                    spacing: 8px;
+                    LsInput { horizontal-stretch: 1; text <=> root.stage-message; placeholder: "Message for the stage display only"; }
+                    LsCheckbox { width: 62px; checked <=> root.stage-flash; label: "Flash"; }
+                    LsButton { label: "Send"; size: "xs"; enabled: false; tooltip: "Stage display messaging is a later-phase feature"; }
+                    LsButton { label: "Clear"; size: "xs"; variant: "ghost"; clicked => { root.stage-message = ""; } }
+                }
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    height: 28px;
+                    spacing: 6px;
+                    Text { text: "Presets"; color: Theme.muted-foreground; font-size: 11px; font-weight: 500; vertical-alignment: center; }
+                    LsButton { label: "Wrap up in 2 minutes"; size: "xs"; variant: "outline"; clicked => { root.stage-message = "Wrap up in 2 minutes"; } }
+                    LsButton { label: "Time is up, please conclude"; size: "xs"; variant: "outline"; clicked => { root.stage-message = "Time is up, please conclude"; } }
+                    LsButton { label: "Worship team come to stage"; size: "xs"; variant: "outline"; clicked => { root.stage-message = "Worship team come to stage"; } }
+                    LsButton { label: "Check microphone"; size: "xs"; variant: "outline"; clicked => { root.stage-message = "Check microphone"; } }
+                    LsButton { label: "Pastor coming up next"; size: "xs"; variant: "outline"; clicked => { root.stage-message = "Pastor coming up next"; } }
+                }
+            }
+        }
+
+        if Ui.active-dock == "pager" : Rectangle {
+            height: 60px;
+            background: Theme.card;
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 8px;
+                Rectangle {
+                    width: 130px;
+                    LsInput { compact: true; text <=> root.pager-label; placeholder: "Header"; }
+                }
+                LsInput { horizontal-stretch: 1; compact: true; text <=> root.pager-code; placeholder: "Pager number or plate"; }
+                LsCheckbox { width: 146px; checked <=> root.pager-auto-clear; label: "Hide after 30 seconds"; }
+                LsButton { label: "Show alert"; size: "xs"; variant: "live"; enabled: false; tooltip: "Audience pager alerts are a later-phase feature"; }
+            }
+        }
+
+        if Ui.active-dock == "pads" : Rectangle {
+            height: 76px;
+            background: Theme.card;
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 6px;
+                Text { text: "Key"; color: Theme.muted-foreground; font-size: 11px; font-weight: 500; vertical-alignment: center; }
+                for key in root.pad-keys : PadKey { label: key; clicked => { } }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: "Volume"; color: Theme.muted-foreground; font-size: 11px; font-weight: 500; vertical-alignment: center; }
+                Slider { width: 120px; enabled: false; value: 0.7; }
+                LsButton { label: "Fade out"; size: "xs"; variant: "ghost"; enabled: false; tooltip: "Audio pads are not part of Phase 3.5"; }
+            }
+        }
+
+        // Slide area ---------------------------------------------------------
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.background;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 0px;
+
+                if Ui.center-has-item : HorizontalLayout {
+                    horizontal-stretch: 1;
+                    height: 26px;
+                    spacing: 8px;
+
+                    Text { text: Ui.center-item-title; color: Theme.foreground; font-size: 12px; font-weight: 500; vertical-alignment: center; overflow: elide; }
+                    Text { text: Ui.center-item-meta; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    if Ui.center-item-presentation : LsButton {
+                        label: "Edit";
+                        icon: Icons.text;
+                        has-icon: true;
+                        size: "xs";
+                        variant: "ghost";
+                        tooltip: "Edit this presentation in the Presentation Editor";
+                        clicked => { Ui.open-presentation-editor(); }
+                    }
+                    Text {
+                        text: Ui.center-view-mode == "reflow" ? "Edit text inline" : "Click to preview, double-click to take live";
+                        color: Theme.muted-foreground;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle { height: 10px; background: transparent; }
+
+                if !Ui.center-has-item : LsEmptyState {
+                    title: "No service item selected";
+                    description: "Add songs, scripture and media to build the order of service.";
+                    state-height: 200px;
+                }
+
+                if Ui.center-has-item && Ui.center-view-mode == "grid" : ScrollView {
+                    vertical-stretch: 1;
+                    width: 100%;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        width: 100%;
+                        spacing: 10px;
+
+                        FlexboxLayout {
+                            horizontal-stretch: 1;
+                            flex-wrap: wrap;
+                            spacing-horizontal: 10px;
+                            spacing-vertical: 10px;
+
+                            for slide in Ui.center-slides : Rectangle {
+                                width: 228px;
+                                height: 128px;
+                                border-width: 1px;
+                                border-color: slide.selected ? Theme.preview : Theme.border;
+                                border-radius: Theme.radius-md;
+                                background: #000000;
+                                clip: true;
+
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { Ui.select-slide(slide.id); }
+                                    double-clicked => { Ui.take-preview-live(); }
+                                }
+
+                                SlidePreviewCanvas {
+                                    width: 100%; height: 100%;
+                                    content: slide.content;
+                                    slide-background: slide.background;
+                                    foreground: slide.foreground;
+                                    font-size: slide.font-size;
+                                    bold: slide.bold;
+                                    italic: slide.italic;
+                                    align: slide.align;
+                                }
+
+                                Rectangle {
+                                    x: 6px; y: 6px; width: 24px; height: 18px; border-radius: Theme.radius-sm; background: rgba(0, 0, 0, 0.55);
+                                    Text { text: slide.number-label; color: rgba(255, 255, 255, 0.65); font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                                if slide.section-label != "" : Rectangle {
+                                    x: parent.width - 102px; y: 6px; width: 96px; height: 18px; border-radius: Theme.radius-sm; background: rgba(0, 0, 0, 0.55);
+                                    Text { text: slide.section-label; color: rgba(255, 255, 255, 0.7); font-size: 10px; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                                }
+                                if slide.selected : Rectangle {
+                                    x: 6px; y: parent.height - 22px; width: 54px; height: 16px; border-radius: Theme.radius-sm; background: Theme.preview;
+                                    Text { text: "Preview"; color: #ffffff; font-size: 10px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if Ui.center-has-item && Ui.center-view-mode == "list" : ScrollView {
+                    vertical-stretch: 1;
+                    width: 100%;
+
+                    Rectangle {
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        border-radius: Theme.radius-md;
+                        background: Theme.card;
+                        height: 48px * Ui.center-slides.length + 2px;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 0px;
+                            for slide in Ui.center-slides : Rectangle {
+                                height: 48px;
+                                background: slide.selected ? Theme.accent : transparent;
+
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { Ui.select-slide(slide.id); }
+                                    double-clicked => { Ui.take-preview-live(); }
+                                }
+
+                                Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 10px;
+                                    Text { text: slide.number-label; color: Theme.muted-foreground; font-size: 11px; width: 24px; vertical-alignment: center; }
+                                    Text { text: slide.section-label; color: Theme.muted-foreground; font-size: 11px; width: 80px; vertical-alignment: center; overflow: elide; }
+                                    Text { text: slide.content; color: Theme.foreground; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                    LsButton { label: "Take live"; size: "xs"; variant: "ghost"; clicked => { Ui.take-preview-live(); } }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if Ui.center-has-item && Ui.center-view-mode == "reflow" : ScrollView {
+                    vertical-stretch: 1;
+                    width: 100%;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        width: 100%;
+                        spacing: 8px;
+
+                        for slide in Ui.center-slides : Rectangle {
+                            border-width: 1px;
+                            border-color: slide.selected ? Theme.preview : Theme.border;
+                            border-radius: Theme.radius-md;
+                            background: Theme.card;
+                            height: slide.selected ? 128px : 48px;
+
+                            TouchArea { clicked => { Ui.select-slide(slide.id); } }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                padding-top: 8px;
+                                padding-bottom: 8px;
+                                spacing: 6px;
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    height: 20px;
+                                    spacing: 8px;
+                                    Text { text: slide.number-label; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; }
+                                    Text { text: slide.section-label; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                    Text { text: slide.selected ? "Editing selected slide" : "Click to select"; color: Theme.muted-foreground; font-size: 10px; vertical-alignment: center; }
+                                }
+                                if slide.selected : LsInput {
+                                    text <=> Ui.slide-body-editor;
+                                    edited(value) => { Ui.slide-body-edited(value); }
+                                }
+                                if !slide.selected : Text {
+                                    text: slide.content;
+                                    color: Theme.foreground;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

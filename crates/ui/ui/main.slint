@@ -1,0 +1,432 @@
+import { Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Ui } from "state.slint";
+import { ThemeChoice } from "types.slint";
+export { Theme }
+export { Ui }
+
+import { Icons } from "icons.slint";
+import { AppIcon } from "components/icon.slint";
+import { LsButton, LsIconButton } from "components/ui-button.slint";
+import { ToggleSwitch } from "components/toggle-switch.slint";
+import { HeaderBar } from "components/header-bar.slint";
+import { LibraryPanel } from "components/library-panel.slint";
+import { CenterWorkspace } from "components/center-workspace.slint";
+import { ServicePanel } from "components/service-panel.slint";
+import { BottomBar } from "components/bottom-bar.slint";
+import { HeaderOutputsMenu, HeaderMoreMenu, ServiceAddMenu, ServiceMoreMenu, EditorFileMenu } from "components/app-menus.slint";
+import { SettingsModal } from "components/settings-modal.slint";
+import { StreamingModal } from "components/streaming-modal.slint";
+import { SearchModal } from "components/search-modal.slint";
+import { PresentationEditorView } from "views/presentation-editor.slint";
+import { SceneEditorView } from "views/scene-editor.slint";
+import { SongEditorDialog } from "components/song-editor.slint";
+import { ServiceManagerDialog } from "components/service-manager.slint";
+import { SlideSettingsSheet } from "components/slide-settings.slint";
+import { ConfirmDialog } from "components/confirm-dialog.slint";
+import { ServiceItemEditorDialog } from "components/service-item-editor.slint";
+import { FileTransferDialog } from "components/file-dialog.slint";
+import { SermonOutlineDialog } from "components/sermon-modal.slint";
+export { OutputWindow } from "views/output-window.slint";
+
+// Live Psalms 2.0 application shell, restored to the original studio layout:
+// 48px header, 300px library panel, flexible Preview/Program/Broadcast centre,
+// 292px Service panel and the 56px production footer. All state is projected
+// from the Rust core through Ui; dialogs and open drawers are local view state.
+//
+// Technology migration only: original Live Psalms markup, CSS tokens, Inter
+// typography, logo artwork and native interaction geometry are authoritative.
+export component MainWindow inherits Window {
+    title: "Live Psalms";
+    min-width: 1024px;
+    min-height: 700px;
+    background: Theme.background;
+    icon: @image-url("assets/icon.png");
+    default-font-family: "Inter";
+    default-font-size: 13px;
+    forward-focus: shell-focus;
+
+    property <bool> dark-theme: Ui.dark;
+    property <bool> settings-open-mirror: Ui.settings-open;
+    property <bool> streaming-open-mirror: Ui.streaming-open;
+    property <bool> search-open-mirror: Ui.search-open;
+    property <bool> scene-editor-open-mirror: Ui.scene-editor-open;
+    property <bool> presentation-editor-open-mirror: Ui.presentation-editor-open;
+    property <string> menu-id-mirror: Ui.menu-id;
+
+    init => {
+        Palette.color-scheme = dark-theme ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    changed dark-theme => {
+        Palette.color-scheme = dark-theme ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // Return keyboard focus to the studio after a modal/menu closes, so the
+    // original operator shortcuts keep working without an extra click.
+    changed settings-open-mirror => {
+        if !settings-open-mirror && !presentation-editor-open-mirror && !search-open-mirror && !streaming-open-mirror && !scene-editor-open-mirror {
+            shell-focus.focus();
+        }
+    }
+    changed streaming-open-mirror => {
+        if !streaming-open-mirror && !presentation-editor-open-mirror && !search-open-mirror && !settings-open-mirror && !scene-editor-open-mirror {
+            shell-focus.focus();
+        }
+    }
+    changed search-open-mirror => {
+        if !search-open-mirror && !presentation-editor-open-mirror && !settings-open-mirror && !streaming-open-mirror && !scene-editor-open-mirror {
+            shell-focus.focus();
+        }
+    }
+    changed scene-editor-open-mirror => {
+        if !scene-editor-open-mirror && !presentation-editor-open-mirror && !search-open-mirror && !settings-open-mirror && !streaming-open-mirror {
+            shell-focus.focus();
+        }
+    }
+    changed presentation-editor-open-mirror => {
+        if !presentation-editor-open-mirror && !search-open-mirror && !settings-open-mirror && !streaming-open-mirror && !scene-editor-open-mirror {
+            shell-focus.focus();
+        }
+    }
+    changed menu-id-mirror => {
+        if menu-id-mirror == "" && !presentation-editor-open-mirror {
+            shell-focus.focus();
+        }
+    }
+
+    shell-focus := FocusScope {
+        width: 100%;
+        height: 100%;
+
+        // Global shortcuts follow the original operator list. Inputs consume
+        // their own keys first; Ctrl+K and modal dismissal are captured.
+        capture-key-pressed(event) => {
+            if (event.modifiers.control || event.modifiers.meta) && (event.text == "k" || event.text == "K") {
+                if Ui.search-open {
+                    Ui.close-search();
+                } else {
+                    Ui.open-search();
+                    Ui.set-song-query("");
+                    Ui.set-media-query("");
+                }
+                return EventResult.accept;
+            }
+
+            if event.text == Key.Escape {
+                if Ui.menu-id != "" {
+                    Ui.close-menu();
+                    return EventResult.accept;
+                }
+                if Ui.search-open {
+                    Ui.close-search();
+                    return EventResult.accept;
+                }
+                if Ui.streaming-open {
+                    Ui.close-streaming();
+                    return EventResult.accept;
+                }
+                if Ui.settings-open {
+                    Ui.close-settings();
+                    return EventResult.accept;
+                }
+                if Ui.scene-editor-open {
+                    Ui.close-scene-editor();
+                    return EventResult.accept;
+                }
+            }
+
+            if event.modifiers.control && (event.text == "q" || event.text == "Q") {
+                Ui.quit-requested();
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+
+        key-pressed(event) => {
+            // Single-key operator shortcuts are ignored while overlays are up,
+            // matching the original behaviour for dialogs and the editor.
+            if Ui.search-open || Ui.streaming-open || Ui.settings-open || Ui.scene-editor-open || Ui.presentation-editor-open {
+                return EventResult.reject;
+            }
+
+            if event.text == Key.DownArrow || event.text == Key.RightArrow || event.text == Key.Space {
+                Ui.step-slide(1);
+                return EventResult.accept;
+            }
+            if event.text == Key.UpArrow || event.text == Key.LeftArrow {
+                Ui.step-slide(-1);
+                return EventResult.accept;
+            }
+            if event.text == Key.Return {
+                Ui.take-preview-live();
+                return EventResult.accept;
+            }
+            if event.text == "b" || event.text == "B" {
+                Ui.toggle-program-black();
+                return EventResult.accept;
+            }
+            if event.text == "n" || event.text == "N" {
+                Ui.program-next();
+                return EventResult.accept;
+            }
+            if event.text == "p" || event.text == "P" {
+                Ui.program-previous();
+                return EventResult.accept;
+            }
+            if event.text == Key.Escape {
+                Ui.toggle-program-clear();
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+
+        // Restored studio shell ------------------------------------------------
+        if !presentation-editor-open-mirror : Rectangle {
+            width: 100%;
+            height: 100%;
+            background: Theme.background;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                spacing: 0px;
+
+                HeaderBar { }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.background;
+
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+                        spacing: 0px;
+
+                        LibraryPanel { }
+                        CenterWorkspace { }
+                        ServicePanel { }
+                    }
+                }
+
+                BottomBar { }
+            }
+        }
+
+        // Restored full-screen Presentation Editor ---------------------------
+        if Ui.presentation-editor-open : PresentationEditorView {
+            width: 100%;
+            height: 100%;
+        }
+
+        // Restored "Edit scene" modal: original max-width 76rem, height
+        // min(92vh, 52rem), source row, 208px Layers, flexible stage and
+        // 256px Properties.
+        if Ui.scene-editor-open : Rectangle {
+            width: 100%;
+            height: 100%;
+            background: Theme.scrim;
+
+            TouchArea { width: 100%; height: 100%; clicked => { Ui.close-scene-editor(); } }
+
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: min(parent.width - 64px, 1216px);
+                height: min(parent.height * 0.92, 832px);
+                background: Theme.popover;
+                border-width: 1px;
+                border-color: Theme.border;
+                border-radius: Theme.radius-lg;
+                clip: true;
+
+                TouchArea { width: 100%; height: 100%; }
+
+                VerticalLayout {
+                    width: 100%;
+                    height: 100%;
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+                    spacing: 0px;
+
+                    Rectangle {
+                        height: 68px;
+                        background: Theme.popover;
+                        Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+                        VerticalLayout {
+                            x: 20px; y: 11px; width: parent.width - 72px; spacing: 2px;
+                            Text { text: "Edit scene"; color: Theme.foreground; font-size: 14px; font-weight: 500; }
+                            Text { text: Ui.scene-name + " · " + Ui.scene-meta; color: Theme.muted-foreground; font-size: 12px; overflow: elide; }
+                        }
+                    }
+
+                    // Original scene source/action row -------------------
+                    Rectangle {
+                        height: 88px;
+                        background: Theme.background;
+
+                        FlexboxLayout {
+                            width: 100%;
+                            horizontal-stretch: 1;
+                            flex-wrap: wrap;
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            padding-top: 8px;
+                            spacing-horizontal: 6px;
+                            spacing-vertical: 4px;
+
+                            LsButton { label: "Text"; size: "xs"; variant: "secondary"; clicked => { Ui.show-notice("New scene sources are not part of the Phase 2 device preview.", "warning"); } }
+                            LsButton { label: "Shape"; size: "xs"; variant: "secondary"; clicked => { Ui.show-notice("New scene sources are not part of the Phase 2 device preview.", "warning"); } }
+                            LsButton { label: "Image"; size: "xs"; variant: "secondary"; clicked => { Ui.show-notice("New scene sources are not part of the Phase 2 device preview.", "warning"); } }
+                            LsButton { label: "Camera"; size: "xs"; variant: "secondary"; clicked => { Ui.show-notice("Camera capture is not part of the Phase 2 device preview.", "warning"); } }
+                            LsButton { label: "Display"; size: "xs"; variant: "secondary"; clicked => { Ui.show-notice("Display capture is not part of the Phase 2 device preview.", "warning"); } }
+                            LsButton { label: "Window"; size: "xs"; variant: "secondary"; clicked => { Ui.show-notice("Window capture is not part of the Phase 2 device preview.", "warning"); } }
+                            LsButton { label: "Video device"; size: "xs"; variant: "secondary"; clicked => { Ui.show-notice("Video capture is not part of the Phase 2 device preview.", "warning"); } }
+                            LsButton { label: "Audio in"; size: "xs"; variant: "secondary"; clicked => { Ui.show-notice("Audio input sources are not part of the Phase 2 device preview.", "warning"); } }
+                            LsButton { label: "Media"; size: "xs"; variant: "secondary"; clicked => { Ui.show-notice("Adding media sources is not part of the Phase 2 device preview.", "warning"); } }
+                            LsButton { label: "Scene"; size: "xs"; variant: "secondary"; clicked => { Ui.show-notice("Nested scene sources are not part of the Phase 2 device preview.", "warning"); } }
+                            LsButton { label: "Browser"; size: "xs"; variant: "secondary"; clicked => { Ui.show-notice("Browser sources are not part of the native Phase 2 UI.", "warning"); } }
+                            LsButton { label: "NDI"; size: "xs"; variant: "secondary"; clicked => { Ui.show-notice("NDI discovery is not part of the Phase 2 device preview.", "warning"); } }
+                            LsButton { label: "Presentation"; size: "xs"; variant: "secondary"; clicked => { Ui.show-notice("Presentation sources are not part of the Phase 2 device preview.", "warning"); } }
+                            LsButton { label: "Undo"; size: "xs"; variant: "ghost"; enabled: false; tooltip: "Scene history is not part of the Phase 2 preview"; }
+                            LsButton { label: "Redo"; size: "xs"; variant: "ghost"; enabled: false; tooltip: "Scene history is not part of the Phase 2 preview"; }
+                            LsButton { label: "Copy"; size: "xs"; variant: "ghost"; enabled: false; tooltip: "Scene clipboard is not part of the Phase 2 preview"; }
+                            LsButton { label: "Paste"; size: "xs"; variant: "ghost"; enabled: false; tooltip: "Scene clipboard is not part of the Phase 2 preview"; }
+                            HorizontalLayout {
+                                height: 28px;
+                                spacing: 6px;
+                                alignment: center;
+                                ToggleSwitch { checked <=> Ui.snap-enabled; tooltip: "Snap layer moves to a 10 px grid"; toggled(value) => { Ui.set-snap-enabled(value); } }
+                                Text { text: "Snap"; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; }
+                            }
+                            LsButton { label: "Fit"; size: "xs"; variant: "ghost"; clicked => { Ui.show-notice("Scene zoom controls are not part of the Phase 2 preview.", "warning"); } }
+                            LsButton { label: "25%"; size: "xs"; variant: "ghost"; clicked => { Ui.show-notice("Scene zoom controls are not part of the Phase 2 preview.", "warning"); } }
+                            LsButton { label: "50%"; size: "xs"; variant: "ghost"; clicked => { Ui.show-notice("Scene zoom controls are not part of the Phase 2 preview.", "warning"); } }
+                            LsButton { label: "75%"; size: "xs"; variant: "ghost"; clicked => { Ui.show-notice("Scene zoom controls are not part of the Phase 2 preview.", "warning"); } }
+                            LsButton { label: "100%"; size: "xs"; variant: "secondary"; clicked => { Ui.show-notice("Scene zoom controls are not part of the Phase 2 preview.", "warning"); } }
+                        }
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: transparent;
+
+                        SceneEditorView {
+                            width: 100%;
+                            height: 100%;
+                            embedded: true;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 52px;
+                        background: Theme.card;
+                        Rectangle { x: 0; y: 0; width: parent.width; height: 1px; background: Theme.border; }
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            padding-left: 20px;
+                            padding-right: 20px;
+                            spacing: 8px;
+                            Text { text: "Changes apply to the session preview immediately. Drag to move · handles resize · arrows nudge."; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            LsButton { label: "Cancel"; size: "sm"; variant: "ghost"; clicked => { Ui.close-scene-editor(); } }
+                            LsButton { label: "Save scene"; size: "sm"; variant: "primary"; clicked => { Ui.show-notice("The scene is updated in the session preview. Scene persistence is not part of Phase 2.", "warning"); Ui.close-scene-editor(); } }
+                        }
+                    }
+                }
+
+                LsIconButton {
+                    x: parent.width - 38px;
+                    y: 12px;
+                    icon: Icons.close;
+                    size: "sm";
+                    tooltip: "Close scene editor";
+                    clicked => { Ui.close-scene-editor(); }
+                }
+            }
+        }
+
+        if Ui.settings-open : SettingsModal { }
+        if Ui.streaming-open : StreamingModal { }
+        if Ui.slide-settings-open : SlideSettingsSheet { }
+        if Ui.song-editor-open : SongEditorDialog { }
+        if Ui.service-manager-open : ServiceManagerDialog { }
+        if Ui.service-item-editor-open : ServiceItemEditorDialog { }
+        if Ui.file-dialog-open : FileTransferDialog { }
+        if Ui.sermon-open : SermonOutlineDialog { }
+        // Dropdown menus are anchored to the triggering control in window
+        // coordinates, matching the original Radix menu behaviour.
+        if Ui.menu-id != "" : Rectangle {
+            width: 100%;
+            height: 100%;
+            background: transparent;
+
+            TouchArea { width: 100%; height: 100%; clicked => { Ui.close-menu(); } }
+
+            panel := Rectangle {
+                width: Ui.menu-id == "header-outputs" ? 256px : Ui.menu-id == "header-more" ? 240px : Ui.menu-id == "service-add" ? 224px : Ui.menu-id == "editor-file" ? 224px : 208px;
+                height: Ui.menu-id == "header-outputs" ? 164px : Ui.menu-id == "header-more" ? 228px : Ui.menu-id == "service-add" ? 342px : Ui.menu-id == "editor-file" ? 266px : 428px;
+                x: max(8px, min(Ui.menu-x, parent.width - self.width - 8px));
+                y: max(8px, min(Ui.menu-y, parent.height - self.height - 8px));
+                background: Theme.popover;
+                border-width: 1px;
+                border-color: Theme.border;
+                border-radius: Theme.radius-md;
+                clip: true;
+
+                if Ui.menu-id == "header-outputs" : HeaderOutputsMenu { width: 100%; height: 100%; }
+                if Ui.menu-id == "header-more" : HeaderMoreMenu { width: 100%; height: 100%; }
+                if Ui.menu-id == "service-add" : ServiceAddMenu { width: 100%; height: 100%; }
+                if Ui.menu-id == "service-more" : ServiceMoreMenu { width: 100%; height: 100%; }
+                if Ui.menu-id == "editor-file" : EditorFileMenu { width: 100%; height: 100%; }
+            }
+        }
+
+        // Toast: local notice/warning feedback floats above the production bar.
+        if Ui.has-notice || Ui.has-warning : Rectangle {
+            x: parent.width - self.width - 16px;
+            y: parent.height - self.height - 72px;
+            width: 380px;
+            height: 58px;
+            background: Theme.popover;
+            border-width: 1px;
+            border-color: Theme.border;
+            border-radius: Theme.radius-md;
+
+            TouchArea { width: 100%; height: 100%; }
+
+            Rectangle {
+                x: 0; y: 0; width: 3px; height: parent.height;
+                background: (Ui.has-notice ? Ui.notice-tone : "warning") == "success" ? Theme.success : (Ui.has-notice ? Ui.notice-tone : "warning") == "danger" ? Theme.destructive : Theme.warning;
+            }
+            Text {
+                x: 14px; y: 6px; width: parent.width - 48px; height: parent.height - 12px;
+                text: Ui.has-notice ? Ui.notice-text : Ui.warning-text;
+                color: Theme.foreground;
+                font-size: 12px;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+            LsIconButton {
+                x: parent.width - 32px; y: 8px;
+                icon: Icons.close;
+                size: "xs";
+                tooltip: "Dismiss";
+                clicked => { Ui.dismiss-notice(); }
+            }
+        }
+
+        // Search sits at the top of the overlay stack (the original global
+        // command dialog can be opened from any screen, including the editor).
+        if Ui.search-open : Rectangle {
+            width: 100%;
+            height: 100%;
+            SearchModal {
+                width: 100%;
+                height: 100%;
+            }
+        }
+
+        if Ui.confirm-open : ConfirmDialog { }
+    }
+}

@@ -1,0 +1,75 @@
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Module, NavRow } from "../types.slint";
+import { AppIcon } from "icon.slint";
+
+// One keyboard-focusable sidebar entry. The icon is selected from the module
+// enum so navigation cannot drift from the core-owned module list.
+export component NavItem inherits Rectangle {
+    in-out property <NavRow> entry;
+
+    callback activated();
+
+    height: 33px;
+    border-radius: 6px;
+    background: root.entry.active ? Theme.nav-active : ta.has-hover ? Theme.nav-hover : transparent;
+
+    property <image> module-icon: root.entry.module == Module.dashboard ? Icons.dashboard : root.entry.module == Module.live-studio ? Icons.live : root.entry.module == Module.presentations ? Icons.presentations : root.entry.module == Module.scene-editor ? Icons.scenes : root.entry.module == Module.media ? Icons.media : root.entry.module == Module.songs ? Icons.songs : root.entry.module == Module.bible ? Icons.bible : root.entry.module == Module.service ? Icons.service : root.entry.module == Module.displays ? Icons.displays : root.entry.module == Module.streaming ? Icons.streaming : root.entry.module == Module.obs ? Icons.obs : root.entry.module == Module.ndi ? Icons.ndi : root.entry.module == Module.audio ? Icons.audio : root.entry.module == Module.video ? Icons.video : root.entry.module == Module.activity ? Icons.activity : Icons.preferences;
+
+    accessible-role: button;
+    accessible-label: root.entry.label + (root.entry.shortcut == "" ? "" : ", shortcut " + root.entry.shortcut);
+    accessible-action-default => { root.activated(); }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { focus-scope.focus(); root.activated(); }
+    }
+
+    focus-scope := FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(event) => {
+            if !event.repeat && (event.text == Key.Space || event.text == Key.Return) {
+                root.activated();
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+    }
+
+    if focus-scope.has-focus : Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.focus-ring;
+    }
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding-left: 9px;
+        padding-right: 8px;
+        spacing: 9px;
+
+        AppIcon {
+            icon: root.module-icon;
+            icon-size: 15px;
+            tint: root.entry.active ? Theme.text : Theme.text-muted;
+        }
+        Text {
+            text: root.entry.label;
+            color: root.entry.active ? Theme.text : Theme.text-muted;
+            font-size: 12px;
+            font-weight: root.entry.active ? 600 : 500;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if root.entry.shortcut != "" : Text {
+            text: root.entry.shortcut;
+            color: Theme.text-faint;
+            font-size: 10px;
+            vertical-alignment: center;
+        }
+    }
+}

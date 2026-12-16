@@ -1,0 +1,17 @@
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+
+// Maps a stable kind key from the core model to the shared icon set.
+export component KindIcon inherits Image {
+    in-out property <string> kind;
+    in-out property <length> icon-size: 15px;
+    in-out property <color> tint: Theme.text-muted;
+
+    property <image> resolved: root.kind == "text" ? Icons.text : root.kind == "image" ? Icons.image : root.kind == "video" ? Icons.video : root.kind == "audio" ? Icons.audio : root.kind == "camera" ? Icons.camera : root.kind == "capture" ? Icons.screen : root.kind == "shape" ? Icons.shape : root.kind == "logo" ? Icons.logo : root.kind == "slide" ? Icons.slide : root.kind == "ndi" ? Icons.ndi : root.kind == "pdf" ? Icons.save : root.kind == "song" ? Icons.songs : root.kind == "scripture" ? Icons.bible : root.kind == "sermon" ? Icons.mic : root.kind == "announcement" ? Icons.live : root.kind == "countdown" ? Icons.live : root.kind == "header" ? Icons.service : root.kind == "prayer" ? Icons.songs : root.kind == "benediction" ? Icons.service : root.kind == "folder" ? Icons.folder : Icons.layers;
+
+    width: root.icon-size;
+    height: root.icon-size;
+    source: root.resolved;
+    colorize: root.tint;
+    accessible-role: none;
+}

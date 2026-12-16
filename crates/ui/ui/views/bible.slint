@@ -1,0 +1,250 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { ActionButton } from "../components/button.slint";
+import { AppBadge } from "../components/badge.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { ListRow } from "../components/list-row.slint";
+import { VerseCard } from "../components/verse-card.slint";
+
+// Bible library: 30 catalogue entries are shown, but only three carry starter
+// preview passages. Selecting an unloaded translation shows an honest empty
+// state instead of substituting or fabricating scripture text.
+export component BibleView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.window-bg;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        Rectangle {
+            height: 48px;
+            background: Theme.window-bg;
+
+            Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+
+                AppBadge { width: 132px; label: "PREVIEW CORPUS"; tone: "preview"; dot: true; }
+                Text {
+                    text: Ui.bible-preview-status;
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                ActionButton { width: 132px; label: "Add to service"; icon: Icons.service; has-icon: true; enabled: false; tooltip: "Service linking is not implemented in Phase 2"; }
+                ActionButton { width: 104px; label: "Copy verse"; icon: Icons.duplicate; has-icon: true; enabled: false; tooltip: "Clipboard integration is not implemented in Phase 2"; }
+            }
+        }
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+            spacing: 0px;
+
+            // Books and chapters --------------------------------------------
+            Rectangle {
+                width: 226px;
+                background: Theme.sidebar-bg;
+
+                VerticalLayout {
+                    padding-left: 9px;
+                    padding-right: 8px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 6px;
+
+                    Text {
+                        text: "BOOKS";
+                        color: Theme.text-faint;
+                        font-size: 10px;
+                        font-weight: 600;
+                        letter-spacing: 1.0px;
+                        height: 20px;
+                        vertical-alignment: center;
+                    }
+
+                    if Ui.bible-books.length == 0 : EmptyState {
+                        state-height: 120px;
+                        icon: Icons.bible;
+                        title: "No preview books";
+                        message: "This translation has no passages loaded.";
+                    }
+
+                    for book in Ui.bible-books : ListRow {
+                        title: book.name;
+                        detail: book.chapters;
+                        active: book.active;
+                        has-icon: true;
+                        icon: Icons.bible;
+                        clicked => { Ui.select-bible-book(book.name); }
+                    }
+
+                    Rectangle { height: 8px; background: transparent; }
+
+                    Text {
+                        text: "CHAPTERS";
+                        color: Theme.text-faint;
+                        font-size: 10px;
+                        font-weight: 600;
+                        letter-spacing: 1.0px;
+                        height: 20px;
+                        vertical-alignment: center;
+                    }
+
+                    FlexboxLayout {
+                        flex-wrap: wrap;
+                        spacing-horizontal: 6px;
+                        spacing-vertical: 6px;
+
+                        for chapter in Ui.bible-chapters : ActionButton {
+                            width: 52px;
+                            height: 28px;
+                            label: chapter.label;
+                            selected: chapter.active;
+                            clicked => { Ui.select-bible-chapter(chapter.number); }
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; background: transparent; }
+
+                    Text {
+                        text: "Preview passages are public-domain excerpts stored in the core workspace. The complete legacy corpus is not imported in Phase 2.";
+                        color: Theme.text-faint;
+                        font-size: 10px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // Reader ---------------------------------------------------------
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.window-bg;
+
+                VerticalLayout {
+                    padding-left: 22px;
+                    padding-right: 22px;
+                    padding-top: 14px;
+                    padding-bottom: 14px;
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        height: 34px;
+                        spacing: 10px;
+
+                        Text {
+                            text: Ui.bible-reference;
+                            color: Theme.text;
+                            font-size: 17px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: Ui.bible-translation-name;
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                    }
+
+                    if !Ui.bible-has-preview : EmptyState {
+                        vertical-stretch: 1;
+                        icon: Icons.bible;
+                        title: "Preview text not loaded";
+                        message: Ui.bible-empty-message;
+                    }
+
+                    if Ui.bible-has-preview : ScrollView {
+                        vertical-stretch: 1;
+                        width: 100%;
+
+                        VerticalLayout {
+                            width: 100%;
+                            spacing: 8px;
+
+                            for verse in Ui.bible-verses : VerseCard {
+                                verse: verse;
+                                clicked => { Ui.select-bible-verse(verse.number); }
+                            }
+
+                            Rectangle { height: 6px; background: transparent; }
+                            Text {
+                                text: "Selected: " + Ui.bible-selected-verse;
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: "Click a verse to select it. Sending scripture to the live output is not implemented in Phase 2.";
+                                color: Theme.text-faint;
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Translation catalogue -----------------------------------------
+            Rectangle {
+                width: 246px;
+                background: Theme.sidebar-bg;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                VerticalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 4px;
+
+                    Text {
+                        text: "TRANSLATIONS";
+                        color: Theme.text-faint;
+                        font-size: 10px;
+                        font-weight: 600;
+                        letter-spacing: 1.0px;
+                        height: 20px;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: "Catalogue entries with a preview marker have starter passages loaded.";
+                        color: Theme.text-faint;
+                        font-size: 10px;
+                        wrap: word-wrap;
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        width: 100%;
+
+                        VerticalLayout {
+                            width: 100%;
+                            spacing: 1px;
+
+                            for translation in Ui.bible-translations : ListRow {
+                                title: translation.abbreviation + " · " + translation.name;
+                                detail: translation.language;
+                                meta: translation.preview-loaded ? "Preview" : "—";
+                                active: translation.active;
+                                clicked => { Ui.select-bible-translation(translation.id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

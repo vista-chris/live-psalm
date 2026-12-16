@@ -1,0 +1,42 @@
+import { Theme } from "../theme.slint";
+
+export component InfoRow inherits Rectangle {
+    in-out property <string> label;
+    in-out property <string> value;
+
+    height: 34px;
+    background: transparent;
+
+    accessible-role: text;
+    accessible-label: root.label + ": " + root.value;
+
+    Rectangle {
+        x: 0;
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border;
+    }
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        spacing: 12px;
+
+        Text {
+            text: root.label;
+            color: Theme.text-muted;
+            font-size: 11px;
+            width: 118px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.value;
+            color: Theme.text;
+            font-size: 11px;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}

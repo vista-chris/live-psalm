@@ -1,0 +1,159 @@
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { StageLayerRow } from "../types.slint";
+
+// Native schematic stage used by both Live Studio (read-only preview) and the
+// Scene Editor (interactive). Scene coordinates are 1920×1080; the component
+// scales them with plain Slint geometry. There is no HTML canvas or GPU
+// renderer here: the later GPU engine will replace this schematic output while
+// keeping the same core-owned scene document and interaction callbacks.
+export component SceneStage inherits Rectangle {
+    in-out property <[StageLayerRow]> layers;
+    in-out property <color> stage-background: Theme.stage-bg;
+    in-out property <bool> interactive: true;
+    in-out property <bool> has-selection: false;
+
+    callback layer-selected(string, bool);
+    callback layer-moved(string, int, int);
+    callback canvas-clicked();
+    callback media-dropped(string);
+    callback reset-requested();
+
+    property <length> stage-width: min(root.width, root.height * 16 / 9);
+    property <length> stage-height: root.stage-width * 9 / 16;
+    property <string> dragging-id;
+    property <length> drag-start-x;
+    property <length> drag-start-y;
+    property <length> drag-dx: 0px;
+    property <length> drag-dy: 0px;
+    property <bool> dragging;
+
+    background: Theme.stage-bg;
+    clip: true;
+
+    stage := Rectangle {
+        x: (root.width - root.stage-width) / 2;
+        y: (root.height - root.stage-height) / 2;
+        width: root.stage-width;
+        height: root.stage-height;
+        background: root.stage-background;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+
+        background-touch := TouchArea {
+            enabled: root.interactive;
+            clicked => { root.canvas-clicked(); }
+        }
+
+        for layer in root.layers : Rectangle {
+            x: (layer.x / 1920) * stage.width + (root.dragging-id == layer.id ? root.drag-dx : 0px);
+            y: (layer.y / 1080) * stage.height + (root.dragging-id == layer.id ? root.drag-dy : 0px);
+            width: (layer.width / 1920) * stage.width;
+            height: (layer.height / 1080) * stage.height;
+            background: layer.kind == "text" ? transparent : layer.fill;
+            opacity: layer.opacity;
+            border-width: layer.selected ? 2px : 0px;
+            border-color: Theme.preview;
+            transform-rotation: layer.rotation * 1deg;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+            clip: layer.kind != "text";
+
+            if layer.kind == "text" : Text {
+                text: layer.text;
+                color: layer.fill;
+                font-size: max(8px, stage.height * (layer.text-size / 1080));
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+
+            if layer.kind != "text" && layer.kind != "shape" : Text {
+                text: layer.kind-label;
+                color: rgba(255, 255, 255, 0.56);
+                font-size: 10px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            if root.interactive : TouchArea {
+                mouse-cursor: pointer;
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                        root.dragging-id = layer.id;
+                        root.dragging = false;
+                        root.drag-start-x = self.mouse-x;
+                        root.drag-start-y = self.mouse-y;
+                        root.drag-dx = 0px;
+                        root.drag-dy = 0px;
+                        root.layer-selected(layer.id, event.modifiers.shift || event.modifiers.control);
+                    } else if event.kind == PointerEventKind.move && root.dragging-id == layer.id && self.pressed {
+                        root.drag-dx = self.mouse-x - root.drag-start-x;
+                        root.drag-dy = self.mouse-y - root.drag-start-y;
+                        root.dragging = root.drag-dx > 3px || root.drag-dx < -3px || root.drag-dy > 3px || root.drag-dy < -3px;
+                    } else if event.kind == PointerEventKind.up && root.dragging-id == layer.id {
+                        if root.dragging && !layer.locked {
+                            root.layer-moved(layer.id, (root.drag-dx / stage.width * 1920).round(), (root.drag-dy / stage.height * 1080).round());
+                        }
+                        root.dragging-id = "";
+                        root.dragging = false;
+                        root.drag-dx = 0px;
+                        root.drag-dy = 0px;
+                    }
+                }
+            }
+        }
+
+        if root.interactive : DropArea {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+
+            can-drop(event) => { Ui.can-drop-media(event.data) ? DragAction.copy : DragAction.none; }
+            dropped(event) => {
+                root.media-dropped(Ui.transfer-to-string(event.data));
+                return DragAction.copy;
+            }
+        }
+    }
+
+    if root.interactive : Rectangle {
+        x: stage.x + 8px;
+        y: stage.y + 8px;
+        width: 136px;
+        height: 22px;
+        border-radius: 5px;
+        background: #0d1116cc;
+
+        Text {
+            text: "1920 × 1080 · schematic";
+            color: rgba(255, 255, 255, 0.64);
+            font-size: 9px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "Clear layer selection";
+                enabled: root.interactive && root.has-selection;
+                activated => { root.canvas-clicked(); }
+            }
+            MenuItem {
+                title: "Add media from the library";
+                enabled: false;
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Reset preview workspace…";
+                enabled: true;
+                activated => { root.reset-requested(); }
+            }
+        }
+    }
+}

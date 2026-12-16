@@ -1,0 +1,31 @@
+import { Theme } from "../theme.slint";
+
+// Original EmptyState: plain text, centred, no decorative icon tile.
+export component LsEmptyState inherits Rectangle {
+    in-out property <string> title;
+    in-out property <string> description;
+    in-out property <length> state-height: 110px;
+
+    height: root.state-height;
+    background: transparent;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+
+        Text {
+            text: root.title;
+            color: Theme.foreground;
+            font-size: 13px;
+            font-weight: 500;
+            horizontal-alignment: center;
+        }
+        if root.description != "" : Text {
+            text: root.description;
+            color: Theme.muted-foreground;
+            font-size: 11px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}

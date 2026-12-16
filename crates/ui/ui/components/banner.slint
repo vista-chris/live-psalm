@@ -1,0 +1,40 @@
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { AppIcon } from "icon.slint";
+
+export component Banner inherits Rectangle {
+    in-out property <string> message;
+    in-out property <string> tone: "info";
+
+    height: 40px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.tone == "error" ? Theme.error : root.tone == "warning" ? Theme.warning : root.tone == "success" ? Theme.success : Theme.info;
+    background: root.tone == "error" ? Theme.error-soft : root.tone == "warning" ? Theme.warning-soft : root.tone == "success" ? Theme.success-soft : Theme.info-soft;
+
+    accessible-role: text;
+    accessible-label: root.message;
+
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 9px;
+
+        AppIcon {
+            icon: root.tone == "error" || root.tone == "warning" ? Icons.warning : root.tone == "success" ? Icons.check : Icons.info;
+            icon-size: 15px;
+            tint: root.tone == "error" ? Theme.error : root.tone == "warning" ? Theme.warning : root.tone == "success" ? Theme.success : Theme.info;
+        }
+        Text {
+            text: root.message;
+            color: root.tone == "error" ? Theme.error : root.tone == "warning" ? Theme.warning : root.tone == "success" ? Theme.success : Theme.info;
+            font-size: 12px;
+            font-weight: 500;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+    }
+}

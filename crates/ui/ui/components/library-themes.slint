@@ -1,0 +1,117 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+
+component ThemePreviewCard inherits Rectangle {
+    in-out property <string> name;
+    in-out property <color> preview-bg;
+    in-out property <color> preview-accent;
+    in-out property <color> preview-text;
+    in-out property <bool> selected: false;
+    callback clicked();
+
+    width: 132px;
+    height: 98px;
+    border-width: 1px;
+    border-color: root.selected ? rgba(228, 228, 231, 0.4) : Theme.border;
+    border-radius: Theme.radius-sm;
+    background: Theme.card;
+
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => { root.clicked(); }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 0px;
+        Rectangle {
+            height: 72px;
+            background: root.preview-bg;
+            clip: true;
+            Rectangle {
+                x: 0; y: 36px; width: 100%; height: 36px; background: root.preview-bg;
+            }
+            Text {
+                x: 8px; y: 0; width: parent.width - 16px; height: parent.height;
+                text: "Aa";
+                color: root.preview-text;
+                font-size: 20px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            height: 26px;
+            background: Theme.card;
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                padding-left: 6px;
+                padding-right: 6px;
+                spacing: 4px;
+                Text { text: root.name; color: Theme.foreground; font-size: 11px; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                Rectangle { width: 10px; height: 10px; border-radius: 5px; border-width: 1px; border-color: Theme.border; background: root.preview-accent; }
+            }
+        }
+    }
+}
+
+export component ThemesLibraryTab inherits Rectangle {
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    background: Theme.card;
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 10px;
+
+            HorizontalLayout {
+                height: 20px;
+                Text { text: "THEMES"; color: Theme.muted-foreground; font-size: 11px; font-weight: 500; letter-spacing: 0.7px; vertical-alignment: center; horizontal-stretch: 1; }
+                Text { text: Ui.theme-rows.length + " presets"; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; }
+            }
+
+            FlexboxLayout {
+                horizontal-stretch: 1;
+                flex-wrap: wrap;
+                spacing-horizontal: 8px;
+                spacing-vertical: 8px;
+
+                for theme in Ui.theme-rows : ThemePreviewCard {
+                    name: theme.name;
+                    preview-bg: theme.background;
+                    preview-accent: theme.accent;
+                    preview-text: theme.foreground;
+                    selected: theme.selected;
+                    clicked => { Ui.select-theme(theme.id); }
+                }
+            }
+
+            Text {
+                text: "The active theme is the base for Slide Settings. Bible and song scopes keep their own overrides when the theme changes.";
+                color: Theme.muted-foreground;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+            Text {
+                text: "Active: " + Ui.active-theme-name + " · edit sizes, fonts and bands in Slide settings.";
+                color: Theme.muted-foreground;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

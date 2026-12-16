@@ -1,0 +1,166 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Module } from "../types.slint";
+import { Icons } from "../icons.slint";
+import { Card, PanelHeader } from "../components/card.slint";
+import { ActionButton, FillButton } from "../components/button.slint";
+import { AppBadge } from "../components/badge.slint";
+import { Banner } from "../components/banner.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { InfoRow } from "../components/info-row.slint";
+import { ServiceItemRowView } from "../components/service-item-row.slint";
+
+// Service manager: the run sheet is a preview plan owned by the core. Item
+// selection, the plan metadata and the selected-item inspector are real;
+// editing, reordering, live triggering and timing are clearly unavailable.
+export component ServiceView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.window-bg;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        Rectangle {
+            height: 48px;
+            background: Theme.window-bg;
+
+            Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+
+                AppBadge { width: 112px; label: "PREVIEW PLAN"; tone: "preview"; dot: true; }
+                Text { text: Ui.service-title; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                Text { text: Ui.service-meta; color: Theme.text-faint; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                ActionButton { width: 98px; label: "Add item"; icon: Icons.plus; has-icon: true; enabled: false; tooltip: "Run-sheet editing is not implemented in Phase 2"; }
+                ActionButton { width: 116px; label: "Edit plan"; icon: Icons.text; has-icon: true; enabled: false; tooltip: "Run-sheet editing is not implemented in Phase 2"; }
+            }
+        }
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+            spacing: 0px;
+
+            Rectangle {
+                width: 430px;
+                background: Theme.sidebar-bg;
+
+                VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 8px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 6px;
+
+                    HorizontalLayout {
+                        height: 22px;
+                        spacing: 6px;
+
+                        Text { text: "RUN SHEET"; color: Theme.text-faint; font-size: 10px; font-weight: 600; letter-spacing: 1.0px; vertical-alignment: center; horizontal-stretch: 1; }
+                        Text { text: "Order of service"; color: Theme.text-faint; font-size: 10px; vertical-alignment: center; }
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        width: 100%;
+
+                        VerticalLayout {
+                            width: 100%;
+                            spacing: 4px;
+
+                            for item in Ui.service-rows : ServiceItemRowView {
+                                entry: item;
+                                clicked => { Ui.select-service-item(item.id); }
+                                reset-requested => { Ui.show-dialog("reset"); }
+                            }
+                        }
+                    }
+
+                    Banner {
+                        message: "Starter service plan. Items cannot yet be added, reordered or timed.";
+                        tone: "info";
+                    }
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.window-bg;
+
+                if !Ui.service-has-selection : EmptyState {
+                    width: 100%;
+                    height: 100%;
+                    icon: Icons.service;
+                    title: "Select a run-sheet item";
+                    message: "Choose an item to inspect its details and cue.";
+                }
+
+                if Ui.service-has-selection : ScrollView {
+                    width: 100%;
+                    height: 100%;
+
+                    VerticalLayout {
+                        padding-left: 22px;
+                        padding-right: 22px;
+                        padding-top: 16px;
+                        padding-bottom: 22px;
+                        spacing: 12px;
+
+                        PanelHeader {
+                            title: "Selected item";
+                            subtitle: "Run-sheet details and future live controls";
+                        }
+
+                        AppBadge { width: 132px; label: Ui.service-selected-kind; tone: "preview"; dot: true; }
+                        Text { text: Ui.service-selected-title; color: Theme.text; font-size: 20px; font-weight: 600; wrap: word-wrap; }
+                        Text { text: Ui.service-selected-detail; color: Theme.text-muted; font-size: 12px; wrap: word-wrap; }
+
+                        Card {
+                            horizontal-stretch: 1;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 2px;
+
+                                InfoRow { label: "Planned duration"; value: Ui.service-selected-duration; }
+                                InfoRow { label: "Cue / owner"; value: Ui.service-selected-cue; }
+                                InfoRow { label: "Item kind"; value: Ui.service-selected-kind; }
+                                InfoRow { label: "Source"; value: "Starter preview plan"; }
+                            }
+                        }
+
+                        Banner {
+                            message: "Service timing, run control, media triggering and live navigation are not implemented in Phase 2. Plan data is starter content held in memory.";
+                            tone: "info";
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            FillButton { horizontal-stretch: 1; label: "Take to live"; icon: Icons.live; has-icon: true; enabled: false; tooltip: "Live triggering is not implemented in Phase 2"; }
+                            FillButton { horizontal-stretch: 1; label: "Edit item"; icon: Icons.text; has-icon: true; enabled: false; tooltip: "Run-sheet editing is not implemented in Phase 2"; }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            ActionButton { width: 150px; label: "Open Live Studio"; icon: Icons.live; has-icon: true; clicked => { Ui.navigate(Module.live-studio); } }
+                            ActionButton { width: 150px; label: "Open Scene Editor"; icon: Icons.scenes; has-icon: true; clicked => { Ui.navigate(Module.scene-editor); } }
+                        }
+
+                        Text {
+                            text: "The service plan will become the schedule that drives presentations, songs, scripture and scenes once the production engine is available.";
+                            color: Theme.text-faint;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,557 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Ui } from "../state.slint";
+import { Icons } from "../icons.slint";
+import { AppIcon } from "../components/icon.slint";
+import { LsButton, LsIconButton } from "../components/ui-button.slint";
+import { LsInput, LsTextarea } from "../components/ui-input.slint";
+import { TextAreaField } from "../components/text-area-field.slint";
+import { LsEmptyState } from "../components/ui-empty-state.slint";
+import { SegmentedControl } from "../components/segmented-control.slint";
+import { SlidePreviewCanvas } from "../components/slide-canvas.slint";
+import { SelectField } from "../components/select-field.slint";
+
+component EditorRule inherits Rectangle {
+    width: 1px;
+    height: 20px;
+    background: Theme.border;
+}
+
+component InspectorHeading inherits Text {
+    color: Theme.foreground;
+    font-size: 12px;
+    font-weight: 500;
+    height: 20px;
+    vertical-alignment: center;
+}
+
+component InspectorLabel inherits Text {
+    color: Theme.muted-foreground;
+    font-size: 11px;
+    font-weight: 500;
+    height: 16px;
+    vertical-alignment: center;
+}
+
+// Restored Presentation Editor: full-screen overlay with the original 48px
+// contextual toolbar, 216px slide navigator, dark working canvas, 304px
+// Inspector and 28px status footer. Text, typography, alignment and background
+// edits are real typed core commands; object/document-engine tools are shown
+// with explicit unavailable feedback instead of pretending to succeed.
+export component PresentationEditorView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.background;
+
+    property <bool> navigator-collapsed: false;
+    property <string> inspector-tab: "design";
+    property <string> media-path: "";
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        vertical-stretch: 1;
+        spacing: 0px;
+
+        // Toolbar ------------------------------------------------------------
+        Rectangle {
+            height: 48px;
+            background: Theme.card;
+            Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 4px;
+
+                LsIconButton { icon: Icons.chevron-left; size: "sm"; tooltip: "Back to Live Psalms"; clicked => { Ui.close-presentation-editor(); } }
+
+                Rectangle {
+                    width: 190px;
+                    height: 28px;
+                    background: transparent;
+                    accessible-role: text;
+                    accessible-label: Ui.presentation-title;
+
+                    Text {
+                        x: 6px; y: 0; width: parent.width - 12px; height: parent.height;
+                        text: Ui.presentation-title;
+                        color: Theme.foreground;
+                        font-size: 12px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Tooltip { text: @markdown("Current presentation"); }
+                }
+
+                Rectangle {
+                    width: 92px;
+                    height: 22px;
+                    border-radius: Theme.radius-sm;
+                    background: Theme.warning-soft;
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        spacing: 4px;
+                        alignment: center;
+                        Rectangle { width: 5px; height: 5px; border-radius: 3px; background: Theme.warning; }
+                        Text { text: "Saved content"; color: Theme.warning; font-size: 10px; vertical-alignment: center; }
+                    }
+                }
+
+                LsButton {
+                    label: "Library";
+                    icon: Icons.folder;
+                    has-icon: true;
+                    size: "sm";
+                    variant: "secondary";
+                    tooltip: "Saved presentations (Ctrl+O)";
+                    clicked => {
+                        Ui.set-library-tab("presentations");
+                        Ui.close-presentation-editor();
+                    }
+                }
+
+                EditorRule { }
+                LsIconButton { icon: Icons.undo; size: "sm"; enabled: Ui.editor-can-undo; tooltip: Ui.editor-undo-label; clicked => { Ui.edit-undo(); } }
+                LsIconButton { icon: Icons.redo; size: "sm"; enabled: Ui.editor-can-redo; tooltip: Ui.editor-redo-label; clicked => { Ui.edit-redo(); } }
+                EditorRule { }
+                LsIconButton { icon: Icons.text; size: "sm"; enabled: Ui.has-slide; tooltip: "Add a text element"; clicked => { Ui.add-text-element(); } }
+                LsIconButton { icon: Icons.image; size: "sm"; enabled: Ui.has-slide; tooltip: "Insert image from the media path in Layers"; clicked => { Ui.insert-image(root.media-path); } }
+                LsIconButton { icon: Icons.film; size: "sm"; enabled: Ui.has-slide; tooltip: "Insert video reference from the media path in Layers"; clicked => { Ui.insert-video(root.media-path); } }
+                EditorRule { }
+                LsIconButton { icon: Icons.align-left; size: "sm"; enabled: Ui.has-slide; tooltip: "Align text left"; clicked => { Ui.set-slide-align("left"); } }
+                LsIconButton { icon: Icons.align-center; size: "sm"; enabled: Ui.has-slide; tooltip: "Align text centre"; clicked => { Ui.set-slide-align("center"); } }
+                LsIconButton { icon: Icons.align-right; size: "sm"; enabled: Ui.has-slide; tooltip: "Align text right"; clicked => { Ui.set-slide-align("right"); } }
+                EditorRule { }
+                LsIconButton { icon: Icons.trash; size: "sm"; enabled: Ui.editor-selection-has-elements; tooltip: "Delete selected object"; clicked => { Ui.delete-selected-element(); } }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                LsIconButton { icon: Icons.search; size: "sm"; variant: "ghost"; enabled: false; tooltip: "Canvas zoom controls are not part of Phase 3.5"; }
+                file-button := LsButton {
+                    label: "File";
+                    variant: "ghost";
+                    size: "sm";
+                    clicked => { Ui.open-menu("editor-file", file-button.absolute-position.x, file-button.absolute-position.y + file-button.height + 6px); }
+                }
+                LsButton {
+                    label: "Preview";
+                    icon: Icons.eye;
+                    has-icon: true;
+                    variant: "secondary";
+                    size: "sm";
+                    tooltip: "Send current slide to Preview";
+                    clicked => { Ui.take-preview-live(); }
+                }
+                LsButton {
+                    label: "Take live";
+                    icon: Icons.play;
+                    has-icon: true;
+                    variant: "live";
+                    size: "sm";
+                    tooltip: "Take the current slide to Program";
+                    clicked => { Ui.take-preview-live(); }
+                }
+            }
+        }
+
+        // Body ---------------------------------------------------------------
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.background;
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                spacing: 0px;
+
+                // Slide navigator (expanded / collapsed) --------------------
+                if root.navigator-collapsed : Rectangle {
+                    width: 48px;
+                    height: 100%;
+                    background: Theme.card;
+                    Rectangle { x: parent.width - 1px; y: 0; width: 1px; height: parent.height; background: Theme.border; }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        padding-top: 10px;
+                        spacing: 6px;
+                        alignment: start;
+                        LsIconButton { icon: Icons.chevron-right; size: "sm"; tooltip: "Show slide navigator"; clicked => { root.navigator-collapsed = false; } }
+                        Rectangle { x: (parent.width - self.width) / 2; width: 24px; height: 1px; background: Theme.border; }
+                        Text { text: "\{Ui.center-slides.length}"; color: Theme.muted-foreground; font-size: 10px; horizontal-alignment: center; }
+                        LsIconButton { icon: Icons.plus; size: "sm"; tooltip: "Add slide"; clicked => { Ui.add-slide(); } }
+                        LsIconButton { icon: Icons.duplicate; size: "sm"; tooltip: "Duplicate selected slide"; clicked => { Ui.duplicate-slide(); } }
+                        LsIconButton { icon: Icons.trash; size: "sm"; tooltip: "Delete selected slide"; clicked => { Ui.delete-slide(); } }
+                        LsIconButton { icon: Icons.presentations; size: "sm"; enabled: false; tooltip: "Layout presets are not part of Phase 3.5"; }
+                    }
+                }
+
+                if !root.navigator-collapsed : Rectangle {
+                    width: 216px;
+                    height: 100%;
+                    background: Theme.card;
+                    Rectangle { x: parent.width - 1px; y: 0; width: 1px; height: parent.height; background: Theme.border; }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+                        spacing: 0px;
+
+                        Rectangle {
+                            height: 40px;
+                            background: Theme.card;
+                            Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                padding-left: 10px;
+                                padding-right: 8px;
+                                spacing: 4px;
+                                Text { text: "Slides"; color: Theme.foreground; font-size: 12px; font-weight: 500; vertical-alignment: center; }
+                                Text { text: "\{Ui.center-slides.length}"; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; }
+                                Rectangle { horizontal-stretch: 1; }
+                                LsIconButton { icon: Icons.plus; size: "xs"; tooltip: "Add slide"; clicked => { Ui.add-slide(); } }
+                                LsIconButton { icon: Icons.duplicate; size: "xs"; tooltip: "Duplicate selected slide"; clicked => { Ui.duplicate-slide(); } }
+                                LsIconButton { icon: Icons.trash; size: "xs"; tooltip: "Delete selected slide"; clicked => { Ui.delete-slide(); } }
+                                LsIconButton { icon: Icons.chevron-left; size: "xs"; tooltip: "Collapse slide navigator"; clicked => { root.navigator-collapsed = true; } }
+                            }
+                        }
+
+                        ScrollView {
+                            vertical-stretch: 1;
+                            width: 100%;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                width: 100%;
+                                padding: 8px;
+                                spacing: 4px;
+
+                                for slide in Ui.center-slides : Rectangle {
+                                    height: 132px;
+                                    background: slide.selected ? Theme.accent : nav-touch.has-hover ? Theme.nav-hover : Theme.card;
+                                    border-radius: Theme.radius-sm;
+
+                                    nav-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { Ui.select-slide(slide.id); }
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        padding-top: 4px;
+                                        padding-bottom: 4px;
+                                        spacing: 3px;
+
+                                        Rectangle {
+                                            height: 101px;
+                                            background: transparent;
+                                            thumb := SlidePreviewCanvas {
+                                                x: (parent.width - self.width) / 2;
+                                                width: 180px;
+                                                height: 101px;
+                                                content: slide.content;
+                                                slide-background: slide.background;
+                                                foreground: slide.foreground;
+                                                font-size: slide.font-size;
+                                                bold: slide.bold;
+                                                italic: slide.italic;
+                                                align: slide.align;
+                                            }
+                                            Rectangle {
+                                                x: thumb.x; y: thumb.y;
+                                                width: thumb.width; height: thumb.height;
+                                                border-width: 1px;
+                                                border-color: slide.selected ? Theme.preview : Theme.border;
+                                                border-radius: Theme.radius-md;
+                                                background: transparent;
+                                            }
+                                            Rectangle {
+                                                x: thumb.x + 4px; y: thumb.y + thumb.height - 24px;
+                                                width: 26px; height: 18px;
+                                                border-radius: Theme.radius-sm;
+                                                background: slide.selected ? Theme.preview : rgba(0, 0, 0, 0.70);
+                                                Text { text: slide.number-label; color: #ffffff; font-size: 10px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            horizontal-stretch: 1;
+                                            height: 22px;
+                                            padding-left: 4px;
+                                            spacing: 4px;
+                                            Text { text: slide.title; color: slide.selected ? Theme.foreground : Theme.muted-foreground; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                            AppIcon { icon: Icons.more; icon-size: 14px; tint: Theme.muted-foreground; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Canvas -----------------------------------------------------
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: Theme.background;
+                    clip: true;
+
+                    Rectangle {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: min(parent.width - 96px, (parent.height - 48px) * 16 / 9);
+                        height: self.width * 9 / 16;
+                        background: Ui.slide-stage-background;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        border-radius: Theme.radius-sm;
+                        clip: true;
+
+                        if Ui.has-slide : SlidePreviewCanvas {
+                            width: 100%;
+                            height: 100%;
+                            content: Ui.slide-body-editor;
+                            slide-background: Ui.slide-stage-background;
+                            foreground: Ui.slide-stage-foreground;
+                            font-size: Ui.slide-font-size;
+                            bold: Ui.slide-bold;
+                            italic: Ui.slide-italic;
+                            align: Ui.slide-align;
+                        }
+                        if !Ui.has-slide : Text {
+                            text: "Select a slide to edit";
+                            color: Theme.muted-foreground;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                // Inspector -------------------------------------------------
+                Rectangle {
+                    width: 304px;
+                    background: Theme.card;
+                    Rectangle { x: 0; y: 0; width: 1px; height: parent.height; background: Theme.border; }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+                        spacing: 0px;
+
+                        Rectangle {
+                            height: 40px;
+                            background: Theme.card;
+                            Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 6px;
+                                AppIcon { icon: Icons.sliders; icon-size: 14px; tint: Theme.muted-foreground; }
+                                Text { text: "Inspector"; color: Theme.foreground; font-size: 12px; font-weight: 500; vertical-alignment: center; }
+                                Text { text: "Slide"; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; horizontal-alignment: right; }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 44px;
+                            background: Theme.card;
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                padding-top: 8px;
+                                padding-bottom: 8px;
+                                SegmentedControl {
+                                    options: ["Design", "Layers"];
+                                    index: root.inspector-tab == "layers" ? 1 : 0;
+                                    selected(index) => { root.inspector-tab = index == 1 ? "layers" : "design"; }
+                                }
+                            }
+                        }
+
+                        if root.inspector-tab == "design" : ScrollView {
+                            vertical-stretch: 1;
+                            width: 100%;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                padding-top: 10px;
+                                padding-bottom: 16px;
+                                spacing: 8px;
+
+                                InspectorHeading { text: "Slide"; }
+                                Text { text: "Slide " + Ui.editor-slide-count-label + " · " + Ui.slide-number-label; color: Theme.muted-foreground; font-size: 11px; }
+                                InspectorLabel { text: "Slide name"; }
+                                LsInput { compact: true; text <=> Ui.slide-title-editor; placeholder: "Slide name"; enabled: Ui.has-slide; edited(value) => { Ui.slide-title-edited(value); } }
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 6px;
+                                    LsButton { horizontal-stretch: 1; label: "Theme background"; size: "xs"; variant: "secondary"; enabled: Ui.has-slide; clicked => { Ui.clear-slide-background(); } }
+                                }
+
+                                Rectangle { height: 1px; background: Theme.border; }
+                                InspectorHeading { text: "Canvas"; }
+                                InspectorLabel { text: "Aspect ratio"; }
+                                Rectangle {
+                                    width: 100%;
+                                    height: 32px;
+                                    SelectField { width: 100%; label: ""; options: ["16:9 · 1920 × 1080"]; index: 0; enabled: false; }
+                                }
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 8px;
+                                    VerticalLayout { horizontal-stretch: 1; spacing: 3px; InspectorLabel { text: "Width"; } LsInput { compact: true; text: "1920"; enabled: false; } }
+                                    VerticalLayout { horizontal-stretch: 1; spacing: 3px; InspectorLabel { text: "Height"; } LsInput { compact: true; text: "1080"; enabled: false; } }
+                                }
+
+                                Rectangle { height: 1px; background: Theme.border; }
+                                InspectorHeading { text: "Text"; }
+                                InspectorLabel { text: "Content"; }
+                                LsTextarea { text <=> Ui.slide-body-editor; placeholder: "Slide content"; enabled: Ui.has-slide; area-height: 84px; edited(value) => { Ui.slide-body-edited(value); } }
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    height: 28px;
+                                    spacing: 4px;
+                                    InspectorLabel { text: "Size"; vertical-alignment: center; horizontal-stretch: 1; }
+                                    LsButton { label: "−"; size: "xs"; enabled: Ui.has-slide && Ui.slide-font-size > 16; clicked => { Ui.set-slide-font-size(Ui.slide-font-size - 4); } }
+                                    Text { width: 54px; text: Ui.slide-font-size-label; color: Theme.muted-foreground; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                                    LsButton { label: "+"; size: "xs"; enabled: Ui.has-slide && Ui.slide-font-size < 140; clicked => { Ui.set-slide-font-size(Ui.slide-font-size + 4); } }
+                                }
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 6px;
+                                    LsButton { label: "B"; size: "xs"; variant: Ui.slide-bold ? "secondary" : "ghost"; enabled: Ui.has-slide; tooltip: "Bold"; clicked => { Ui.toggle-slide-bold(); } }
+                                    LsButton { label: "I"; size: "xs"; variant: Ui.slide-italic ? "secondary" : "ghost"; enabled: Ui.has-slide; tooltip: "Italic"; clicked => { Ui.toggle-slide-italic(); } }
+                                    SegmentedControl {
+                                        horizontal-stretch: 1;
+                                        options: ["Left", "Center", "Right"];
+                                        index: Ui.slide-align == "left" ? 0 : Ui.slide-align == "right" ? 2 : 1;
+                                        enabled: Ui.has-slide;
+                                        selected(index) => { Ui.set-slide-align(index == 0 ? "left" : index == 2 ? "right" : "center"); }
+                                    }
+                                }
+
+                                Rectangle { height: 1px; background: Theme.border; }
+                                InspectorHeading { text: "Speaker notes"; }
+                                Text { text: "Visible to the operator and stage display; never sent to the audience output."; color: Theme.muted-foreground; font-size: 10px; wrap: word-wrap; }
+                                TextAreaField { text <=> Ui.slide-notes-editor; placeholder: "Notes for this slide…"; enabled: Ui.has-slide; area-height: 86px; edited(value) => { Ui.slide-notes-edited(value); } }
+                                InspectorLabel { text: "Auto-advance (seconds, 0 = manual)"; }
+                                LsInput { compact: true; text <=> Ui.slide-auto-advance-editor; placeholder: "0"; enabled: Ui.has-slide; accepted(value) => { Ui.slide-auto-advance-edited(value); } }
+
+                                Rectangle { height: 1px; background: Theme.border; }
+                                InspectorHeading { text: "Background"; }
+                                InspectorLabel { text: "Background colour"; }
+                                SegmentedControl {
+                                    options: ["Midnight", "Slate", "Paper", "Forest"];
+                                    index: Ui.slide-background-index;
+                                    enabled: Ui.has-slide;
+                                    selected(index) => { Ui.set-slide-background(index == 0 ? "midnight" : index == 1 ? "slate" : index == 2 ? "paper" : "forest"); }
+                                }
+                                Text {
+                                    text: "Transition: " + Ui.editor-transition-label;
+                                    color: Theme.muted-foreground;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        if root.inspector-tab == "layers" : ScrollView {
+                            vertical-stretch: 1;
+                            width: 100%;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                padding-top: 10px;
+                                spacing: 4px;
+                                InspectorHeading { text: "Layers"; }
+                                Text { text: Ui.editor-slide-count-label + " · " + Ui.editor-objects-label; color: Theme.muted-foreground; font-size: 11px; wrap: word-wrap; }
+                                InspectorLabel { text: "Media file path (image or video)"; }
+                                LsInput { compact: true; text <=> root.media-path; placeholder: "media/photo.jpg or media/clip.mp4"; }
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 6px;
+                                    LsButton { horizontal-stretch: 1; label: "Insert image"; size: "xs"; variant: "secondary"; enabled: Ui.has-slide; clicked => { Ui.insert-image(root.media-path); } }
+                                    LsButton { horizontal-stretch: 1; label: "Insert video"; size: "xs"; variant: "secondary"; enabled: Ui.has-slide; clicked => { Ui.insert-video(root.media-path); } }
+                                }
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 6px;
+                                    LsButton { horizontal-stretch: 1; label: "Use as background"; size: "xs"; variant: "secondary"; enabled: Ui.has-slide; clicked => { Ui.set-image-background(root.media-path); } }
+                                    LsButton { horizontal-stretch: 1; label: "Theme background"; size: "xs"; variant: "ghost"; enabled: Ui.has-slide; clicked => { Ui.clear-slide-background(); } }
+                                }
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 6px;
+                                    LsButton { horizontal-stretch: 1; label: "Copy"; size: "xs"; variant: "ghost"; enabled: Ui.has-slide; clicked => { Ui.copy-selection(); } }
+                                    LsButton { horizontal-stretch: 1; label: "Paste"; size: "xs"; variant: "ghost"; enabled: Ui.has-slide; clicked => { Ui.paste-selection(); } }
+                                    LsButton { horizontal-stretch: 1; label: "Select all"; size: "xs"; variant: "ghost"; enabled: Ui.has-slide; clicked => { Ui.select-all-elements(); } }
+                                }
+                                Rectangle {
+                                    height: 30px;
+                                    background: Theme.accent;
+                                    border-radius: Theme.radius-sm;
+                                    HorizontalLayout {
+                                        horizontal-stretch: 1;
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 6px;
+                                        AppIcon { icon: Icons.text; icon-size: 14px; tint: Theme.foreground; }
+                                        Text { text: "Slide text"; color: Theme.foreground; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                                    }
+                                }
+                                Rectangle {
+                                    height: 30px;
+                                    background: transparent;
+                                    border-radius: Theme.radius-sm;
+                                    HorizontalLayout {
+                                        horizontal-stretch: 1;
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 6px;
+                                        AppIcon { icon: Icons.image; icon-size: 14px; tint: Theme.muted-foreground; }
+                                        Text { text: "Background"; color: Theme.muted-foreground; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                                    }
+                                }
+                                Text {
+                                    text: "Text, image and video objects are saved with stable identifiers. Locked or hidden objects remain in the document but are skipped by rendering.";
+                                    color: Theme.muted-foreground;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Footer -------------------------------------------------------------
+        Rectangle {
+            height: 28px;
+            background: Theme.card;
+            Rectangle { x: 0; y: 0; width: parent.width; height: 1px; background: Theme.border; }
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 12px;
+                Text { text: Ui.slide-number-label; color: Theme.muted-foreground; font-size: 10px; vertical-alignment: center; }
+                Text { text: "1920 × 1080"; color: Theme.muted-foreground; font-size: 10px; vertical-alignment: center; }
+                Text { text: "Fit"; color: Theme.muted-foreground; font-size: 10px; vertical-alignment: center; }
+                LsButton { label: "Grid"; size: "xs"; variant: "ghost"; enabled: false; tooltip: "View grid toggles are not part of Phase 3.5"; }
+                LsButton { label: "Snap 40"; size: "xs"; variant: "ghost"; enabled: false; tooltip: "View snap toggles are not part of Phase 3.5"; }
+                LsButton { label: "Objects"; size: "xs"; variant: "ghost"; enabled: false; tooltip: "Object snapping is not part of Phase 3.5"; }
+                Rectangle { horizontal-stretch: 1; }
+                if Ui.has-slide : Text { text: Ui.presentation-meta; color: Theme.muted-foreground; font-size: 10px; vertical-alignment: center; overflow: elide; }
+            }
+        }
+    }
+}

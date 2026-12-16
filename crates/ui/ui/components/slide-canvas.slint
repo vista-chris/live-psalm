@@ -1,0 +1,39 @@
+import { Theme } from "../theme.slint";
+
+// Native schematic slide renderer used by the Studio monitor previews.
+// Content, colours and typography are supplied by the core projection; the
+// future production engine will replace this schematic renderer.
+export component SlidePreviewCanvas inherits Rectangle {
+    in-out property <string> content;
+    in-out property <color> slide-background;
+    in-out property <color> foreground;
+    in-out property <int> font-size: 120;
+    in-out property <bool> bold: true;
+    in-out property <bool> italic: false;
+    in-out property <string> align: "center";
+
+    background: root.slide-background;
+    clip: true;
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        vertical-stretch: 1;
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        alignment: center;
+
+        Text {
+            text: root.content;
+            color: root.foreground;
+            font-size: max(5px, root.height * (root.font-size / 1080));
+            font-weight: root.bold ? 600 : 400;
+            font-italic: root.italic;
+            horizontal-alignment: root.align == "left" ? left : root.align == "right" ? right : center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+    }
+}
