@@ -193,13 +193,13 @@ the audio for the rest of the service, and there was no way to see drift.
 
 `src/services/audioInputGraph.ts` now owns a single stable
 `MediaStreamAudioDestinationNode` track for the whole stream, with a
-replaceable source (scene audio or microphone) feeding gain → delay →
-destination. Both encoder paths use it: the WebCodecs path applies the delay in
-the graph, the MediaRecorder/native path uses `delayMs: 0` because the engine
-applies `adelay` to the encoded output:
+replaceable source (scene audio or microphone) feeding gain → destination
+(the graph still supports a DelayNode, but both encoder paths use `delayMs: 0`).
+The WebCodecs path applies `adelay` in FFmpeg to its timestamped input
+(§3.14); the MediaRecorder/native path applies the delay in the engine:
 
 - **A/V delay actually applies** in WebCodecs as well as the native engine
-  (0–5000 ms, clamped in one place).
+  (0–5000 ms, clamped in one place; applied once by the encoder backend).
 - **Device loss recovers**: the track's `ended` event (and `devicechange`)
   reacquires the input, falling back to the system default if the saved device
   is gone, and retries with 0.5/1/2/5 s backoff. The encoder keeps the same
@@ -216,7 +216,8 @@ applies `adelay` to the encoded output:
 - **Drift is measured**: `src/services/audioClockDrift.ts` compares the audio
   packet clock with the wall clock, smooths packet jitter, exposes
   `audioDriftMs`/`audioPeakDriftMs` in the streamer stats, and logs a throttled
-  warning above 150 ms.
+  warning above 150 ms. Phase 7 also uses its smoothed offset and rate in
+  `MediaClock` to map timestamps and drive `aresample=async=1` (§3.14).
 
 The audio meter (`src/services/audioMonitor.ts`) also rebuilds when its input
 track ends or the device set changes, instead of showing a permanently flat
@@ -227,6 +228,39 @@ retry, scene ownership, dispose, no retry after dispose) and 5 for the drift
 tracker. A fake-device runtime check verifies that a
 `MediaStreamAudioDestinationNode` really produces `AudioData` in this
 Electron/Chromium build.
+
+### 3.9 Bounded media transport and backpressure
+
+The MediaRecorder/WebCodecs media path now uses acknowledged IPC instead of
+fire-and-forget `stream-data`/`stream-video-chunk`/`stream-audio-chunk`/
+`recording-data` sends. Each lane has a bounded queue and at most one packet
+in flight:
+
+- **Main (`electron/media-transport.cjs`)** writes one packet at a time to a
+  Node stream/socket, waits for the write callback and for `'drain'` when the
+  write returned `false`, and tracks queued/in-flight bytes, high-water marks,
+  drains, drops and keyframes.
+- **Renderer (`src/services/mediaTransportSender.ts`)** waits for the main
+  acknowledgement before sending the next packet. WebM and audio packets are
+  never dropped; queue overflow stops the lane with an explicit error.
+- **Video recovery**: when a video queue overflows or main reports a dropped
+  packet, queued/incoming non-keyframes are discarded, the renderer requests a
+  keyframe, and normal frames resume only after the next keyframe is accepted.
+- **Connection readiness**: in Phase 7 WebCodecs replaced its two raw sockets
+  with one MPEG-TS stdin transport. `start-stream` attaches that bounded
+  transport before returning; media writes are queued/drained thereafter.
+- **Finalization**: stopping waits for MediaRecorder's final chunks and the
+  renderer sender queue, drains main transports, then closes encoder input and
+  returns transport statistics in the stop acknowledgement.
+- **Failure reporting**: transport overflow, sink error, disconnect and
+  shutdown timeout set an explicit session error and emit the normal
+  `stream-state: error` / `recording-ended` event.
+
+Tests: 6 main transport cases (readiness, byte-stream overflow, slow consumer
+ordering/drain, video keyframe recovery, disconnect, shutdown flush), 6
+renderer sender cases (one-in-flight ordering, timing forwarding, WebM
+overflow, keyframe gating, receiver drops, rejection) and 3 broadcast-session
+finalization/error cases.
 
 ### 3.10 Library tab layout fix
 
@@ -299,6 +333,115 @@ VA-API encoder, and expect dropped frames at 1080p.
   sandbox when possible and only adds `--no-sandbox` when the host cannot.
   `LP_DRY_RUN=1` prints the decision.
 
+### 3.13 Native FFmpeg supervision
+
+The native supervisor now classifies expected shutdown separately from
+unexpected termination and uses independent watchdogs:
+
+- **startup**: no relayed bytes reach FFmpeg within 20 s; stderr output no
+  longer suppresses this deadline;
+- **input drain**: expected shutdown gets 8 s to drain queued relay bytes before
+  FFmpeg stdin is considered closed;
+- **process exit**: after FFmpeg stdin closes it gets 8 s to exit; continued
+  logging does not extend this window.
+
+Expected stop now stops new input, drains the relay, closes FFmpeg stdin to
+send a graceful EOF, waits for exit, and only then escalates SIGINT → SIGKILL
+against the child's process group. The signal handler defers to the supervisor
+for FFmpeg supervision, and all FFmpeg forks establish their process group
+immediately from both parent and child (closing the setpgid race). A bounded
+final SIGKILL/reap attempt covers poll errors and missed kill deadlines.
+
+Exit events now preserve code, signal, `shutdownExpected`, `shutdownReason`,
+`forced`, `drainTimeout`, `relayLost` and `exitWatchdog`. Exit 0/255 after the
+supervisor's SIGINT is expected; unexpected signals, other nonzero exits, poll
+errors and unexpected child stdin closure are errors. A forced SIGKILL is an
+error with `forced:true`. Electron's native-engine stop windows were raised to
+25 s / 25 s / 3 s, exceeding the supervisor's worst-case sequence.
+
+Tests: `tests/native-supervisor.test.sh` (normal stream and recording
+termination, crash, OOM/unexpected signal, stalled input, closed stdin with a
+live child, queued media during shutdown, forced termination). The existing
+`tests/native-engine.test.sh` continues to cover the real FFmpeg build,
+resolution/fps, probe, deadlock and SIGTERM/orphan paths.
+
+This host is Windows without a Linux toolchain (`make`/Linux headers are
+absent), so the native scripts were syntax-checked with `bash -n` and the C
+source was statically checked with `cppcheck` here; both native suites run in
+the existing Ubuntu CI job (`npm run test:native`).
+
+### 3.14 WebCodecs timing, resynchronisation and recovery
+
+The WebCodecs path previously sent timestamp-less H.264 and ADTS over two raw
+loopback TCP sockets. FFmpeg therefore used `-use_wallclock_as_timestamps 1`
+for video and inferred audio timing from sample counts; the encoder's actual
+presentation timestamps, clock drift and device-recovery jumps never reached
+the muxer. FFmpeg also re-encoded the video with libx264, which made a
+WebCodecs bitrate change ineffective for the published stream, and encoder
+errors only produced a log line.
+
+Phase 7 replaces that input path and closes the timing/recovery loop:
+
+- **Common session clock** (`src/services/mediaClock.ts`): one
+  `performance.now()` origin is taken before encoding starts. Video PTS is the
+  original `EncodedVideoChunk.timestamp` minus that origin (never packet
+  arrival). Audio anchors its own `AudioData` timestamp to the same origin and
+  maps progression through the smoothed `AudioClockDrift` offset. A gap or
+  backwards jump starts a new segment anchored to current session time, while
+  output timestamps stay strictly monotonic. The frame grid and audio map are
+  unit tested for origin alignment, 1 % clock drift, discontinuity recovery
+  and reset.
+- **Timestamped media**: `WebCodecsStreamer` now sends
+  `{ timestampUs, durationUs }` with each video/audio chunk through the
+  acknowledged `MediaTransportSender`. `MediaClock` supplies the values;
+  `MediaTransportSender` forwards them without changing queue/order behavior.
+  AudioData is retimestamped on the WebCodecs session clock before AAC
+  encoding, so the encoder output carries that mapping too.
+- **MPEG-TS input** (`electron/webcodecs-muxer.cjs`,
+  `electron/webcodecs-input.cjs`): each chunk becomes an MPEG-TS PES with
+  90 kHz PTS; the muxer emits PAT/PMT (H.264 0x1B, AAC ADTS 0x0F), periodic
+  PSI and PCR plus random-access indicators on keyframes. A monotonic guard
+  protects PTS/DTS from same/regressive timestamps. Main feeds the single TS
+  stream to `ffmpeg -f mpegts -i pipe:0`; the two raw sockets and
+  `-use_wallclock_as_timestamps` are gone.
+- **Synchronisation, drift and delay** (`electron/encoder-config.cjs`):
+  `webcodecsFfmpegArgs` copies the WebCodecs H.264 (`-c:v copy`) so the actual
+  selected encoder/bitrate is published, decodes/re-encodes audio through
+  `aresample=async=1` (the shared audio re-timing filter), and applies the
+  configured `audioDelayMs` once via `adelay`. The renderer
+  `AudioInputGraph` uses delay 0 for both encoder paths so audio is never
+  delayed twice; `stream-video-chunk`/`stream-audio-chunk` carry timing and
+  `start-stream` passes `audio.delayMs` to main. The `muxerArgs` interleave
+  bound still sits above the configured delay.
+- **Encoder recovery** (`src/services/webcodecsStreamer.ts`): video/audio
+  encoder error callbacks now report structured `{ stage, message,
+  recoverable, fatal }` errors. Transient failures close the failed encoder
+  and recreate it from the stored resolved configuration (three attempts per
+  30 s, 200/400/600 ms backoff). Video recovery skips the CFR slots missed
+  while offline so it cannot replay stale timestamps; every recovery and
+  every dropped-for-backpressure frame requests a keyframe. `setBitrate`
+  validates the requested bitrate with `VideoEncoder.isConfigSupported`
+  against the stored actual codec/hardware/latency/AVC config before calling
+  `configure`; unsupported changes leave the encoder untouched and report a
+  recoverable error.
+- **BroadcastManager routing** (`src/services/broadcastManager.ts`): every
+  encoder error and media-transport failure is reported to
+  `BroadcastManager`. Recoverable errors are surfaced to the stream log; a
+  fatal error (recovery exhausted or transport failure) is latched once and
+  stops the entire main session via `stop-stream { error }`. Main's terminal
+  `stream-state: error` then drives the existing reconnect loop and local
+  capture teardown, so the whole production pipeline restarts together.
+- **Real FFmpeg integration tests**
+  (`tests/webcodecs-ffmpeg-sync.test.ts`): FFmpeg generates H.264/AAC marker
+  media with a white flash and 1 kHz beep at 5.0 s. `MpegTsMuxer` plus
+  `MediaClock` feed the production `webcodecsFfmpegArgs` through stdin, then
+  FFmpeg decodes both outputs and the test measures the actual flash and beep
+  positions. Four cases pass: normal (<80 ms), 500 ms configured audio delay
+  (420–580 ms late), 1 % audio-clock drift (<100 ms), and a 0.5 s backwards
+  audio timestamp discontinuity (re-anchored, <100 ms). Muxer/sender/manager
+  unit tests cover PTS/PCR/PMT structure, timing forwarding, retry and bitrate
+  validation.
+
 ---
 
 ## 4. Tests and results
@@ -309,7 +452,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (10 files) | `npx vitest run` | **83 passed** (local-auth 14, frame-pacing 9, encoder-config 12, sse-hub 9, obs-service 9, audio-input-graph 13, audio-clock-drift 5, transitions 3, scene-editing 7, ipc-broadcast 2) |
+| Unit (24 files) | `npx vitest run` | **214 passed** (includes 26 new Phase 7 cases: media-clock 5, muxer/input/args 8, manager 3, recovery/bitrate 4, real FFmpeg A/V sync 4, drift-rate 1, timing forwarding 1) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |
@@ -446,7 +589,7 @@ scripts/`package.json` and the documents listed in §2.
 
 ```bash
 npm ci
-npm run test:all        # typecheck + 83 unit + 8 OBS + native regression
+npm run test:all        # typecheck + 83 unit + 8 OBS + native regression suites
 npm run build           # production bundle
 npm start               # desktop app (sandbox-aware)
 ```

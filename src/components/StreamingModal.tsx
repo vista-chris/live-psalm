@@ -23,7 +23,13 @@ import { audioMonitor, type AudioSource } from '../services/audioMonitor';
 import { getActiveScene, useSceneLibrary } from '../scene/store';
 import { getSceneAudioTracks } from '../scene/sceneAudio';
 import { WebCodecsStreamer } from '../services/webcodecsStreamer';
+import { BroadcastManager } from '../services/broadcastManager';
 import { AudioInputGraph } from '../services/audioInputGraph';
+import {
+  MediaTransportSender,
+  RecorderPacketPump,
+  stopMediaRecorder
+} from '../services/mediaTransportSender';
 import { audioOutputMonitor, loadMonitorSettings, saveMonitorSettings, MonitorSettings } from '../services/audioMonitorOut';
 import { getSceneCanvas } from '../services/sceneCanvas';
 import type { Slide, Theme } from '../types/presentation';
@@ -170,17 +176,24 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
   const localRecRecorderRef = useRef<MediaRecorder | null>(null);
   const sceneStreamRef = useRef<MediaStream | null>(null);
   const audioGraphRef = useRef<AudioInputGraph | null>(null);
+  const streamSendersRef = useRef<MediaTransportSender[]>([]);
+  const streamRecorderPumpRef = useRef<RecorderPacketPump | null>(null);
+  const recordingRecorderPumpRef = useRef<RecorderPacketPump | null>(null);
+  const recordingSenderRef = useRef<MediaTransportSender | null>(null);
+  const stopCapturePromiseRef = useRef<Promise<void> | null>(null);
 
   React.useEffect(() => {
-    // Live gain/mute for both encoder paths; the delay only applies to the
-    // WebCodecs graph because the native engine delays the encoded output.
+    // Live gain/mute for both encoder paths. The A/V delay is applied once by
+    // the encoder backend (native audio filter or WebCodecs' timestamped
+    // FFmpeg input), so the capture graph never delays samples twice.
     audioGraphRef.current?.setOptions({
       gain: audio.gain,
       muted: audio.muted,
-      delayMs: engine === 'webcodecs' ? audioDelayMs : 0
+      delayMs: 0
     });
   }, [audio.gain, audio.muted, audioDelayMs, engine]);
   const streamerRef = useRef<WebCodecsStreamer | null>(null);
+  const broadcastManagerRef = useRef<BroadcastManager | null>(null);
   const framePumpRef = useRef<number | null>(null);
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -189,28 +202,123 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const ipc = getIpc();
 
-  const stopCapture = () => {
-    if (framePumpRef.current !== null) {
-      window.clearInterval(framePumpRef.current);
-      framePumpRef.current = null;
-    }
-    if (streamerRef.current) {
-      streamerRef.current.stop();
-      streamerRef.current = null;
-    }
-    if (recorderRef.current) {
-      try {
-        recorderRef.current.stop();
-      } catch {
-        /* already stopped */
+  const stopCapture = ({ discard = false }: { discard?: boolean } = {}): Promise<void> => {
+    if (stopCapturePromiseRef.current) return stopCapturePromiseRef.current;
+    const promise = (async () => {
+      if (framePumpRef.current !== null) {
+        window.clearInterval(framePumpRef.current);
+        framePumpRef.current = null;
       }
+
+      const streamer = streamerRef.current;
+      streamerRef.current = null;
+      if (streamer) {
+        try {
+          await streamer.stop();
+        } catch {
+          /* encoder shutdown already reported */
+        }
+      }
+
+      const recorder = recorderRef.current;
       recorderRef.current = null;
-    }
-    sceneStreamRef.current?.getTracks().forEach(track => track.stop());
-    sceneStreamRef.current = null;
-    void audioGraphRef.current?.dispose();
-    audioGraphRef.current = null;
+      if (recorder) await stopMediaRecorder(recorder);
+
+      const recorderPump = streamRecorderPumpRef.current;
+      streamRecorderPumpRef.current = null;
+      if (recorderPump && !discard) {
+        try {
+          await recorderPump.flush();
+        } catch (error) {
+          setStreamLog(prev => [
+            ...prev,
+            `❌ Media recorder finalization failed: ${
+              error instanceof Error ? error.message : 'unknown error'
+            }`
+          ]);
+        }
+      }
+
+      const senders = streamSendersRef.current;
+      streamSendersRef.current = [];
+      if (senders.length > 0) {
+        if (!discard) {
+          const results = await Promise.allSettled(
+            senders.map(sender => sender.flush(3000))
+          );
+          results.forEach((result, index) => {
+            if (result.status === 'rejected') {
+              setStreamLog(prev => [
+                ...prev,
+                `❌ Media transport finalization failed: ${
+                  result.reason instanceof Error ? result.reason.message : 'unknown error'
+                }`
+              ]);
+              senders[index].close({ discard: true });
+            }
+          });
+        }
+        for (const sender of senders) sender.close({ discard });
+      }
+
+      sceneStreamRef.current?.getTracks().forEach(track => track.stop());
+      sceneStreamRef.current = null;
+      void audioGraphRef.current?.dispose();
+      audioGraphRef.current = null;
+      broadcastManagerRef.current = null;
+    })().finally(() => {
+      if (stopCapturePromiseRef.current === promise) stopCapturePromiseRef.current = null;
+    });
+    stopCapturePromiseRef.current = promise;
+    return promise;
   };
+
+  async function stopStreamSessionInternal(options: { error?: string; discard?: boolean } = {}) {
+    manualStopRef.current = true;
+    if (reconnectTimerRef.current) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    await stopCapture({ discard: options.discard });
+    let finalError = options.error;
+    if (ipc) {
+      const result = await (
+        options.error
+          ? ipc.invoke('stop-stream', { error: options.error })
+          : ipc.invoke('stop-stream')
+      ).catch((error: unknown) => ({
+        success: false,
+        error: error instanceof Error ? error.message : 'could not stop the stream encoder'
+      }));
+      if (result?.error) {
+        if (!finalError) finalError = String(result.error);
+        else if (String(result.error) !== finalError) {
+          setStreamLog(prev => [...prev, `Stream finalization error: ${result.error}`]);
+        }
+      }
+      if (result?.media?.flushed) {
+        const bytes = (result.media.transports || []).reduce(
+          (total: number, entry: { stats?: { bytesWritten?: number } }) =>
+            total + (entry.stats?.bytesWritten || 0),
+          0
+        );
+        setStreamLog(prev => [
+          ...prev,
+          `Media transport finalized (${Math.round(bytes / 1024)} KiB delivered).`
+        ]);
+      }
+    }
+    setIsStreaming(false);
+    setStreamingPlatform(null);
+    setStreamStartTime(null);
+    if (finalError) {
+      streamStatus.finish(finalError);
+      setStreamLog(prev => [...prev, `❌ ${finalError}`]);
+    } else {
+      streamStatus.finish();
+      setStreamLog(prev => [...prev, '⏹ Stream stopped by operator.']);
+    }
+  }
 
   // Listen to the input only while this dialog is open, so nothing is captured
   // in the background.
@@ -322,14 +430,35 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
     };
     const onStreamEnded = () => {
       streamStatus.finish();
+      void stopCapture({ discard: true });
       stopLocal();
       setStreamLog(prev => [...prev, '— Stream ended —']);
     };
-    const onRecordingEnded = (info?: { filePath?: string }) => {
+    const onRecordingEnded = (info?: { filePath?: string; error?: string }) => {
+      const recorder = localRecRecorderRef.current;
+      localRecRecorderRef.current = null;
+      if (recorder && recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {
+          /* already stopped */
+        }
+      }
+      recordingRecorderPumpRef.current = null;
+      const sender = recordingSenderRef.current;
+      recordingSenderRef.current = null;
+      sender?.close({ discard: true });
       setIsRecording(false);
       if (info?.filePath) {
         setLastRecordPath(info.filePath);
-        setStreamLog(prev => [...prev, `✅ Scene recording saved: ${info.filePath}`]);
+        setStreamLog(prev => [
+          ...prev,
+          info.error
+            ? `⚠ Recording ended with an error: ${info.error} (partial file: ${info.filePath})`
+            : `✅ Scene recording saved: ${info.filePath}`
+        ]);
+      } else if (info?.error) {
+        setStreamLog(prev => [...prev, `❌ Recording: ${info.error}`]);
       }
     };
     const onStreamState = (payload: { state?: string; error?: string }) => {
@@ -361,13 +490,16 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
         const delayMs = Math.min(16000, 1000 * 2 ** (attempt - 1));
         setStreamLog(prev => [...prev, `${reason} Reconnecting in ${Math.round(delayMs / 1000)} s (attempt ${attempt}/${MAX_ATTEMPTS})`]);
         stopLocal();
-        stopCapture();
-        if (ipc) void ipc.invoke('stop-stream').catch(() => {});
-        if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
-        reconnectTimerRef.current = window.setTimeout(() => {
-          reconnectTimerRef.current = null;
-          void startStreamRef.current?.(true);
-        }, delayMs);
+        void (async () => {
+          await stopCapture({ discard: true });
+          if (ipc) await ipc.invoke('stop-stream').catch(() => {});
+          if (manualStopRef.current) return;
+          if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
+          reconnectTimerRef.current = window.setTimeout(() => {
+            reconnectTimerRef.current = null;
+            void startStreamRef.current?.(true);
+          }, delayMs);
+        })();
       }
     };
     const onStreamStats = (stats: Record<string, number>) => {
@@ -417,6 +549,9 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
       window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
+    if (stopCapturePromiseRef.current) {
+      await stopCapturePromiseRef.current;
+    }
     if (!reconnecting) {
       const currentState = streamStatus.get().state;
       if (currentState === 'live' || currentState === 'connecting') return true;
@@ -456,8 +591,9 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
       streamStatus.begin(PLATFORMS[activePlatform].name);
       setStreamLog([`Starting WebCodecs stream to ${PLATFORMS[activePlatform].name}...`]);
       // One stable audio track for the whole stream: scene audio when present,
-      // otherwise the selected microphone. The graph applies gain, mute and the
-      // A/V delay, and recovers the input if the device disappears.
+      // otherwise the selected microphone. The graph applies gain and mute and
+      // recovers the input if the device disappears. A/V delay is applied once
+      // by the timestamp-aware encoder path, not by the capture graph.
       let audioTrack: MediaStreamTrack | null = null;
       const sceneAudioTracks = getSceneAudioTracks();
       const useSceneAudio = sceneAudioTracks.length > 0;
@@ -468,7 +604,7 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
           deviceId: audio.deviceId,
           gain: audio.gain,
           muted: audio.muted,
-          delayMs: audioDelayMs
+          delayMs: 0
         });
         if (audioGraphRef.current) void audioGraphRef.current.dispose();
         audioGraphRef.current = graph;
@@ -477,7 +613,7 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
           const message = status.error
             ? `Audio: ${status.error}${status.active ? '' : ' Retrying in the background.'}`
             : status.active
-            ? `Audio input active: ${status.source === 'scene' ? 'scene' : 'microphone'}, delay ${status.delayMs} ms`
+            ? `Audio input active: ${status.source === 'scene' ? 'scene' : 'microphone'}, encoder A/V delay ${audioDelayMs} ms`
             : '';
           if (message && message !== lastAudioMessage) {
             lastAudioMessage = message;
@@ -498,7 +634,7 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
         bitrate: streamBitrate,
         platform: activePlatform,
         mode: 'webcodecs',
-        audio: { hasAudio }
+        audio: { hasAudio, delayMs: audioDelayMs }
       });
       if (!result.success) {
         void audioGraphRef.current?.dispose();
@@ -508,8 +644,59 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
         return false;
       }
       try {
+        const manager = new BroadcastManager({
+          onInfo: message => setStreamLog(prev => [...prev, message]),
+          onRecoverableError: error =>
+            setStreamLog(prev => [...prev, `WebCodecs will retry ${error.stage}: ${error.message}`]),
+          onFatalError: error => {
+            if (manualStopRef.current) return;
+            setStreamLog(prev => [
+              ...prev,
+              `WebCodecs production failed: ${error.message}. Stopping the whole session to reconnect.`
+            ]);
+            // Do not set manualStopRef: main emits the terminal stream-state
+            // error and the existing reconnect loop stops local capture and
+            // reconnects every encoder/transport together.
+            void ipc.invoke('stop-stream', { error: error.message }).catch(stopError => {
+              setStreamLog(prev => [
+                ...prev,
+                `Could not stop the failed WebCodecs session: ${
+                  stopError instanceof Error ? stopError.message : 'unknown error'
+                }`
+              ]);
+            });
+          }
+        });
+        manager.beginSession();
+        broadcastManagerRef.current = manager;
         const streamer = new WebCodecsStreamer();
         streamerRef.current = streamer;
+        const videoSender = new MediaTransportSender({
+          label: 'WebCodecs video',
+          channel: 'stream-video-chunk',
+          mode: 'video',
+          invoke: (channel, ...args) => ipc.invoke(channel, ...args),
+          maxQueuedBytes: 4 * 1024 * 1024,
+          maxQueuedPackets: 256,
+          onError: message => manager.reportTransportError(message),
+          onInfo: message => setStreamLog(prev => [...prev, message]),
+          onKeyframeNeeded: () => streamer.requestKeyframe()
+        });
+        const audioSender = hasAudio
+          ? new MediaTransportSender({
+              label: 'WebCodecs audio',
+              channel: 'stream-audio-chunk',
+              mode: 'audio',
+              invoke: (channel, ...args) => ipc.invoke(channel, ...args),
+              maxQueuedBytes: 512 * 1024,
+              maxQueuedPackets: 1024,
+              onError: message => manager.reportTransportError(message),
+              onInfo: message => setStreamLog(prev => [...prev, message])
+            })
+          : null;
+        streamSendersRef.current = audioSender
+          ? [videoSender, audioSender]
+          : [videoSender];
         await streamer.start({
           canvas,
           targetWidth: Number(quality.res.split('x')[0]) || canvas.width,
@@ -517,9 +704,9 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
           fps: quality.fps,
           bitrateKbps: streamBitrate,
           audioTrack: hasAudio ? audioTrack : null,
-          sendVideo: (bytes, keyFrame) => ipc.send('stream-video-chunk', bytes, keyFrame),
-          sendAudio: bytes => ipc.send('stream-audio-chunk', bytes),
-          onError: message => setStreamLog(prev => [...prev, `WebCodecs: ${message}`]),
+          sendVideo: (bytes, keyFrame, timing) => videoSender.enqueue(bytes, keyFrame, timing),
+          sendAudio: (bytes, timing) => audioSender?.enqueue(bytes, false, timing),
+          onError: error => manager.reportEncoderError(error),
           onInfo: message => setStreamLog(prev => [...prev, message])
         });
         setIsStreaming(true);
@@ -528,7 +715,7 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
         setStreamLog(prev => [...prev, 'Stream started (WebCodecs engine).']);
         return true;
       } catch (error) {
-        stopCapture();
+        await stopCapture({ discard: true });
         await ipc.invoke('stop-stream').catch(() => {});
         streamStatus.finish(error instanceof Error ? error.message : 'WebCodecs encoder failed.');
         setStreamLog(prev => [...prev, `Failed: ${error instanceof Error ? error.message : 'unknown error'}`]);
@@ -630,6 +817,20 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
       const mimeType =
         candidates.find(candidate => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(candidate)) ||
         '';
+      const streamSender = new MediaTransportSender({
+        label: 'Broadcast WebM',
+        channel: 'stream-data',
+        mode: 'bytes',
+        invoke: (channel, ...args) => ipc.invoke(channel, ...args),
+        maxQueuedBytes: 8 * 1024 * 1024,
+        maxQueuedPackets: 4096,
+        onError: message => {
+          void stopStreamSessionInternal({ error: message, discard: true });
+        }
+      });
+      streamSendersRef.current = [streamSender];
+      const streamPump = new RecorderPacketPump(streamSender);
+      streamRecorderPumpRef.current = streamPump;
       const recorder = new MediaRecorder(combined, {
         ...(mimeType ? { mimeType } : {}),
         videoBitsPerSecond:
@@ -639,10 +840,9 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
         ...(hasAudio ? { audioBitsPerSecond: 192000 } : {})
       });
       let sentFirstChunk = false;
-      recorder.ondataavailable = async event => {
+      recorder.ondataavailable = event => {
         if (!event.data || event.data.size === 0) return;
-        const bytes = new Uint8Array(await event.data.arrayBuffer());
-        ipc.send('stream-data', bytes);
+        streamPump.handle(event.data);
         if (!sentFirstChunk) {
           sentFirstChunk = true;
           setStreamLog(prev => [...prev, `▶ Capturing broadcast scene (${mimeType || 'default webm'}) → ${result.engine || 'encoder'}`]);
@@ -675,7 +875,8 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
       setStreamLog(prev => [...prev, '✅ Broadcast stream started successfully']);
       return true;
     } catch (error) {
-      stopCapture();
+      await stopCapture({ discard: true });
+      if (ipc) await ipc.invoke('stop-stream').catch(() => {});
       streamStatus.finish(error instanceof Error ? error.message : 'Could not start streaming.');
       setStreamLog(prev => [...prev, `❌ Error: ${error instanceof Error ? error.message : 'unknown'}`]);
       return false;
@@ -684,21 +885,71 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
   startStreamRef.current = startStream;
 
   const stopStream = async () => {
-    manualStopRef.current = true;
-    if (reconnectTimerRef.current) {
-      window.clearTimeout(reconnectTimerRef.current);
-      reconnectTimerRef.current = null;
-    }
-    stopCapture();
-    if (ipc) {
-      await ipc.invoke('stop-stream').catch(() => {});
-    }
-    setIsStreaming(false);
-    setStreamingPlatform(null);
-    setStreamStartTime(null);
-    streamStatus.finish();
-    setStreamLog(prev => [...prev, '⏹ Stream stopped by operator.']);
+    await stopStreamSessionInternal();
   };
+
+  async function stopRecordingSessionInternal(options: { error?: string; discard?: boolean } = {}) {
+    const recorder = localRecRecorderRef.current;
+    localRecRecorderRef.current = null;
+    if (recorder) await stopMediaRecorder(recorder);
+
+    const pump = recordingRecorderPumpRef.current;
+    recordingRecorderPumpRef.current = null;
+    let finalError = options.error;
+    if (pump && !options.discard) {
+      try {
+        await pump.flush();
+      } catch (error) {
+        finalError = finalError || (error instanceof Error ? error.message : 'recording finalization failed');
+      }
+    }
+
+    const sender = recordingSenderRef.current;
+    recordingSenderRef.current = null;
+    let senderFailed = false;
+    if (sender) {
+      if (!options.discard) {
+        try {
+          await sender.flush(3000);
+        } catch (error) {
+          senderFailed = true;
+          finalError =
+            finalError || (error instanceof Error ? error.message : 'recording transport did not flush');
+        }
+      }
+      sender.close({ discard: options.discard || senderFailed });
+    }
+
+    if (ipc) {
+      const result = await (
+        finalError
+          ? ipc.invoke('stop-recording', { error: finalError })
+          : ipc.invoke('stop-recording')
+      ).catch((error: unknown) => ({
+        success: false,
+        error: error instanceof Error ? error.message : 'could not stop the recording encoder'
+      }));
+      if (result?.error) {
+        if (!finalError) finalError = String(result.error);
+        else if (String(result.error) !== finalError) {
+          setStreamLog(prev => [...prev, `Recording finalization error: ${result.error}`]);
+        }
+      }
+      if (result?.media?.flushed) {
+        const bytes = (result.media.transports || []).reduce(
+          (total: number, entry: { stats?: { bytesWritten?: number } }) =>
+            total + (entry.stats?.bytesWritten || 0),
+          0
+        );
+        setStreamLog(prev => [
+          ...prev,
+          `Recording media finalized (${Math.round(bytes / 1024)} KiB delivered).`
+        ]);
+      }
+    }
+    setIsRecording(false);
+    if (finalError) setStreamLog(prev => [...prev, `❌ Recording: ${finalError}`]);
+  }
 
   // The footer's Start/End stream control drives this modal even while it is
   // closed, so streaming state lives here rather than in the setup dialog.
@@ -710,12 +961,7 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
   const toggleSceneRecording = async () => {
     if (!ipc) return;
     if (isRecording) {
-      if (localRecRecorderRef.current && localRecRecorderRef.current.state !== 'inactive') {
-        try { localRecRecorderRef.current.stop(); } catch {}
-        localRecRecorderRef.current = null;
-      }
-      await ipc.invoke('stop-recording').catch(() => {});
-      setIsRecording(false);
+      await stopRecordingSessionInternal();
       return;
     }
     const canvas =
@@ -737,25 +983,44 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
       setStreamLog(prev => [...prev, `❌ Recording failed: ${res?.error || 'unknown error'}`]);
       return;
     }
-    const vStream = canvas.captureStream(quality.fps);
-    const tracks: MediaStreamTrack[] = [...vStream.getVideoTracks(), ...getSceneAudioTracks()];
-    const mime = ['video/webm;codecs=h264,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
-      .find(m => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || '';
-    const rec = new MediaRecorder(new MediaStream(tracks), {
-      ...(mime ? { mimeType: mime } : {}),
-      videoBitsPerSecond: 10_000_000,
-      audioBitsPerSecond: 192_000
-    });
-    rec.ondataavailable = async ev => {
-      if (ev.data?.size > 0) {
-        ipc.send('recording-data', new Uint8Array(await ev.data.arrayBuffer()));
-      }
-    };
-    rec.start(250);
-    localRecRecorderRef.current = rec;
-    setIsRecording(true);
-    setLastRecordPath(res.filePath || '');
-    setStreamLog(prev => [...prev, `▶ Recording scene via ${res.engine || 'Native C Engine'} → ${res.filePath}`]);
+    try {
+      const recordingSender = new MediaTransportSender({
+        label: 'Recording WebM',
+        channel: 'recording-data',
+        mode: 'bytes',
+        invoke: (channel, ...args) => ipc.invoke(channel, ...args),
+        maxQueuedBytes: 16 * 1024 * 1024,
+        maxQueuedPackets: 4096,
+        onError: message => {
+          void stopRecordingSessionInternal({ error: message, discard: true });
+        }
+      });
+      recordingSenderRef.current = recordingSender;
+      const recordingPump = new RecorderPacketPump(recordingSender);
+      recordingRecorderPumpRef.current = recordingPump;
+      const vStream = canvas.captureStream(quality.fps);
+      const tracks: MediaStreamTrack[] = [...vStream.getVideoTracks(), ...getSceneAudioTracks()];
+      const mime = ['video/webm;codecs=h264,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+        .find(m => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || '';
+      const rec = new MediaRecorder(new MediaStream(tracks), {
+        ...(mime ? { mimeType: mime } : {}),
+        videoBitsPerSecond: 10_000_000,
+        audioBitsPerSecond: 192_000
+      });
+      rec.ondataavailable = ev => {
+        if (ev.data?.size > 0) recordingPump.handle(ev.data);
+      };
+      rec.start(250);
+      localRecRecorderRef.current = rec;
+      setIsRecording(true);
+      setLastRecordPath(res.filePath || '');
+      setStreamLog(prev => [...prev, `▶ Recording scene via ${res.engine || 'Native C Engine'} → ${res.filePath}`]);
+    } catch (error) {
+      await stopRecordingSessionInternal({
+        error: error instanceof Error ? error.message : 'could not start the recorder',
+        discard: true
+      });
+    }
   };
 
   const runNativeBenchmark = async () => {

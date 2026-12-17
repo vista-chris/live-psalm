@@ -77,7 +77,7 @@ the matrix.
 | Broadcast bus | `src/services/broadcast.ts` | BroadcastChannel + IPC + SSE fan-out |
 | Scene model | `src/scene/{types,store,sources,render,SceneCanvas}.ts` | source model, rendering, editor state |
 | Broadcast compositor | `src/services/broadcastCompositor.ts` | 2D canvas render of a broadcast scene |
-| WebCodecs | `src/services/{webcodecsStreamer,framePacing}.ts` | renderer-side H.264/AAC, pacing, drop policy |
+| WebCodecs | `src/services/{webcodecsStreamer,framePacing,mediaClock,audioClockDrift,broadcastManager,mediaTransportSender}.ts` | renderer-side H.264/AAC, common clock, pacing, recovery and error routing |
 | Storage | `src/services/{storage,mediaVault,broadcastStudioStorage}.ts` | localStorage documents, IndexedDB media |
 | Audio | `src/services/audioMonitor*.ts` | device metering and monitoring (renderer) |
 
@@ -90,7 +90,8 @@ the matrix.
 ```
 Canvas (broadcast scene, 2D compositor)
   → canvas.captureStream(fps) → MediaRecorder (VP8/VP9 + Opus in WebM)
-  → IPC 'stream-data' chunks → bounded writer (8 MiB)
+  → IPC invoke 'stream-data' (one packet in flight) → MediaTransport (8 MiB queue)
+      → Node stream write() + 'drain' before the next acknowledgement
   → live_psalms_engine --stream-scene
       stdin → 4 MiB relay → ffmpeg (scaled/padded to the chosen WxH, CBR)
       stderr → parsed into JSON stats/log events (always drained)
@@ -104,22 +105,87 @@ first when `auto`), falls back to libx264 with a reason, and publishes an
 ### 4.2 Scene → RTMP (WebCodecs path)
 
 ```
-Canvas → VideoFrame (fixed CFR grid) → VideoEncoder (H.264 Annex-B)
-        audio track → AudioEncoder (AAC ADTS)
-  → IPC 'stream-video-chunk' / 'stream-audio-chunk'
-  → loopback TCP listeners in main → ffmpeg muxes to FLV
+Canvas → VideoFrame (fixed CFR grid, encoder timestamp preserved) → VideoEncoder (H.264 Annex-B)
+        audio track → AudioEncoder (AAC ADTS, timestamped on the session clock)
+  → IPC invoke 'stream-video-chunk' / 'stream-audio-chunk' with timing { timestampUs, durationUs }
+  → bounded MediaTransport lanes (video 4 MiB, audio 512 KiB; wait for 'drain')
+  → main WebCodecsInput → MpegTsMuxer (PTS, PCR, PAT/PMT) → one MPEG-TS stream to ffmpeg stdin
+  → ffmpeg: -c:v copy; audio → aresample=async=1[,adelay] → AAC; FLV/RTMP
 ```
 
+Both encoders use one `MediaClock` origin. Video PTS is the encoder timestamp
+minus that origin; it is never rebuilt from packet arrival. Audio timestamps
+are anchored to the same origin, smoothed against the measured audio/wall
+clock rate, and re-anchored to the current session time after a gap or
+backwards jump. The resulting timestamps travel with the chunks through IPC
+and into MPEG-TS PES packets, so FFmpeg does not invent timing with
+`-use_wallclock_as_timestamps` or separate raw TCP sockets anymore.
+
+Audio is clock-drift corrected and resampled by FFmpeg's
+`aresample=async=1`; `adelay` applies the configured audio offset (0–5000 ms)
+once, in the muxer. The renderer capture graph uses `delayMs: 0` for both
+engine paths to avoid double-delaying audio. Video is copied as encoded by the
+WebCodecs encoder, so an adaptive bitrate change is applied to the actual
+selected encoder configuration and is not silently replaced by FFmpeg's
+libx264.
+
 Frame drops are decided in the renderer (`encodeQueueSize >= 3`), audio is
-capped at 50 queued packets, and the socket writer keeps a last-resort cap.
+capped at 50 queued packets, and the renderer transport queues are bounded.
+Under video congestion the renderer and transport switch to "awaiting
+keyframe": queued/incoming non-keyframes are dropped, a keyframe is requested,
+and normal frames resume only after the next IDR packet is accepted. Dropped
+video frames also request an IDR for the next encoded frame. Any transport
+overflow or unexpected input failure is reported as an explicit stream error.
+Stop waits for the final encoder output, drains the MPEG-TS transport and
+returns a finalization acknowledgement.
+
+`WebCodecsStreamer` reports structured encoder errors to `BroadcastManager`.
+Recoverable video/audio encoder errors are recreated (up to three attempts per
+30 seconds); video recovery skips the missed CFR slots and requests a
+keyframe. If recovery is exhausted, or the transport fails, the manager stops
+the entire main session with the error text. The existing `stream-state`
+error handler then stops local capture and runs the broadcast reconnect loop,
+so video, audio and FFmpeg are never left running independently.
 
 ### 4.3 Recording
 
 `live_psalms_engine --record` receives the same WebM stream, writes a
 fragmented MP4/MKV/FLV with an explicit `-f webm` input format. Main drains the
 engine's stdout (the previous code did not, which could block the engine once
-telemetry filled the 64 KiB pipe), bounds stdin, and escalates SIGINT→SIGKILL
-on stop so the container trailer is written.
+telemetry filled the 64 KiB pipe), routes stdin through a 16 MiB ordered
+transport that waits for `drain`, and escalates SIGINT→SIGKILL on stop so the
+container trailer is written. The renderer waits for the final MediaRecorder
+chunk to receive its IPC acknowledgement before calling stop-recording.
+
+### 4.3a FFmpeg supervisor shutdown
+
+`native/live_psalms_engine.c` runs one non-blocking `poll()` supervisor for the
+relay (our stdin → child stdin), FFmpeg stderr and child exit. It has three
+independent watchdogs:
+
+- **startup**: no bytes reach FFmpeg within 20 s (stderr output cannot suppress
+  it);
+- **input drain**: during expected shutdown, queued relay bytes get 8 s to
+  reach FFmpeg before stdin may be closed;
+- **process exit**: after FFmpeg stdin is closed, FFmpeg gets 8 s to exit (its
+  continued logging does not reset this window).
+
+An expected stop (producer EOF or SIGTERM/SIGINT to the engine) stops reading
+new input, drains the relay, closes FFmpeg stdin to send a graceful EOF, and
+waits for exit. It then escalates once to the child's process group: SIGINT,
+2.5 s, SIGKILL, 2 s, then a bounded final reap attempt. The supervisor
+distinguishes expected shutdown from a crash: exit codes other than 0/255 or
+signals other than the SIGINT/SIGKILL it sent are errors; a forced SIGKILL is
+reported with `forced:true`. Structured `state` events include exit code,
+signal, `shutdownExpected`, `shutdownReason`, `forced`, `drainTimeout`,
+`relayLost` and `exitWatchdog`.
+
+All FFmpeg forks also join their own process group from the parent immediately
+after `fork()`, closing the setpgid race; termination always targets that group
+so nested children cannot be orphaned. Electron's native-session windows
+(25 s EOF / 25 s terminate / 3 s kill) exceed the supervisor's worst-case
+shutdown sequence (~22.5 s), so Electron never escalates while FFmpeg is still
+draining/finalising.
 
 ### 4.4 NDI input
 
@@ -142,20 +208,21 @@ difference 0 on the randomized suite). A GPU renderer is not implemented.
 
 ```
 Scene audio tracks or microphone
-  → AudioInputGraph: source → gain/mute → DelayNode → MediaStreamAudioDestination
+  → AudioInputGraph: source → gain/mute → MediaStreamAudioDestination
   → stable destination track → AudioEncoder (AAC) in the WebCodecs path
 ```
 
 The destination track is created once and never replaced. A device loss swaps
-the source node and reconnects it to the same gain/delay/destination chain, so
-the encoder continues without a stream restart. The MediaRecorder/native path
-uses the same graph with `delayMs: 0` because the native engine applies
-`adelay` to the encoded output. Gain and mute are applied live;
-the A/V delay (0–5000 ms) matches the native engine's `adelay`. `audioMonitor`
+the source node and reconnects it to the same gain/destination chain, so the
+encoder continues without a stream restart. Both encoder paths use
+`delayMs: 0`: the native engine applies `adelay` to its encoded output and the
+WebCodecs path's timestamped FFmpeg input applies `aresample=async=1` plus
+`adelay` in the main process. Gain and mute are applied live. `audioMonitor`
 meters the same class of input and rebuilds on `devicechange`/track end.
-`AudioClockDrift` compares the audio packet clock with the wall clock and feeds
-`audioDriftMs` to the diagnostics. A native mixer/routing/EQ chain is not
-implemented; the native engine still receives one mixed AAC stream.
+`AudioClockDrift` now exposes the smoothed clock offset/rate used by
+`MediaClock` to map audio timestamps and drive audio resampling. A native
+mixer/routing/EQ chain is not implemented; the native engine still receives
+one mixed AAC stream.
 
 ### 4.7 MJPEG bridge
 
@@ -210,8 +277,9 @@ scene. Escape closes the full-screen surface.
 | WebCodecs audio | 50 packets | drop the audio packet |
 | IPC stream writer | 8 MiB | drop and log (stream path) |
 | Recording writer | 16 MiB | stop recording with an error (never corrupt silently) |
-| WebCodecs video socket | 2 MiB | drop non-keyframes |
-| WebCodecs audio socket | 512 KiB | drop |
+| WebCodecs video IPC lane | 4 MiB / 256 packets | drop non-keyframes until next IDR |
+| WebCodecs audio IPC lane | 512 KiB / 1024 packets | fatal, no silent audio loss |
+| WebCodecs MPEG-TS output | 8 MiB / 4096 packets | fatal, stop/reconnect the whole session |
 | OBS requests | 5 s timeout each | reject, surface the request status |
 | LAN `/api/broadcast` body | 512 KiB | HTTP 413 |
 | LAN SSE per client | 1 MiB / 256 messages | coalesce by type, drop oldest non-critical, disconnect if authoritative state cannot fit |
@@ -223,8 +291,10 @@ scene. Escape closes the full-screen surface.
 
 - **Encoder start** is validated before a process exists. A failure returns a
   message to the dialog and leaves no child behind.
-- **Encoder stop** is awaited: stdin EOF → SIGINT → SIGKILL, with a reaping
-  wait and a structured `state:"ended"` event.
+- **Encoder stop** is awaited: stdin EOF, drain, SIGINT → SIGKILL against the
+  child process group, with a reaping wait. Normal expected shutdown emits
+  `state:"ended"`; unexpected signals, nonzero exits and force-killed shutdown
+  are classified as errors with exit/signal diagnostics.
 - **Renderer reload** does not stop the native encoder by itself; the encoder
   stops only when the explicit stop path runs or the app quits (the close guard
   warns while live).

@@ -1,5 +1,6 @@
 import { frameIntervalUs, frameTimestampUs, keyframeDue, shouldDropForBackpressure } from './framePacing';
-import { AudioClockDrift } from './audioClockDrift';
+import { MediaClock } from './mediaClock';
+import type { MediaPacketTiming } from './mediaTransportSender';
 
 /**
  * WebCodecs streaming engine.
@@ -34,6 +35,24 @@ export interface WebCodecsStats {
   audioDriftMs: number;
   /** Largest absolute drift seen since the stream started. */
   audioPeakDriftMs: number;
+  /** Measured audio-clock rate relative to the session clock (1 = locked). */
+  audioRate: number;
+  /** Timestamp discontinuities that started a new audio segment. */
+  audioDiscontinuities: number;
+  /** Video/audio encoder recoveries in the current session. */
+  videoRecoveries: number;
+  audioRecoveries: number;
+}
+
+export type WebCodecsEncoderStage = 'video' | 'audio' | 'pipeline';
+
+export interface WebCodecsEncoderError {
+  message: string;
+  stage: WebCodecsEncoderStage;
+  /** True when the encoder can be recreated without ending the broadcast. */
+  recoverable: boolean;
+  /** True when media production cannot continue and the session must stop/reconnect. */
+  fatal: boolean;
 }
 
 export interface WebCodecsOptions {
@@ -43,9 +62,10 @@ export interface WebCodecsOptions {
   fps: number;
   bitrateKbps: number;
   audioTrack: MediaStreamTrack | null;
-  sendVideo: (bytes: Uint8Array, key: boolean) => void;
-  sendAudio: (bytes: Uint8Array) => void;
-  onError: (message: string) => void;
+  sendVideo: (bytes: Uint8Array, key: boolean, timing: MediaPacketTiming) => void;
+  sendAudio: (bytes: Uint8Array, timing: MediaPacketTiming) => void;
+  /** Structured encoder errors; BroadcastManager owns recovery / reconnection. */
+  onError: (error: WebCodecsEncoderError) => void;
   onInfo: (message: string) => void;
   /** Optional live counters for the broadcast dock / diagnostics. */
   onStats?: (stats: WebCodecsStats) => void;
@@ -66,6 +86,50 @@ const CODEC_CANDIDATES = [
 ];
 
 type StreamerState = 'idle' | 'starting' | 'running' | 'stopping';
+
+/**
+ * Return an AudioData with the same PCM samples and format but a timestamp on
+ * the common WebCodecs session clock.  WebCodecs has no in-place timestamp
+ * setter, so the planes are copied; the original AudioData remains owned by
+ * the caller and can be closed immediately after this returns.
+ */
+function copyAudioDataWithTimestamp(value: AudioData, timestampUs: number): AudioData {
+  const format = value.format;
+  if (!format) throw new Error('AudioData has no sample format.');
+  const numberOfChannels = value.numberOfChannels;
+  const planar = String(format).endsWith('-planar');
+  let data: ArrayBuffer;
+  if (planar) {
+    const planes: ArrayBuffer[] = [];
+    let totalBytes = 0;
+    for (let channel = 0; channel < numberOfChannels; channel += 1) {
+      const bytes = value.allocationSize({ planeIndex: channel });
+      const plane = new ArrayBuffer(bytes);
+      value.copyTo(plane, { planeIndex: channel });
+      planes.push(plane);
+      totalBytes += bytes;
+    }
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const plane of planes) {
+      merged.set(new Uint8Array(plane), offset);
+      offset += plane.byteLength;
+    }
+    data = merged.buffer;
+  } else {
+    const bytes = value.allocationSize({ planeIndex: 0 });
+    data = new ArrayBuffer(bytes);
+    value.copyTo(data, { planeIndex: 0 });
+  }
+  return new AudioData({
+    format,
+    sampleRate: value.sampleRate,
+    numberOfFrames: value.numberOfFrames,
+    numberOfChannels,
+    timestamp: Math.max(0, Math.round(timestampUs)),
+    data
+  });
+}
 
 export class WebCodecsStreamer {
   private state: StreamerState = 'idle';
@@ -92,8 +156,19 @@ export class WebCodecsStreamer {
   private lastStatsAt = 0;
   private convergenceTimer: number | null = null;
   private stopping: Promise<void> | null = null;
-  private audioDrift = new AudioClockDrift();
   private lastDriftWarningAt = 0;
+  private mediaClock = new MediaClock(0);
+  private sessionOriginUs = 0;
+  private videoConfig: VideoEncoderConfig | null = null;
+  private audioConfig: AudioEncoderConfig | null = null;
+  private videoRecoveries = 0;
+  private audioRecoveries = 0;
+  private videoRecoveryAttempts = 0;
+  private videoRecoveryWindowAt = 0;
+  private videoRecoveryTimer: number | null = null;
+  private audioRecoveryAttempts = 0;
+  private audioRecoveryWindowAt = 0;
+  private audioRecoveryTimer: number | null = null;
 
   static async isSupported(width = 1280, height = 720): Promise<boolean> {
     if (typeof VideoEncoder === 'undefined') return false;
@@ -121,8 +196,12 @@ export class WebCodecsStreamer {
       framesDropped: this.framesDropped,
       queueSize: this.videoEncoder?.encodeQueueSize ?? 0,
       audioDropped: this.audioDropped,
-      audioDriftMs: this.audioDrift.stats.driftMs,
-      audioPeakDriftMs: this.audioDrift.stats.peakDriftMs
+      audioDriftMs: this.mediaClock.getStats().audioDriftMs,
+      audioPeakDriftMs: this.mediaClock.getStats().audioPeakDriftMs,
+      audioRate: this.mediaClock.getStats().audioRate,
+      audioDiscontinuities: this.mediaClock.getStats().audioDiscontinuities,
+      videoRecoveries: this.videoRecoveries,
+      audioRecoveries: this.audioRecoveries
     };
   }
 
@@ -142,8 +221,15 @@ export class WebCodecsStreamer {
     this.audioDropped = 0;
     this.keyframeRequested = true;
     this.lastStatsAt = performance.now();
-    this.audioDrift.reset();
     this.lastDriftWarningAt = 0;
+    this.videoRecoveries = 0;
+    this.audioRecoveries = 0;
+    this.videoRecoveryAttempts = 0;
+    this.audioRecoveryAttempts = 0;
+    this.videoRecoveryWindowAt = 0;
+    this.audioRecoveryWindowAt = 0;
+    this.videoConfig = null;
+    this.audioConfig = null;
 
     if (!options.targetWidth || !options.targetHeight) {
       throw new Error('Choose an output resolution before starting the stream.');
@@ -166,29 +252,20 @@ export class WebCodecsStreamer {
     const config = await this.resolveVideoConfig();
     if (session !== this.session) return; // superseded while awaiting
 
-    this.videoEncoder = new VideoEncoder({
-      output: (chunk) => {
-        if (session !== this.session) return;
-        const bytes = new Uint8Array(chunk.byteLength);
-        chunk.copyTo(bytes);
-        this.options?.sendVideo(bytes, chunk.type === 'key');
-      },
-      error: (error) => {
-        if (session !== this.session) return;
-        this.options?.onError(`Video encoder stopped: ${error.message}`);
-        void this.stop();
-      }
-    });
-    this.videoEncoder.configure(config);
+    // The common clock origin is anchored here, before the first video frame
+    // or AudioData can be encoded.  Video keeps its encoder timestamps (offset
+    // only by this origin); audio is mapped through the same origin in
+    // MediaClock, never through packet arrival time.
+    this.sessionOriginUs = Math.round(performance.now() * 1000);
+    this.mediaClock = new MediaClock(this.sessionOriginUs);
+    this.startTimeUs = this.sessionOriginUs + this.frameIntervalUs;
+    this.videoConfig = config;
+    this.videoEncoder = this.createVideoEncoder(session, config);
     this.options.onInfo(
       `Encoding H.264 ${config.width}x${config.height} at ${this.fps} fps, ${this.bitrateKbps} kbps`
     );
 
     this.state = 'running';
-    this.startTimeUs = Math.round(performance.now() * 1000);
-    // Timestamps are anchored just ahead of "now" so the first frame is not
-    // stamped in the past, which some encoders reject.
-    this.startTimeUs += this.frameIntervalUs;
     this.scheduleNextFrame(session);
     // Audio must never delay video: a silent or missing input used to hold
     // start() open forever while the first AudioData was awaited.
@@ -224,6 +301,113 @@ export class WebCodecsStreamer {
     );
   }
 
+  private emitEncoderError(error: WebCodecsEncoderError): void {
+    try {
+      this.options?.onError(error);
+    } catch {
+      /* the manager must not break encoder shutdown */
+    }
+  }
+
+  private failFatal(stage: WebCodecsEncoderStage, message: string): void {
+    this.emitEncoderError({ message, stage, recoverable: false, fatal: true });
+    void this.stop();
+  }
+
+  private createVideoEncoder(session: number, config: VideoEncoderConfig): VideoEncoder {
+    let encoder!: VideoEncoder;
+    encoder = new VideoEncoder({
+      output: (chunk) => {
+        if (session !== this.session) return;
+        const bytes = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(bytes);
+        const durationUs = Number.isFinite(chunk.duration)
+          ? Math.max(1, Math.round(chunk.duration as number))
+          : this.frameIntervalUs;
+        this.options?.sendVideo(bytes, chunk.type === 'key', {
+          timestampUs: this.mediaClock.mapVideoTimestampUs(chunk.timestamp),
+          durationUs
+        });
+      },
+      error: (error) => this.handleVideoEncoderError(session, encoder, error)
+    });
+    encoder.configure(config);
+    return encoder;
+  }
+
+  private handleVideoEncoderError(
+    session: number,
+    encoder: VideoEncoder,
+    error: unknown
+  ): void {
+    if (session !== this.session) return;
+    if (this.videoEncoder !== encoder) return;
+    this.videoEncoder = null;
+    try {
+      encoder.close();
+    } catch {
+      /* the encoder may already be closed after its error callback */
+    }
+    if (this.state !== 'running') return;
+    const message = error instanceof Error ? error.message : String(error);
+    this.beginVideoRecovery(session, `Video encoder stopped: ${message}`);
+  }
+
+  private beginVideoRecovery(session: number, message: string): void {
+    if (session !== this.session || this.state !== 'running') return;
+    this.emitEncoderError({ message, stage: 'video', recoverable: true, fatal: false });
+    const now = performance.now();
+    if (now - this.videoRecoveryWindowAt > 30_000) {
+      this.videoRecoveryWindowAt = now;
+      this.videoRecoveryAttempts = 0;
+    }
+    if (this.videoRecoveryAttempts >= 3) {
+      this.failFatal('video', `${message} Recovery attempts were exhausted.`);
+      return;
+    }
+    this.videoRecoveryAttempts += 1;
+    const delayMs = 200 * this.videoRecoveryAttempts;
+    if (this.videoRecoveryTimer !== null) window.clearTimeout(this.videoRecoveryTimer);
+    this.videoRecoveryTimer = window.setTimeout(() => {
+      this.videoRecoveryTimer = null;
+      if (session !== this.session || this.state !== 'running') return;
+      void this.recoverVideoEncoder(session);
+    }, delayMs);
+  }
+
+  private async recoverVideoEncoder(session: number): Promise<void> {
+    const config = this.videoConfig;
+    if (!config) {
+      this.beginVideoRecovery(session, 'Video encoder recovery failed: no resolved configuration.');
+      return;
+    }
+    try {
+      const support = await VideoEncoder.isConfigSupported(config);
+      if (!support.supported) {
+        throw new Error(`The selected video encoder (${config.codec}) is no longer supported.`);
+      }
+      if (session !== this.session || this.state !== 'running') return;
+      this.videoEncoder = this.createVideoEncoder(session, config);
+      this.keyframeRequested = true;
+      // Skip the slots missed while the encoder was unavailable. Replaying
+      // stale frame timestamps would put video behind the audio/session clock.
+      const nowUs = Math.round(performance.now() * 1000);
+      const nextIndex = Math.max(
+        0,
+        Math.floor((nowUs - this.startTimeUs) / this.frameIntervalUs) + 1
+      );
+      if (nextIndex > this.frameIndex) {
+        this.framesDropped += nextIndex - this.frameIndex;
+        this.frameIndex = nextIndex;
+      }
+      this.videoRecoveries += 1;
+      this.options?.onInfo('Video encoder recovered; requesting a keyframe.');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.beginVideoRecovery(session, `Video encoder recovery failed: ${message}`);
+    }
+  }
+
   private scheduleNextFrame(session: number) {
     if (this.state !== 'running' || session !== this.session) return;
     const nowUs = Math.round(performance.now() * 1000);
@@ -253,6 +437,10 @@ export class WebCodecsStreamer {
     if (shouldDropForBackpressure(encoder.encodeQueueSize)) {
       this.framesDropped += 1;
       this.frameIndex += 1;
+      // The encoder never saw this frame. Mark the discontinuity so the next
+      // frame that does reach it is an IDR and the receiver can recover the
+      // reference chain; recovery due to a reset also comes through here.
+      this.keyframeRequested = true;
       if (!needKeyframe && this.options && nowUs - this.lastStatsAt > STATS_INTERVAL_MS * 5) {
         this.options.onInfo('Encoder is behind; dropping frames to protect latency.');
       }
@@ -279,11 +467,15 @@ export class WebCodecsStreamer {
     } catch (error) {
       this.framesDropped += 1;
       this.frameIndex += 1;
-      if (this.keyframeRequested) {
-        this.options?.onError(
-          `Could not capture a frame from the scene canvas: ${error instanceof Error ? error.message : 'unknown error'}`
-        );
-      }
+      this.keyframeRequested = true;
+      this.emitEncoderError({
+        message: `Could not capture a frame from the scene canvas: ${
+          error instanceof Error ? error.message : 'unknown error'
+        }`,
+        stage: 'video',
+        recoverable: true,
+        fatal: false
+      });
     }
   }
 
@@ -362,20 +554,9 @@ export class WebCodecsStreamer {
         return;
       }
 
-      this.audioEncoder = new AudioEncoder({
-        output: (chunk) => {
-          if (session !== this.session) return;
-          const bytes = new Uint8Array(chunk.byteLength);
-          chunk.copyTo(bytes);
-          this.options?.sendAudio(bytes);
-        },
-        error: (error) => {
-          if (session !== this.session) return;
-          this.options?.onError(`Audio encoder stopped: ${error.message}`);
-        }
-      });
-      this.audioEncoder.configure(config);
-      this.audioEncoder.encode(sample);
+      this.audioConfig = config;
+      this.audioEncoder = this.createAudioEncoder(session, config);
+      this.encodeAudioSample(sample, session);
       sample.close();
       this.options?.onInfo(`Audio: AAC ${config.numberOfChannels}ch @ ${config.sampleRate} Hz`);
       void this.pumpAudio(reader, session);
@@ -397,49 +578,192 @@ export class WebCodecsStreamer {
         break;
       }
       if (!value) break;
-      this.audioDrift.sample(value.timestamp, performance.now() * 1000);
-      if (this.audioDrift.isDrifting && performance.now() - this.lastDriftWarningAt > 30_000) {
-        this.lastDriftWarningAt = performance.now();
-        const drift = this.audioDrift.stats.driftMs;
-        this.options?.onInfo(
-          `Audio clock drift ${drift > 0 ? '+' : ''}${drift} ms; A/V sync will drift over a long service. ` +
-            'Check the input device or use the audio delay setting.'
-        );
-      }
       try {
-        if (this.audioEncoder && this.audioEncoder.encodeQueueSize > MAX_AUDIO_QUEUE) {
-          this.audioDropped += 1;
-        } else if (this.audioEncoder) {
-          this.audioEncoder.encode(value);
-        }
-      } catch {
-        this.audioDropped += 1;
+        this.encodeAudioSample(value, session);
       } finally {
         value.close();
       }
     }
   }
 
-  setBitrate(kbps: number) {
-    this.bitrateKbps = Math.max(400, Math.min(80_000, Math.round(kbps)));
-    if (!this.videoEncoder || this.state !== 'running') return;
-    try {
-      this.videoEncoder.configure({
-        codec: CODEC_CANDIDATES[CODEC_CANDIDATES.length - 1],
-        width: this.targetWidth,
-        height: this.targetHeight,
-        bitrate: this.bitrateKbps * 1000,
-        framerate: this.fps,
-        latencyMode: 'realtime',
-        hardwareAcceleration: 'prefer-hardware',
-        ...({ avc: { format: 'annexb' }, bitrateMode: 'constant' } as Record<string, unknown>)
-      } as VideoEncoderConfig);
-      this.keyframeRequested = true;
-      this.options?.onInfo(`Bitrate now ${this.bitrateKbps} kbps`);
-    } catch (error) {
+  private createAudioEncoder(session: number, config: AudioEncoderConfig): AudioEncoder {
+    let encoder!: AudioEncoder;
+    encoder = new AudioEncoder({
+      output: (chunk) => {
+        if (session !== this.session) return;
+        const bytes = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(bytes);
+        const fallbackDurationUs = Math.max(
+          1,
+          Math.round((1024 * 1_000_000) / (config.sampleRate || 48000))
+        );
+        const durationUs =
+          Number.isFinite(chunk.duration) && (chunk.duration as number) > 0
+            ? Math.round(chunk.duration as number)
+            : fallbackDurationUs;
+        this.options?.sendAudio(bytes, {
+          timestampUs: Math.max(0, Math.round(chunk.timestamp)),
+          durationUs
+        });
+      },
+      error: (error) => this.handleAudioEncoderError(session, encoder, error)
+    });
+    encoder.configure(config);
+    return encoder;
+  }
+
+  private encodeAudioSample(value: AudioData, session: number): void {
+    if (session !== this.session || this.state !== 'running') return;
+    const durationUs = Math.max(
+      1,
+      Math.round((value.numberOfFrames / value.sampleRate) * 1_000_000)
+    );
+    const mapped = this.mediaClock.mapAudioTimestampUs(
+      value.timestamp,
+      Math.round(performance.now() * 1000),
+      durationUs
+    );
+    if (mapped.discontinuity) {
       this.options?.onInfo(
-        `Could not apply the new bitrate: ${error instanceof Error ? error.message : 'unknown error'}`
+        'Audio timestamp discontinuity detected; re-anchored to the common session clock.'
       );
+    }
+    if (Math.abs(mapped.driftMs) > 150 && performance.now() - this.lastDriftWarningAt > 30_000) {
+      this.lastDriftWarningAt = performance.now();
+      this.options?.onInfo(
+        `Audio clock drift ${mapped.driftMs > 0 ? '+' : ''}${mapped.driftMs} ms ` +
+          `(rate ${mapped.rate.toFixed(4)}); resampling to keep A/V sync.`
+      );
+    }
+
+    let retimed: AudioData | null = null;
+    try {
+      if (this.audioEncoder && this.audioEncoder.encodeQueueSize > MAX_AUDIO_QUEUE) {
+        this.audioDropped += 1;
+        return;
+      }
+      if (!this.audioEncoder) return;
+      retimed = copyAudioDataWithTimestamp(value, mapped.timestampUs);
+      this.audioEncoder.encode(retimed);
+    } catch {
+      this.audioDropped += 1;
+    } finally {
+      try {
+        retimed?.close();
+      } catch {
+        /* already closed */
+      }
+    }
+  }
+
+  private handleAudioEncoderError(
+    session: number,
+    encoder: AudioEncoder,
+    error: unknown
+  ): void {
+    if (session !== this.session) return;
+    if (this.audioEncoder !== encoder) return;
+    this.audioEncoder = null;
+    try {
+      encoder.close();
+    } catch {
+      /* the encoder may already be closed after its error callback */
+    }
+    if (this.state !== 'running') return;
+    const message = error instanceof Error ? error.message : String(error);
+    this.beginAudioRecovery(session, `Audio encoder stopped: ${message}`);
+  }
+
+  private beginAudioRecovery(session: number, message: string): void {
+    if (session !== this.session || this.state !== 'running') return;
+    this.emitEncoderError({ message, stage: 'audio', recoverable: true, fatal: false });
+    const now = performance.now();
+    if (now - this.audioRecoveryWindowAt > 30_000) {
+      this.audioRecoveryWindowAt = now;
+      this.audioRecoveryAttempts = 0;
+    }
+    if (this.audioRecoveryAttempts >= 3) {
+      this.failFatal('audio', `${message} Recovery attempts were exhausted.`);
+      return;
+    }
+    this.audioRecoveryAttempts += 1;
+    const delayMs = 200 * this.audioRecoveryAttempts;
+    if (this.audioRecoveryTimer !== null) window.clearTimeout(this.audioRecoveryTimer);
+    this.audioRecoveryTimer = window.setTimeout(() => {
+      this.audioRecoveryTimer = null;
+      if (session !== this.session || this.state !== 'running') return;
+      void this.recoverAudioEncoder(session);
+    }, delayMs);
+  }
+
+  private async recoverAudioEncoder(session: number): Promise<void> {
+    const config = this.audioConfig;
+    if (!config) {
+      this.beginAudioRecovery(session, 'Audio encoder recovery failed: no resolved configuration.');
+      return;
+    }
+    try {
+      const support = await AudioEncoder.isConfigSupported(config);
+      if (!support.supported) {
+        throw new Error(`The selected audio encoder (${config.codec}) is no longer supported.`);
+      }
+      if (session !== this.session || this.state !== 'running') return;
+      this.audioEncoder = this.createAudioEncoder(session, config);
+      this.audioRecoveries += 1;
+      this.options?.onInfo('Audio encoder recovered.');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.beginAudioRecovery(session, `Audio encoder recovery failed: ${message}`);
+    }
+  }
+
+  /** Validate and apply a bitrate change against the encoder config actually selected. */
+  async setBitrate(kbps: number): Promise<boolean> {
+    const nextKbps = Math.max(400, Math.min(80_000, Math.round(Number(kbps))));
+    if (!Number.isFinite(nextKbps)) return false;
+    const config = this.videoConfig;
+    const encoder = this.videoEncoder;
+    if (!config || !encoder || this.state !== 'running') {
+      this.bitrateKbps = nextKbps;
+      return false;
+    }
+    const candidate: VideoEncoderConfig = {
+      ...config,
+      bitrate: nextKbps * 1000,
+      framerate: this.fps,
+      width: this.targetWidth,
+      height: this.targetHeight
+    };
+    const session = this.session;
+    try {
+      const support = await VideoEncoder.isConfigSupported(candidate);
+      if (!support.supported) {
+        throw new Error(
+          `${nextKbps} kbps is not supported by the selected ${String(config.codec)} / ` +
+            `${String(config.hardwareAcceleration || 'prefer-hardware')} configuration.`
+        );
+      }
+      if (session !== this.session || this.videoEncoder !== encoder || this.state !== 'running') {
+        return false;
+      }
+      encoder.configure(candidate);
+      this.videoConfig = candidate;
+      this.bitrateKbps = nextKbps;
+      this.keyframeRequested = true;
+      this.options?.onInfo(
+        `Bitrate now ${nextKbps} kbps (${String(config.codec)}, ` +
+          `${String(config.hardwareAcceleration || 'prefer-hardware')}).`
+      );
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'unknown error';
+      this.emitEncoderError({
+        message: `Could not apply the new bitrate: ${message}`,
+        stage: 'video',
+        recoverable: true,
+        fatal: false
+      });
+      return false;
     }
   }
 
@@ -460,6 +784,14 @@ export class WebCodecsStreamer {
     if (this.convergenceTimer !== null) {
       window.clearTimeout(this.convergenceTimer);
       this.convergenceTimer = null;
+    }
+    if (this.videoRecoveryTimer !== null) {
+      window.clearTimeout(this.videoRecoveryTimer);
+      this.videoRecoveryTimer = null;
+    }
+    if (this.audioRecoveryTimer !== null) {
+      window.clearTimeout(this.audioRecoveryTimer);
+      this.audioRecoveryTimer = null;
     }
 
     const reader = this.reader;

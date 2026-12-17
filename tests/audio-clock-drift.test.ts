@@ -51,4 +51,14 @@ describe('AudioClockDrift', () => {
     drift.sample(9_500_000, 5_500_000);
     expect(drift.stats.driftMs).toBe(0);
   });
+
+  it('exposes the smoothed offset and clock rate used by the session clock', () => {
+    const drift = new AudioClockDrift(1);
+    for (let i = 0; i <= 100; i += 1) {
+      drift.sample(i * 20_200, i * 20_000);
+    }
+    expect(drift.rate).toBeCloseTo(1.01, 3);
+    expect(drift.smoothedDriftUs).toBeCloseTo(20_000, 0);
+    expect(drift.stats.driftMs).toBeCloseTo(20, 0);
+  });
 });

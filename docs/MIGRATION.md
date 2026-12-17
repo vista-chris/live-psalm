@@ -115,6 +115,28 @@ The renderer now drops frames when the encoder queue is deep instead of growing
 memory, flushes on stop, and timestamps frames on a fixed CFR grid. A restart
 creates a new session; an old timer cannot write into it.
 
+Encoded H.264/AAC packets go through an acknowledged bounded transport and
+carry their WebCodecs presentation timestamps through IPC. Video timestamps
+are preserved relative to a common session origin; audio timestamps are
+mapped through the measured audio-clock drift and re-anchored after a
+discontinuity. Main muxes both into one timestamped MPEG-TS stream for
+FFmpeg's stdin instead of feeding two timestamp-less raw TCP sockets. FFmpeg
+copies the WebCodecs H.264 (so the selected encoder and bitrate setting are
+the ones actually used), re-encodes audio through
+`aresample=async=1[,adelay]`, and applies the configured sync offset there
+once. The renderer capture graph no longer applies a second audio delay.
+
+The renderer keeps one IPC packet in flight per lane and waits for Node
+`write()`/`drain` acknowledgement in main. If video transport congestion loses
+packets, the transport enters awaiting-keyframe state, asks the encoder for a
+keyframe, and drops non-key frames until the next IDR is accepted. Dropped
+video frames and recovered encoders also request a keyframe. `setBitrate`
+validates the change with `VideoEncoder.isConfigSupported` against the actual
+resolved configuration before reconfiguring. Encoder errors are routed to
+`BroadcastManager`: transient video/audio failures are recreated up to three
+times per 30 s, and an unrecoverable failure stops the entire session so the
+normal broadcast reconnect loop can restart it.
+
 ### Recording
 
 - Stop waits for the container trailer (up to ~8 s) instead of killing the
@@ -123,6 +145,25 @@ creates a new session; an old timer cannot write into it.
   error instead of silently dropping media.
 - The engine's stdout is now drained; a long recording no longer risks blocking
   on telemetry.
+- Stop waits for MediaRecorder's final chunks to be acknowledged and for the
+  recording transport to flush before asking main to finalise the file; the
+  stop response includes the transport finalization statistics.
+
+### Native FFmpeg supervision
+
+- Expected stop (producer EOF or SIGTERM/SIGINT) now stops new input, drains
+  the bounded relay, closes FFmpeg stdin to send EOF, and waits for FFmpeg to
+  exit. SIGINT then SIGKILL are delivered to the child's process group.
+- Startup, input-drain and process-exit watchdogs are independent. Continued
+  FFmpeg logging no longer masks a stalled relay or extends the exit watchdog.
+- Exit classification separates expected shutdown from crashes: unexpected
+  signals and nonzero exits (except FFmpeg's conventional 255 after the
+  supervisor's SIGINT) are errors. Forced SIGKILL is reported with
+  `forced:true` and an error state; state events carry exit code, signal,
+  shutdown reason and watchdog flags.
+- Electron's native-engine shutdown windows are now above the supervisor's
+  worst-case shutdown sequence, so Electron does not escalate while FFmpeg is
+  still draining/finalising.
 
 ---
 
@@ -141,8 +182,9 @@ creates a new session; an old timer cannot write into it.
   start.
 - The audio meter rebuilds after a device change instead of staying flat.
 - A warning is logged when the audio clock drifts more than 150 ms relative to
-  video over time. There is no automatic resampling yet; use the Sync offset or
-  a different input device if the warning persists.
+  video over time. The WebCodecs path now automatically resamples audio with
+  `aresample=async=1` to keep the common timestamp timeline; the native path
+  uses the same filter in its audio encoder settings.
 
 No stored data changes.
 

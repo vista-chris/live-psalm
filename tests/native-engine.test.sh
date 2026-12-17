@@ -129,6 +129,7 @@ echo "== wedged encoder: bounded relay, no deadlock"
 cat >"$WORK/fake_encoder.sh" <<'FAKE'
 #!/bin/sh
 # Never reads stdin, floods stderr, writes its own pid, then sleeps.
+trap 'exit 0' INT TERM
 echo $$ > "$LP_FAKE_PIDFILE"
 i=0
 while [ $i -lt 400 ]; do

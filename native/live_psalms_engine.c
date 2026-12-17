@@ -82,6 +82,10 @@ typedef struct {
 } lpf_header_t;
 
 static volatile sig_atomic_t g_stop_requested = 0;
+/* While the FFmpeg supervisor is active, the handler only marks the stop
+ * request.  The supervisor drains queued media, closes FFmpeg stdin and then
+ * escalates.  Probes/other child helpers keep the immediate-signal behavior. */
+static volatile sig_atomic_t g_defer_child_signal = 0;
 static pid_t g_child_pid = -1;
 
 /*
@@ -94,7 +98,8 @@ static pid_t g_child_pid = -1;
  */
 static void signal_child(pid_t pid, int sig) {
   if (pid <= 0) return;
-  if (kill(-pid, sig) != 0) {
+  if (kill(-pid, sig) == 0) return;
+  if (errno == ESRCH) {
     kill(pid, sig);
   }
 }
@@ -102,7 +107,7 @@ static void signal_child(pid_t pid, int sig) {
 static void handle_sigterm(int sig) {
   (void)sig;
   g_stop_requested = 1;
-  signal_child(g_child_pid, SIGINT);
+  if (!g_defer_child_signal) signal_child(g_child_pid, SIGINT);
 }
 
 /* Installed once before any fork, so a SIGTERM during encoder probing or in
@@ -395,6 +400,7 @@ static int run_child_capture(const char *const argv[], int timeout_ms, char *out
   }
 
   close(pipefd[1]);
+  setpgid(pid, pid);
   g_child_pid = pid;
   int flags = fcntl(pipefd[0], F_GETFL, 0);
   if (flags >= 0) fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
@@ -1096,10 +1102,29 @@ static void terminate_process_group(pid_t pid, int sig) {
 }
 
 static int supervise_ffmpeg_process(pid_t pid, int child_stdin_fd, int child_stderr_fd) {
+  enum {
+    SUP_RUN = 0,
+    SUP_DRAIN,
+    SUP_WAIT_EXIT,
+    SUP_SIGINT_WAIT,
+    SUP_SIGKILL_WAIT
+  };
+  enum {
+    STOP_REASON_NONE = 0,
+    STOP_REASON_INPUT_EOF,
+    STOP_REASON_OPERATOR,
+    STOP_REASON_STARTUP_FAILED,
+    STOP_REASON_STALLED,
+    STOP_REASON_CHILD_INPUT_CLOSED,
+    STOP_REASON_SUPERVISOR_ERROR
+  };
+
   g_child_pid = pid;
+  g_defer_child_signal = 1;
 
   int stdin_open = 1;                       /* our own stdin (renderer) */
   int input_eof = 0;
+  int relay_input_enabled = 1;
   int to_child_open = (child_stdin_fd >= 0);
   int stderr_open = (child_stderr_fd >= 0);
 
@@ -1128,18 +1153,30 @@ static int supervise_ffmpeg_process(pid_t pid, int child_stdin_fd, int child_std
 
   int announced_live = 0;
   int publish_attempted = 0;
-  int saw_stderr = 0;
   char last_err[512] = {0};
   char stderr_accum[4096];
   size_t stderr_len = 0;
 
   double started = now_ms();
-  double last_progress = started;
-  double eof_at = 0;
-  double stop_deadline = 0;
-  int stop_stage = 0;               /* 0 running, 1 SIGINT sent, 2 SIGKILL sent */
+  double startup_deadline = started + STARTUP_TIMEOUT_MS;
+  double relay_since = started;
+  double last_delivery = started;
+  double drain_deadline = 0;
+  double exit_deadline = 0;
+  double escalation_deadline = 0;
+
+  int phase = SUP_RUN;
+  int shutdown_started = 0;
+  int shutdown_reason = STOP_REASON_NONE;
   int startup_failed = 0;
   int stalled = 0;
+  int sigint_sent = 0;
+  int sigkill_sent = 0;
+  int drain_timeout = 0;
+  int relay_lost = 0;
+  int child_closed_stdin_unexpected = 0;
+  int exit_watchdog_fired = 0;
+  int poll_error = 0;
   int backpressure = 0;
   int exit_status = 0;
   int reaped = 0;
@@ -1154,56 +1191,112 @@ static int supervise_ffmpeg_process(pid_t pid, int child_stdin_fd, int child_std
 
     double now = now_ms();
 
-    /* Escalation ladder.  Every branch is bounded. */
-    if (g_stop_requested && stop_stage == 0) {
-      // handle_sigterm() already sent the single SIGINT; just start the clock.
-      stop_stage = 1;
-      stop_deadline = now + SHUTDOWN_GRACE_MS;
-    }
-    if (stop_stage == 0 && !input_eof) {
-      if (!saw_stderr && bytes_to_encoder == 0 && now - started > STARTUP_TIMEOUT_MS) {
+    /* Startup and input-drain watchdogs are independent: neither depends on
+     * FFmpeg writing stderr, and a stderr flood cannot mask a stalled relay. */
+    if (phase == SUP_RUN && !shutdown_started && !g_stop_requested && !input_eof) {
+      double queued_since = last_delivery > relay_since ? last_delivery : relay_since;
+      if (bytes_to_encoder == 0 && relay_len == 0 && now >= startup_deadline) {
         startup_failed = 1;
-        stop_stage = 1;
-        terminate_process_group(pid, SIGINT);
-        stop_deadline = now + SHUTDOWN_GRACE_MS;
         printf("{\"event\":\"log\",\"message\":\"Encoder did not start within %d ms; stopping it.\"}\n",
                STARTUP_TIMEOUT_MS);
         fflush(stdout);
-      } else if (relay_len > 0 && to_child_open && now - last_progress > STALL_TIMEOUT_MS) {
+      } else if (relay_len > 0 && to_child_open && now - queued_since > STALL_TIMEOUT_MS) {
         stalled = 1;
-        stop_stage = 1;
-        terminate_process_group(pid, SIGINT);
-        stop_deadline = now + SHUTDOWN_GRACE_MS;
         printf("{\"event\":\"log\",\"message\":\"Encoder stopped consuming data (%zu bytes queued); stopping it.\"}\n",
                relay_len);
         fflush(stdout);
       }
     }
-    if (stop_stage == 1 && stop_deadline > 0 && now >= stop_deadline) {
-      terminate_process_group(pid, SIGKILL);
-      stop_stage = 2;
-      stop_deadline = now + KILL_GRACE_MS;
-    } else if (stop_stage == 2 && now >= stop_deadline) {
-      /* The child cannot be reaped; report it instead of spinning forever. */
+
+    /* Start one bounded shutdown sequence.  An operator stop or input EOF is a
+     * graceful drain; startup/stall failures escalate immediately because the
+     * encoder is known not to be consuming media. */
+    if (!shutdown_started && (g_stop_requested || input_eof || startup_failed || stalled)) {
+      shutdown_started = 1;
+      relay_input_enabled = 0;
+      if (shutdown_reason == STOP_REASON_NONE) {
+        if (startup_failed) shutdown_reason = STOP_REASON_STARTUP_FAILED;
+        else if (stalled) shutdown_reason = STOP_REASON_STALLED;
+        else if (g_stop_requested) shutdown_reason = STOP_REASON_OPERATOR;
+        else shutdown_reason = STOP_REASON_INPUT_EOF;
+      }
+      if (!to_child_open && relay_len > 0) {
+        relay_lost = 1;
+        relay_len = 0;
+      }
+      if (startup_failed || stalled) {
+        if (relay_len == 0 && to_child_open) {
+          close(child_stdin_fd);
+          child_stdin_fd = -1;
+          to_child_open = 0;
+        }
+        phase = SUP_SIGINT_WAIT;
+        signal_child(pid, SIGINT);
+        sigint_sent = 1;
+        escalation_deadline = now + TERM_GRACE_MS;
+      } else if (relay_len > 0 && to_child_open) {
+        phase = SUP_DRAIN;
+        drain_deadline = now + SHUTDOWN_GRACE_MS;
+      } else {
+        if (to_child_open) {
+          close(child_stdin_fd);
+          child_stdin_fd = -1;
+          to_child_open = 0;
+        }
+        phase = SUP_WAIT_EXIT;
+        exit_deadline = now + SHUTDOWN_GRACE_MS;
+      }
+    }
+
+    /* Input-drain watchdog: queued media gets a bounded window to reach FFmpeg
+     * before stdin is closed or the encoder is signalled. */
+    if (phase == SUP_DRAIN) {
+      if (relay_len == 0) {
+        if (to_child_open) {
+          close(child_stdin_fd);
+          child_stdin_fd = -1;
+          to_child_open = 0;
+        }
+        phase = SUP_WAIT_EXIT;
+        exit_deadline = now + SHUTDOWN_GRACE_MS;
+      } else if (now >= drain_deadline) {
+        drain_timeout = 1;
+        printf("{\"event\":\"log\",\"message\":\"Encoder did not drain queued media within %d ms; stopping it.\"}\n",
+               SHUTDOWN_GRACE_MS);
+        fflush(stdout);
+        phase = SUP_SIGINT_WAIT;
+        signal_child(pid, SIGINT);
+        sigint_sent = 1;
+        escalation_deadline = now + TERM_GRACE_MS;
+      }
+    }
+
+    /* Process-exit watchdog: after stdin has been closed, FFmpeg gets a fixed
+     * window to exit.  Continued logging must not extend this independent
+     * watchdog forever. */
+    if (phase == SUP_WAIT_EXIT && now >= exit_deadline) {
+      exit_watchdog_fired = 1;
+      printf("{\"event\":\"log\",\"message\":\"Encoder did not exit within %d ms after its input closed; stopping it.\"}\n",
+             SHUTDOWN_GRACE_MS);
+      fflush(stdout);
+      phase = SUP_SIGINT_WAIT;
+      signal_child(pid, SIGINT);
+      sigint_sent = 1;
+      escalation_deadline = now + TERM_GRACE_MS;
+    }
+
+    if (phase == SUP_SIGINT_WAIT && now >= escalation_deadline) {
+      printf("{\"event\":\"log\",\"message\":\"Encoder did not stop after SIGINT; sending SIGKILL.\"}\n");
+      fflush(stdout);
+      phase = SUP_SIGKILL_WAIT;
+      signal_child(pid, SIGKILL);
+      sigkill_sent = 1;
+      escalation_deadline = now + KILL_GRACE_MS;
+    } else if (phase == SUP_SIGKILL_WAIT && now >= escalation_deadline) {
       printf("{\"event\":\"log\",\"message\":\"Encoder process %d could not be reaped after SIGKILL.\"}\n",
              (int)pid);
       fflush(stdout);
       break;
-    }
-
-    if (!stop_stage && input_eof && to_child_open && relay_len == 0) {
-      close(child_stdin_fd);
-      child_stdin_fd = -1;
-      to_child_open = 0;
-      if (eof_at == 0) eof_at = now;
-    }
-    if (!stop_stage && eof_at > 0 && now - last_progress > SHUTDOWN_GRACE_MS) {
-      /* Input has ended and FFmpeg has been silent for the whole flush window.
-       * A healthy encoder keeps printing progress while it drains its queue,
-       * so a slow-but-working final flush is never interrupted. */
-      stop_stage = 1;
-      terminate_process_group(pid, SIGINT);
-      stop_deadline = now + TERM_GRACE_MS;
     }
 
     struct pollfd fds[3];
@@ -1212,7 +1305,7 @@ static int supervise_ffmpeg_process(pid_t pid, int child_stdin_fd, int child_std
     int idx_encoder = -1;
     int idx_stderr = -1;
 
-    if (stdin_open && !input_eof && relay_len < relay_cap) {
+    if (phase == SUP_RUN && relay_input_enabled && stdin_open && !input_eof && relay_len < relay_cap) {
       fds[nfds].fd = STDIN_FILENO;
       fds[nfds].events = POLLIN;
       fds[nfds].revents = 0;
@@ -1232,12 +1325,6 @@ static int supervise_ffmpeg_process(pid_t pid, int child_stdin_fd, int child_std
     }
 
     if (nfds == 0) {
-      if (to_child_open && relay_len == 0) {
-        close(child_stdin_fd);
-        child_stdin_fd = -1;
-        to_child_open = 0;
-        if (eof_at == 0) eof_at = now;
-      }
       struct timespec pause = { 0, 50 * 1000 * 1000 };
       nanosleep(&pause, NULL);
       continue;
@@ -1246,6 +1333,7 @@ static int supervise_ffmpeg_process(pid_t pid, int child_stdin_fd, int child_std
     int ready = poll(fds, (nfds_t)nfds, 100);
     if (ready < 0) {
       if (errno == EINTR) continue;
+      poll_error = 1;
       break;
     }
     if (ready == 0) continue;
@@ -1258,17 +1346,17 @@ static int supervise_ffmpeg_process(pid_t pid, int child_stdin_fd, int child_std
         if (space > 0) {
           ssize_t n = read(STDIN_FILENO, relay + relay_len, space);
           if (n > 0) {
+            if (relay_len == 0) relay_since = now;
             relay_len += (size_t)n;
             bytes_from_producer += (unsigned long long)n;
-            last_progress = now;
           } else if (n == 0) {
             stdin_open = 0;
             input_eof = 1;
-            eof_at = now;
+            relay_input_enabled = 0;
           } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
             stdin_open = 0;
             input_eof = 1;
-            eof_at = now;
+            relay_input_enabled = 0;
           }
         }
       }
@@ -1280,7 +1368,7 @@ static int supervise_ffmpeg_process(pid_t pid, int child_stdin_fd, int child_std
         ssize_t n = write(child_stdin_fd, relay, relay_len);
         if (n > 0) {
           bytes_to_encoder += (unsigned long long)n;
-          last_progress = now;
+          last_delivery = now;
           relay_len -= (size_t)n;
           if (relay_len > 0) memmove(relay, relay + n, relay_len);
           if (backpressure && relay_len < relay_cap / 2) {
@@ -1288,12 +1376,37 @@ static int supervise_ffmpeg_process(pid_t pid, int child_stdin_fd, int child_std
             printf("{\"event\":\"log\",\"message\":\"Encoder backpressure cleared.\"}\n");
             fflush(stdout);
           }
+          if (relay_len == 0 && to_child_open && phase != SUP_RUN) {
+            close(child_stdin_fd);
+            child_stdin_fd = -1;
+            to_child_open = 0;
+          }
+          if (relay_len == 0 && phase == SUP_DRAIN) {
+            phase = SUP_WAIT_EXIT;
+            exit_deadline = now + SHUTDOWN_GRACE_MS;
+          }
         } else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
           /* Encoder closed its stdin (it is exiting). Keep draining stderr. */
+          int had_pending = relay_len > 0;
           close(child_stdin_fd);
           child_stdin_fd = -1;
           to_child_open = 0;
-          relay_len = 0;
+          if (had_pending) {
+            relay_lost = 1;
+            relay_len = 0;
+          }
+          if (phase == SUP_RUN || phase == SUP_DRAIN) {
+            if (phase == SUP_RUN) {
+              child_closed_stdin_unexpected = 1;
+              if (!shutdown_started) {
+                shutdown_started = 1;
+                shutdown_reason = STOP_REASON_CHILD_INPUT_CLOSED;
+                relay_input_enabled = 0;
+              }
+            }
+            phase = SUP_WAIT_EXIT;
+            exit_deadline = now + SHUTDOWN_GRACE_MS;
+          }
         }
       }
     }
@@ -1303,10 +1416,6 @@ static int supervise_ffmpeg_process(pid_t pid, int child_stdin_fd, int child_std
       if (revents & (POLLIN | POLLHUP | POLLERR)) {
         int drained = drain_stderr(child_stderr_fd, stderr_accum, sizeof(stderr_accum), &stderr_len,
                                    &announced_live, &publish_attempted, last_err, sizeof(last_err));
-        if (drained > 0) {
-          last_progress = now;
-          saw_stderr = 1;
-        }
         if (drained < 0) {
           close(child_stderr_fd);
           child_stderr_fd = -1;
@@ -1315,7 +1424,7 @@ static int supervise_ffmpeg_process(pid_t pid, int child_stdin_fd, int child_std
       }
     }
 
-    if (!backpressure && relay_len >= relay_cap - STREAM_CHUNK_SIZE) {
+    if (!backpressure && relay_len >= RELAY_HIGH_WATER) {
       backpressure = 1;
       printf("{\"event\":\"log\",\"message\":\"Encoder is not consuming input; pausing the producer (backpressure).\"}\n");
       fflush(stdout);
@@ -1339,65 +1448,184 @@ static int supervise_ffmpeg_process(pid_t pid, int child_stdin_fd, int child_std
     stderr_open = 0;
   }
   if (to_child_open) {
+    if (relay_len > 0) relay_lost = 1;
     close(child_stdin_fd);
     child_stdin_fd = -1;
     to_child_open = 0;
   }
+  relay_len = 0;
   free(relay);
   relay = NULL;
 
   if (!reaped) {
-    /* Bounded final reap attempt; never leave a zombie behind. */
-    if (!wait_child_wnohang(pid, &exit_status)) {
-      terminate_process_group(pid, SIGKILL);
-      for (int i = 0; i < 40 && !reaped; ++i) {
-        struct timespec pause = { 0, 25 * 1000 * 1000 };
-        nanosleep(&pause, NULL);
-        if (wait_child_wnohang(pid, &exit_status)) reaped = 1;
-      }
-    } else {
-      reaped = 1;
+    /* Bounded final kill/reap attempt.  Always escalate against the child's
+     * process group, including the last-resort cleanup after a supervisor
+     * poll error or a missed SIGKILL deadline. */
+    signal_child(pid, SIGKILL);
+    sigkill_sent = 1;
+    for (int i = 0; i < 80 && !reaped; ++i) {
+      struct timespec pause = { 0, 25 * 1000 * 1000 };
+      nanosleep(&pause, NULL);
+      if (wait_child_wnohang(pid, &exit_status)) reaped = 1;
     }
   }
 
   g_child_pid = -1;
 
-  int exit_code = WIFEXITED(exit_status) ? WEXITSTATUS(exit_status) : -1;
-  int signaled = WIFSIGNALED(exit_status);
-  /* FFmpeg exits 255 after a SIGINT even when it finalised the file, so a
-   * user-requested stop is not an error unless it was a startup/stall failure. */
-  int failed = (!g_stop_requested && !reaped) || startup_failed || stalled ||
-               (reaped && !signaled && exit_code != 0 && !g_stop_requested);
+  int exited = reaped && WIFEXITED(exit_status);
+  int signaled = reaped && WIFSIGNALED(exit_status);
+  int exit_code = exited ? WEXITSTATUS(exit_status) : -1;
+  int term_signal = signaled ? WTERMSIG(exit_status) : 0;
+  int expected_shutdown =
+    shutdown_started &&
+    (shutdown_reason == STOP_REASON_INPUT_EOF || shutdown_reason == STOP_REASON_OPERATOR);
+  int forced = sigkill_sent;
 
+  int failed = 0;
+  if (!reaped) failed = 1;
+  if (startup_failed || stalled) failed = 1;
+  if (poll_error) failed = 1;
+  if (forced) failed = 1;
+  if (child_closed_stdin_unexpected) failed = 1;
+  if (!shutdown_started) {
+    if (reaped) failed = 1;  /* exited before any input EOF / stop request */
+  } else if (reaped) {
+    if (signaled) {
+      int expected_signal =
+        (term_signal == SIGINT && sigint_sent) ||
+        (term_signal == SIGKILL && sigkill_sent);
+      if (!expected_signal) failed = 1;
+    } else if (exited) {
+      if (exit_code != 0) {
+        /* FFmpeg conventionally exits 255 after handling our SIGINT.  Any
+         * other nonzero status is a real failure, even during shutdown. */
+        if (!(sigint_sent && exit_code == 255)) failed = 1;
+      }
+    } else {
+      failed = 1;
+    }
+  }
+
+  const char *shutdown_reason_text =
+    shutdown_reason == STOP_REASON_INPUT_EOF ? "input-eof" :
+    shutdown_reason == STOP_REASON_OPERATOR ? "operator-stop" :
+    shutdown_reason == STOP_REASON_STARTUP_FAILED ? "startup-failed" :
+    shutdown_reason == STOP_REASON_STALLED ? "stalled" :
+    shutdown_reason == STOP_REASON_CHILD_INPUT_CLOSED ? "child-input-closed" :
+    shutdown_reason == STOP_REASON_SUPERVISOR_ERROR ? "supervisor-error" :
+    "unexpected";
+
+  char dynamic_error[256];
+  const char *err_msg = "The native broadcast encoder exited unexpectedly.";
+  int expected_termination =
+    shutdown_started && expected_shutdown &&
+    ((signaled && ((term_signal == SIGINT && sigint_sent) ||
+                   (term_signal == SIGKILL && sigkill_sent))) ||
+     (exited && (exit_code == 0 || (sigint_sent && exit_code == 255))));
   if (failed) {
-    const char *err_msg;
     if (startup_failed) {
       err_msg = "The encoder did not start. Check the FFmpeg installation and the selected encoder.";
     } else if (stalled) {
       err_msg = "The encoder stopped consuming data. FFmpeg or the network destination is stalled.";
     } else if (!reaped) {
       err_msg = "The encoder process could not be reaped; a forced kill was sent.";
+    } else if (poll_error) {
+      err_msg = "The supervisor lost the ability to poll the encoder; it was stopped.";
+    } else if (!expected_termination && exited && exit_code != 0) {
+      if (publish_attempted) {
+        err_msg = "The server rejected the stream. Check the stream key and that live streaming is enabled.";
+      } else if (last_err[0]) {
+        err_msg = last_err;
+      } else {
+        if (shutdown_started && expected_shutdown) {
+          snprintf(dynamic_error, sizeof(dynamic_error),
+                   "The encoder exited with code %d during shutdown.", exit_code);
+        } else {
+          snprintf(dynamic_error, sizeof(dynamic_error),
+                   "The encoder exited unexpectedly with code %d.", exit_code);
+        }
+        err_msg = dynamic_error;
+      }
+    } else if (!expected_termination && signaled) {
+      int expected_signal =
+        (term_signal == SIGINT && sigint_sent) ||
+        (term_signal == SIGKILL && sigkill_sent);
+      if (!expected_signal) {
+        snprintf(dynamic_error, sizeof(dynamic_error),
+                 "The encoder was terminated unexpectedly by signal %d.", term_signal);
+        err_msg = dynamic_error;
+      } else if (forced) {
+        err_msg = "The encoder did not stop gracefully and was force-terminated.";
+      } else if (drain_timeout) {
+        err_msg = "The encoder did not drain queued media during shutdown.";
+      } else if (child_closed_stdin_unexpected) {
+        err_msg = "The encoder closed its input unexpectedly.";
+      } else if (relay_lost) {
+        err_msg = "The encoder closed its input before queued media could be drained.";
+      } else if (last_err[0]) {
+        err_msg = last_err;
+      }
+    } else if (!shutdown_started && exited) {
+      snprintf(dynamic_error, sizeof(dynamic_error),
+               "The encoder exited unexpectedly with code %d before the input ended.", exit_code);
+      err_msg = dynamic_error;
+    } else if (forced) {
+      err_msg = "The encoder did not stop gracefully and was force-terminated.";
+    } else if (drain_timeout) {
+      err_msg = "The encoder did not drain queued media during shutdown.";
+    } else if (child_closed_stdin_unexpected) {
+      err_msg = "The encoder closed its input unexpectedly.";
+    } else if (relay_lost) {
+      err_msg = "The encoder closed its input before queued media could be drained.";
     } else if (publish_attempted) {
       err_msg = "The server rejected the stream. Check the stream key and that live streaming is enabled.";
-    } else {
-      err_msg = last_err[0] ? last_err : "The native broadcast encoder exited unexpectedly.";
+    } else if (last_err[0]) {
+      err_msg = last_err;
     }
-    printf("{\"event\":\"state\",\"state\":\"error\",\"code\":%d,\"error\":", exit_code);
+    printf("{\"event\":\"state\",\"state\":\"error\",\"code\":%d,\"signal\":%d,"
+           "\"error\":", exit_code, term_signal);
     json_print_escaped(err_msg);
     printf(",\"startupFailed\":%s,\"stalled\":%s,\"reaped\":%s,"
-           "\"bytesFromProducer\":%llu,\"bytesToEncoder\":%llu}\n",
+           "\"signaled\":%s,\"exited\":%s,\"forced\":%s,\"shutdownExpected\":%s,"
+           "\"shutdownReason\":\"%s\",\"drainTimeout\":%s,\"relayLost\":%s,"
+           "\"exitWatchdog\":%s,\"bytesFromProducer\":%llu,\"bytesToEncoder\":%llu}\n",
            startup_failed ? "true" : "false",
            stalled ? "true" : "false",
            reaped ? "true" : "false",
+           signaled ? "true" : "false",
+           exited ? "true" : "false",
+           forced ? "true" : "false",
+           expected_shutdown ? "true" : "false",
+           shutdown_reason_text,
+           drain_timeout ? "true" : "false",
+           relay_lost ? "true" : "false",
+           exit_watchdog_fired ? "true" : "false",
            bytes_from_producer, bytes_to_encoder);
   } else {
-    printf("{\"event\":\"state\",\"state\":\"ended\",\"code\":%d,\"reaped\":%s,"
+    printf("{\"event\":\"state\",\"state\":\"ended\",\"code\":%d,\"signal\":%d,"
+           "\"reaped\":%s,\"signaled\":%s,\"exited\":%s,\"forced\":%s,"
+           "\"shutdownExpected\":%s,\"shutdownReason\":\"%s\","
+           "\"drainTimeout\":%s,\"relayLost\":%s,\"exitWatchdog\":%s,"
            "\"bytesFromProducer\":%llu,\"bytesToEncoder\":%llu}\n",
-           exit_code, reaped ? "true" : "false", bytes_from_producer, bytes_to_encoder);
+           exit_code, term_signal,
+           reaped ? "true" : "false",
+           signaled ? "true" : "false",
+           exited ? "true" : "false",
+           forced ? "true" : "false",
+           expected_shutdown ? "true" : "false",
+           shutdown_reason_text,
+           drain_timeout ? "true" : "false",
+           relay_lost ? "true" : "false",
+           exit_watchdog_fired ? "true" : "false",
+           bytes_from_producer, bytes_to_encoder);
   }
   fflush(stdout);
-  return failed ? (exit_code > 0 ? exit_code : 1) : 0;
+  if (!failed) return 0;
+  if (exited && exit_code > 0) return exit_code;
+  if (signaled && term_signal > 0) return 128 + term_signal;
+  return 1;
 }
+
 
 /* Parses "WxH" into even, validated dimensions.  Returns 0 on success. */
 static int parse_resolution(const char *spec, int *width_out, int *height_out) {
@@ -1527,6 +1755,7 @@ static int cmd_stream_scene(int argc, char **argv) {
     snprintf(filter + used, sizeof(filter) - used, ",format=nv12,hwupload");
   }
 
+  if (g_stop_requested) return 1;
   int in_pipe[2];
   int err_pipe[2];
   if (pipe(in_pipe) != 0 || pipe(err_pipe) != 0) {
@@ -1534,9 +1763,19 @@ static int cmd_stream_scene(int argc, char **argv) {
     return 1;
   }
 
+  g_defer_child_signal = 1;
+  if (g_stop_requested) {
+    g_defer_child_signal = 0;
+    close(in_pipe[0]);
+    close(in_pipe[1]);
+    close(err_pipe[0]);
+    close(err_pipe[1]);
+    return 1;
+  }
   pid_t pid = fork();
   if (pid < 0) {
     perror("fork");
+    g_defer_child_signal = 0;
     close(in_pipe[0]);
     close(in_pipe[1]);
     close(err_pipe[0]);
@@ -1691,6 +1930,7 @@ static int cmd_stream_scene(int argc, char **argv) {
 
   close(in_pipe[0]);
   close(err_pipe[1]);
+  setpgid(pid, pid);
   g_child_pid = pid;
 
   printf("{\"event\":\"config\",\"engine\":\"live_psalms_engine.c\",\"version\":\"%s\","
@@ -1713,7 +1953,9 @@ static int cmd_stream_scene(int argc, char **argv) {
   }
   fflush(stdout);
 
-  return supervise_ffmpeg_process(pid, in_pipe[1], err_pipe[0]);
+  int rc = supervise_ffmpeg_process(pid, in_pipe[1], err_pipe[0]);
+  g_defer_child_signal = 0;
+  return rc;
 #else
   (void)argc;
   (void)argv;
@@ -1755,12 +1997,25 @@ static int cmd_record(int argc, char **argv) {
     return 1;
   }
 
+  if (g_stop_requested) return 1;
   int in_pipe[2];
   int err_pipe[2];
   if (pipe(in_pipe) != 0 || pipe(err_pipe) != 0) return 1;
 
+  g_defer_child_signal = 1;
+  if (g_stop_requested) {
+    g_defer_child_signal = 0;
+    close(in_pipe[0]);
+    close(in_pipe[1]);
+    close(err_pipe[0]);
+    close(err_pipe[1]);
+    return 1;
+  }
   pid_t pid = fork();
-  if (pid < 0) return 1;
+  if (pid < 0) {
+    g_defer_child_signal = 0;
+    return 1;
+  }
 
   if (pid == 0) {
     child_enter_own_group();
@@ -1822,12 +2077,15 @@ static int cmd_record(int argc, char **argv) {
 
   close(in_pipe[0]);
   close(err_pipe[1]);
+  setpgid(pid, pid);
   g_child_pid = pid;
   printf("{\"event\":\"state\",\"state\":\"recording\",\"file\":");
   json_print_escaped(file_path);
   printf(",\"width\":%d,\"height\":%d,\"fps\":%d}\n", w, h, fps);
   fflush(stdout);
-  return supervise_ffmpeg_process(pid, in_pipe[1], err_pipe[0]);
+  int rc = supervise_ffmpeg_process(pid, in_pipe[1], err_pipe[0]);
+  g_defer_child_signal = 0;
+  return rc;
 #else
   (void)argc;
   (void)argv;
@@ -1852,6 +2110,7 @@ static int cmd_pipe(int width, int height, int fps, const char *out_target, int 
   }
 
   if (pid == 0) {
+    child_enter_own_group();
     dup2(pipefd[0], STDIN_FILENO);
     close(pipefd[0]);
     close(pipefd[1]);
@@ -1873,6 +2132,7 @@ static int cmd_pipe(int width, int height, int fps, const char *out_target, int 
   }
 
   close(pipefd[0]);
+  setpgid(pid, pid);
   size_t frame_bytes = (size_t)width * (size_t)height * 4;
   uint8_t *frame_buf = (uint8_t *)malloc(frame_bytes);
   if (!frame_buf) {

@@ -50,10 +50,10 @@ Rules:
 | `close-audience-window` / `close-stage-window` / `close-led-window` | — | |
 | `move-output-window` | `{ outputType: 'audience'\|'stage'\|'led', displayId }` | |
 | `write-obs-files` | `{ title, content, subtitle, ticker, isBlack?, isClear? }` | Read-from-file sources |
-| `stream-data` | `Uint8Array` (WebM chunk) | bounded writer, 8 MiB |
-| `stream-video-chunk` | `Uint8Array`, `boolean` (keyframe) | WebCodecs H.264 |
-| `stream-audio-chunk` | `Uint8Array` | WebCodecs AAC |
-| `recording-data` | `Uint8Array` (WebM chunk) | bounded writer, 16 MiB |
+| `stream-data` | `Uint8Array` (WebM chunk) | legacy compatibility; active path uses invoke |
+| `stream-video-chunk` | `Uint8Array`, `boolean` (keyframe), optional timing | legacy compatibility; active path uses invoke with timing |
+| `stream-audio-chunk` | `Uint8Array`, optional timing | legacy compatibility; active path uses invoke with timing |
+| `recording-data` | `Uint8Array` (WebM chunk) | legacy compatibility; active path uses invoke |
 | `mjpeg-stop` | `{ key: string }` | stops a native MJPEG bridge |
 
 ### 1.3 Request/response (renderer → main → renderer)
@@ -82,10 +82,14 @@ Rules:
 | `probe-encoder` | `{ encoder }` | `{ encoder, available, hardware, reason }` |
 | `benchmark-native-engine` | `{ width, height, frames }` | RGBA compositor benchmark |
 | `test-stream-target` / `test-rtmp-connection` | `{ url }` | `{ success, message?, error? }` |
-| `start-stream` | see below | `{ success, engine?, error?, port? }` |
-| `stop-stream` | — | `{ success }` (awaits process exit) |
+| `start-stream` | see below | `{ success, engine?, error?, port?, mode? }` |
+| `stream-data` | `Uint8Array` (WebM chunk) | `{ accepted, sequence }` or a transport error |
+| `stream-video-chunk` | `Uint8Array`, `boolean` (keyframe), `{ timestampUs, durationUs }` (WebCodecs timing) | `{ accepted, bytes?, dropped?, needKeyframe? }` or a transport error |
+| `stream-audio-chunk` | `Uint8Array` (AAC ADTS), `{ timestampUs, durationUs }` (WebCodecs timing) | `{ accepted, bytes? }` or a transport error |
+| `recording-data` | `Uint8Array` (WebM chunk) | `{ accepted, sequence }` or a transport error |
+| `stop-stream` | `{ error?: string }` | `{ success, error?, media? }` (awaits transport flush and process exit) |
 | `start-recording` | `{ recordingDir?, format?, resolution, fps, bitrate, audioBitrate }` | `{ success, filePath?, engine?, error? }` |
-| `stop-recording` | — | `{ success }` (awaits finalisation) |
+| `stop-recording` | `{ error?: string }` | `{ success, error?, media? }` (awaits transport flush and finalisation) |
 | `get-default-recording-dir` | — | `string` |
 | `get-system-stats` | — | `{ rssMb, usedMemPct, load1m, cpuCount }` |
 | `ndi-list-sources` | — | `{ ok, available, sources: [{name,url}], error? }` |
@@ -113,6 +117,20 @@ Validation happens before any process starts. `resolution` must parse as
 `WxH` within 320×180…7680×4320 (even dimensions), `fps` 1–120, `bitrate`
 400–80000 kbps; otherwise the promise resolves with `{ success: false, error }`
 and no child process is created.
+
+Media is sent with one `invoke` per lane (WebM, video, audio, recording) and
+never more than one packet in flight. Main acknowledges after the bounded
+transport has written the packet and observed Node.js `drain` when required;
+this is the renderer's backpressure. WebM/audio overflow rejects the promise
+and stops with an explicit error. Video congestion returns
+`{ dropped: true, needKeyframe: true }` until the next accepted keyframe.
+For WebCodecs, both video and audio carry the encoder presentation timing in
+microseconds on the `MediaClock` session origin. Main wraps them in MPEG-TS
+(PTS/PCR) and writes one timestamped stream to ffmpeg's stdin; `start-stream`
+returns once that stdin transport is attached. It no longer waits for raw
+H.264/AAC TCP sockets. `audio.delayMs` is sent to main and applied by FFmpeg's
+`aresample=async=1,adelay=...` chain; the renderer capture graph uses a zero
+delay to avoid doubling it.
 
 ### 1.4 Main → renderer events
 
@@ -158,7 +176,7 @@ consumers; unknown `event` values must be ignored (forward compatibility).
 | Event | Fields | Meaning |
 | --- | --- | --- |
 | `config` | `engine, version, encoder, encoderRequested, fallbackReason, width, height, fps, bitrateKbps, copyVideo, resolutionApplied, audioDelayMs, filter` | what was actually started |
-| `state` | `state: connecting\|live\|ended\|error, pid?, code?, error?, startupFailed?, stalled?, reaped?, bytesFromProducer?, bytesToEncoder?` | lifecycle |
+| `state` | `state: connecting\|live\|ended\|error, pid?, code?, signal?, signaled?, exited?, error?, startupFailed?, stalled?, reaped?, forced?, shutdownExpected?, shutdownReason?, drainTimeout?, relayLost?, exitWatchdog?, bytesFromProducer?, bytesToEncoder?` | lifecycle |
 | `stats` | `frames, fps, bitrateKbps, dropped, speed, timeSeconds, source?` | every ~0.5 s while encoding |
 | `log` | `message` | FFmpeg/engine diagnostics |
 | `ready` | `url, source` (NDI) | NDI receive started |
@@ -169,10 +187,18 @@ emitted merely because the process started.
 
 ### 2.3 Shutdown contract
 
-- Closing the engine's stdin is a request to finish: it forwards EOF to FFmpeg.
-- After 8 s without progress it sends SIGINT, then SIGKILL with a reaping wait.
-- SIGTERM/SIGINT to the engine does the same to the whole child process group.
-- The engine always reaps the child before exiting (tested; no orphans).
+- Closing the engine's stdin or sending SIGTERM/SIGINT is an expected shutdown:
+  the engine stops reading new input, drains its bounded relay to FFmpeg, closes
+  FFmpeg stdin gracefully (EOF), and waits for FFmpeg to exit.
+- Independent watchdogs: startup (no bytes reach FFmpeg for 20 s), input drain
+  (8 s window during expected shutdown), and process exit (8 s after stdin
+  closes). Escalation is SIGINT to the child process group, 2.5 s, SIGKILL, 2 s,
+  then a bounded final reap.
+- Any signal other than the SIGINT/SIGKILL the supervisor sent, or any exit code
+  other than 0/255 after its SIGINT, is reported as an error. Forced SIGKILL is
+  reported with `forced:true` and an error state.
+- Electron's native-engine stop windows are 25 s (EOF), 25 s (terminate) and
+  3 s (kill), exceeding the native supervisor's worst-case sequence.
 
 ---
 

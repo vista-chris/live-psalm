@@ -88,6 +88,8 @@ Severity is impact on a live service, not code aesthetics.
 | C13 | High | Electron | No IPC sender validation; webviews could call privileged IPC | fixed |
 | C14 | High | OBS | Server bridge only in Vite; no auth; duplicate source creation | fixed |
 | C15 | High | Native engine | Duplicate SIGINT delivery made FFmpeg hard-exit and truncated recordings | fixed |
+| C17 | High | Native engine | Supervisor conflated expected stops with crashes, shared one progress deadline, signalled before draining, and had a setpgid race | fixed |
+| C18 | High | WebCodecs | Timestamp-less H.264/AAC sockets forced wall-clock/arrival timing, FFmpeg re-encoded and masked encoder bitrate, and encoder failures did not recover or stop the session | fixed |
 | H12 | High | IPC | Preload forwards payloads without Electron's event, but renderer listeners expected `(event, payload)`, so output windows ignored IPC broadcast commands and stream telemetry | fixed |
 | M1 | Medium | Native engine | `libx264` claimed without checking ffmpeg; capability list lied | fixed |
 | M2 | Medium | Native engine | Recording input format not declared; weak validation | fixed |
@@ -359,11 +361,20 @@ builds and reports a missing NDI runtime cleanly. NDI audio remains **open**
   process without limit.
 
 **Fix:** `stopActiveStream()` is awaitable and escalates SIGINT → SIGKILL with
-a reaping wait; `stop-stream` and `stop-recording` await it. A single
-`writeEncoderChunk()` helper enforces hard ceilings (8 MiB stream, 16 MiB
-recording, 512 KiB audio socket) and reports dropped bytes; the recording
-overflow path stops the recording with a message instead of silently
-corrupting the file.
+a reaping wait; `stop-stream` and `stop-recording` await it. Media now flows
+through `electron/media-transport.cjs` (main) and
+`src/services/mediaTransportSender.ts` (renderer): one packet in flight per
+lane, bounded byte/packet queues, Node `write()` + `'drain'` backpressure,
+readiness gates, explicit overflow/disconnect errors and keyframe recovery
+for WebCodecs video. Stream/recording stop waits for final MediaRecorder and
+encoder output, drains the transports, and returns a media finalization
+acknowledgement before closing the encoder input.
+
+Tests: `tests/media-transport.test.ts` (queue overflow, slow consumer, drain
+ordering, disconnect, video IDR recovery, readiness, shutdown),
+`tests/media-transport-sender.test.ts` (one in-flight ordering, WebM overflow,
+keyframe gating, receiver drops, rejection) and the transport-finalization
+cases in `tests/broadcast-session.test.ts`.
 
 ### C13 — IPC had no sender validation
 
@@ -428,13 +439,82 @@ It exited without writing the FLV trailer/metadata. The output file was
 failure was intermittent and why a normal test had passed.
 
 **Fix:** one helper delivers a single signal to the process group, falling back
-to the pid only when the group does not exist yet (the setpgid race). The
-handler signals once; the supervisor only starts the shutdown clock for a
-signal it did not send.
+to the pid only when the group does not exist yet (the setpgid race). During
+supervised FFmpeg the handler only records the stop request; the supervisor
+sends exactly one SIGINT as part of its drain/EOF/exit shutdown. The parent now
+also joins the child's process group immediately after `fork()`, narrowing that
+race to the child's own `setpgid` call.
 
 **Verification:** a 22 s cycle now ends with `Exiting normally, received signal
 2`, exit 0, and `ffprobe` duration 17.669 s; the 3 × 60 s soak passes with
 recordings of 44.9 / 45.1 / 47.0 s and flat RSS.
+
+### C17 — Native supervisor failure classification and shutdown
+
+The supervisor's old shutdown path used one `last_progress` timestamp for
+startup, backpressure, EOF drain and child exit, suppressed the startup
+watchdog whenever FFmpeg wrote anything to stderr, and sent SIGINT immediately
+from the signal handler. A stop could therefore cut off queued relay bytes
+before stdin was closed, while a child terminated by an unexpected signal (or
+by a nonzero crash code) during an operator stop was treated as success. The
+child was also only placed in its own process group inside the child, leaving
+a window where the parent's `kill(-pid)` fell back to the pid.
+
+**Fix:** the supervisor now has independent startup, input-drain and
+process-exit watchdogs and an explicit shutdown sequence:
+
+1. expected stop (producer EOF or deferred SIGTERM/SIGINT) stops new input and
+   drains the bounded relay;
+2. FFmpeg stdin is closed only after the relay is empty, then the supervisor
+   waits for FFmpeg to exit;
+3. escalation targets the process group with SIGINT → SIGKILL and a bounded
+   final reap; parent and child both establish the group immediately after
+   `fork()`.
+
+Exit classification distinguishes expected shutdown from unexpected
+termination: exit 0 or 255 after the supervisor's SIGINT is expected; an
+unexpected signal, another nonzero exit code, a failed reap, a poll error or an
+unexpectedly closed child stdin is an error. Forced SIGKILL is reported as an
+error with `forced:true`; all state events carry exit code, signal,
+`shutdownExpected`, `shutdownReason`, `drainTimeout`, `relayLost` and
+`exitWatchdog`. Electron's native-engine stop windows were raised to 25 s /
+25 s / 3 s, above the native worst-case shutdown sequence.
+
+**Verification:** `tests/native-supervisor.test.sh` covers normal termination
+(stream and recording), FFmpeg crash, OOM/unexpected signal, stalled input,
+closed stdin with a live child, queued media during shutdown, and forced
+termination. It uses deterministic fake encoders; the real FFmpeg path remains
+covered by `tests/native-engine.test.sh`.
+
+### C18 — WebCodecs timing, drift, encoder validation and recovery
+
+The old WebCodecs path encoded timestamps in the renderer and then threw them
+away: raw H.264 and ADTS went over two loopback sockets with no timing, FFmpeg
+used `-use_wallclock_as_timestamps 1` for video and sample counts for audio,
+and it re-encoded the video with libx264. Audio delay was applied only in the
+capture graph, `setBitrate` blindly reconfigured a guessed config, and an
+encoder error merely logged a message while the rest of the session kept
+running (audio failure could leave a video-only stream on air).
+
+**Fix:** the renderer carries original video timestamps and mapped audio
+timestamps through `MediaClock` (one session origin, smoothed drift,
+discontinuity re-anchor) and acknowledged IPC; main muxes the chunks into one
+MPEG-TS stream with PTS/PCR/PAT/PMT and sends it to FFmpeg stdin. FFmpeg copies
+the H.264 as encoded and re-encodes AAC through
+`aresample=async=1[,adelay]`; the configured audio delay moves to that FFmpeg
+stage and the capture graph uses zero delay. `setBitrate` validates via
+`VideoEncoder.isConfigSupported` against the actual resolved config before
+reconfiguring. Transient video/audio encoder failures are recreated from the
+stored config (three attempts per 30 s) and request a keyframe; missed video
+slots are skipped. Structured errors go to `BroadcastManager`, whose fatal
+path stops the entire main session so `stream-state` drives the reconnect
+loop.
+
+**Verification:** `tests/media-clock.test.ts`, `tests/webcodecs-muxer.test.ts`,
+`tests/webcodecs-streamer-recovery.test.ts`, `tests/broadcast-manager.test.ts`
+plus `tests/webcodecs-ffmpeg-sync.test.ts`, which uses real FFmpeg-generated
+flash/beep markers and measures the decoded A/V offset for normal timing,
+500 ms delay, 1 % audio-clock drift and a 0.5 s timestamp discontinuity.
 
 ### H12 — IPC payloads were dropped by every output listener
 
@@ -500,10 +580,11 @@ its view transition; the raw listener count and the rendered slide agree.
 | Check | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit tests | `npx vitest run` | 83 tests, 10 files, pass |
+| Unit tests | `npx vitest run` | 188 tests, 19 files, pass |
 | OBS protocol tests | `node --test tests/obs-bridge.test.cjs` | 8 tests pass (also under Electron's Node 20) |
 | Native build | `make -C native` | no warnings, both binaries |
 | Native regression | `bash tests/native-engine.test.sh` | all pass (build, probes, real encode + ffprobe, deadlock, SIGTERM/no orphan) |
+| Native supervisor | `bash tests/native-supervisor.test.sh` | normal/record termination, crash, OOM/signal, stalled input, live child after stdin close, queued-media drain, forced SIGKILL/reap; fake encoders |
 | Production bundle | `npm run build` | pass (3m40s) |
 | Compositor benchmark | `--benchmark 1920 1080 120` | 3.2 → 62.7 fps at 1080p (SSE2), 26 → 496 MB/s |
 | Compositor self-test | `--selftest` | SSE2 vs scalar, 24 trials × 4099 px: max channel diff 0 |
@@ -517,6 +598,9 @@ its view transition; the raw listener count and the rendered slide agree.
 | Audio input graph | `tests/audio-input-graph.test.ts` | 13 tests: wiring, live gain/mute/delay, device loss recovery, fallback device, retry, scene ownership, dispose |
 | Audio drift | `tests/audio-clock-drift.test.ts` | 5 tests: zero drift, fast clock, jitter smoothing, reset, origin independence |
 | Audio runtime | fake-device CDP check in Electron | mic → gain → delay → destination produces 48 kHz stereo `AudioData`; a source-less destination produces none; a constant-zero source restores frames |
+| Media transport | `tests/media-transport.test.ts` | 6 tests: readiness, byte-stream overflow, slow consumer drain/ordering, video keyframe recovery, disconnect, shutdown flush |
+| Renderer media sender | `tests/media-transport-sender.test.ts` | 5 tests: one in-flight ordering, WebM overflow, keyframe gating, receiver-dropped recovery, rejection |
+| Transport finalization | `tests/broadcast-session.test.ts` | flushes transports before stdin closes, reports finalization failure/stop error as `stream-state: error`, returns media acknowledgement |
 | Transitions | CDP in the audience and console | 1.8 s fade captured mid-transition (old frame fading through black); wipe computed `clip-path: inset(0px 97.6% 0px 0px)` at 9.6 %; program take reported `surface=program`, `type=dissolve` |
 | Multiview | CDP in the packaged app | full-screen grid rendered 8 scenes with PGM/PVW labels and Take controls |
 | Streaming | Native engine to a local ffmpeg RTMP listener; `--test-rtmp` | receiver wrote 8.65 s H.264 1280×720@30 + AAC; YouTube 1935 reachable (455 ms), Facebook 443 reachable (133 ms); authenticated publish not attempted |

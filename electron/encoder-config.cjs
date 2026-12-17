@@ -166,6 +166,41 @@ function muxerArgs(delayMs = 0) {
   return ['-max_interleave_delta', String(INTERLEAVE_HEADROOM_US + delay * 1000)];
 }
 
+/**
+ * FFmpeg arguments for the WebCodecs path.
+ *
+ * The renderer sends timestamped H.264 and AAC inside one MPEG-TS stream on
+ * stdin.  Video is copied exactly as produced by the WebCodecs encoder that the
+ * bitrate setting configured (FFmpeg must not silently re-encode it with
+ * libx264 and undo adaptive bitrate validation).  Audio is decoded and
+ * re-encoded through the same `aresample=async=1` filter used by the other
+ * engines so clock drift or timestamp discontinuities are resampled to match
+ * the timestamped input; `adelay` applies the one configured A/V offset.
+ */
+function webcodecsFfmpegArgs({ hasAudio = true, audioDelayMs = 0, rtmpUrl } = {}) {
+  if (typeof rtmpUrl !== 'string' || !rtmpUrl) {
+    throw new TypeError('WebCodecs FFmpeg arguments require an output URL or path.');
+  }
+  const delay = Math.max(0, Math.min(5000, Math.round(Number(audioDelayMs) || 0)));
+  return [
+    '-f', 'mpegts', '-i', 'pipe:0',
+    ...(!hasAudio
+      ? ['-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000']
+      : []),
+    '-map', '0:v:0',
+    ...(hasAudio ? ['-map', '0:a:0'] : ['-map', '1:a:0']),
+    '-c:v', 'copy',
+    ...(hasAudio
+      ? ['-c:a', 'aac', '-b:a', '160k', ...audioFilterArgs(delay)]
+      : ['-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2']),
+    ...muxerArgs(delay),
+    '-rtmp_buffer', '3000',
+    '-rtmp_live', 'live',
+    '-f', 'flv',
+    rtmpUrl
+  ];
+}
+
 module.exports = {
   RESOLUTION_PRESETS,
   SUPPORTED_FPS,
@@ -179,5 +214,6 @@ module.exports = {
   audioFilter,
   audioFilterArgs,
   muxerArgs,
+  webcodecsFfmpegArgs,
   videoCodecArgs
 };

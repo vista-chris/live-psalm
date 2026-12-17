@@ -9,8 +9,10 @@
  * wall clock at the moment each packet is encoded, smooths the jitter and
  * exposes the drift so the operator can be warned before it is audible.
  *
- * It is a diagnostic: it does not resample. Exposed through the streamer's
- * onStats callback and a throttled log message.
+ * The streamer uses this measurement to keep audio on the common session
+ * clock: timestamps are mapped through the smoothed drift and FFmpeg's
+ * `aresample=async=1` filter changes the sample count where necessary.  The
+ * original measurement remains available through onStats for diagnostics.
  */
 
 export interface AudioClockDriftStats {
@@ -27,6 +29,8 @@ export class AudioClockDrift {
   private smoothedUs = 0;
   private peakUs = 0;
   private sampleCount = 0;
+  private lastAudioUs = 0;
+  private lastWallUs = 0;
 
   constructor(private readonly smoothing = 0.05) {}
 
@@ -36,6 +40,8 @@ export class AudioClockDrift {
     this.smoothedUs = 0;
     this.peakUs = 0;
     this.sampleCount = 0;
+    this.lastAudioUs = 0;
+    this.lastWallUs = 0;
   }
 
   /**
@@ -45,6 +51,8 @@ export class AudioClockDrift {
    */
   sample(audioUs: number, wallUs: number): void {
     if (!Number.isFinite(audioUs) || !Number.isFinite(wallUs)) return;
+    this.lastAudioUs = audioUs;
+    this.lastWallUs = wallUs;
     if (this.firstAudioUs === null) {
       this.firstAudioUs = audioUs;
       this.firstWallUs = wallUs;
@@ -73,5 +81,26 @@ export class AudioClockDrift {
 
   get isDrifting(): boolean {
     return Math.abs(this.smoothedUs) > 150_000;
+  }
+
+  /**
+   * Current smoothed audio-minus-wall offset. The session timeline subtracts
+   * this from an audio timestamp that has elapsed since its first sample.
+   */
+  get smoothedDriftUs(): number {
+    return this.smoothedUs;
+  }
+
+  /**
+   * Measured audio clock rate relative to the wall clock (audio elapsed /
+   * wall elapsed).  1 means the clocks run together.  Clamped to ±5 % so a
+   * stalled reader or a wild discontinuity sample cannot corrupt timestamps.
+   */
+  get rate(): number {
+    if (this.firstAudioUs === null || this.sampleCount === 0) return 1;
+    const wallElapsed = this.lastWallUs - this.firstWallUs;
+    if (wallElapsed <= 0) return 1;
+    const audioElapsed = this.lastAudioUs - this.firstAudioUs;
+    return Math.max(0.95, Math.min(1.05, audioElapsed / wallElapsed));
   }
 }

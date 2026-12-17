@@ -15,10 +15,18 @@ const {
 const { ObsService } = require('./obs-service.cjs');
 const { SseHub } = require('./sse-hub.cjs');
 const {
+  BroadcastSessionRegistry,
+  raceWithCancellation,
+  CancellationError
+} = require('./broadcast-session.cjs');
+const { MediaTransport, MediaTransportError } = require('./media-transport.cjs');
+const { WebCodecsInput } = require('./webcodecs-input.cjs');
+const {
   normalizeStreamSettings,
   scaleFilter,
   audioFilterArgs,
   muxerArgs,
+  webcodecsFfmpegArgs,
   videoCodecArgs
 } = require('./encoder-config.cjs');
 
@@ -150,83 +158,23 @@ let mainWindow = null;
 let audienceWindow = null;
 let stageWindow = null;
 let ledWindow = null;
-let activeStreamProcess = null;
-let streamStopRequested = false;
-let activeRecordProcess = null;
-/** True while the renderer reports a live/connecting stream. */
-let isStreamingActive = false;
 /** Mirrors the "displays mirror the program feed" setting for link generation. */
 let mirrorProgramEnabled = false;
-/** Set once the operator confirms closing during a live stream. */
+/** Set once the operator confirms closing during a live stream/recording. */
 let allowWindowClose = false;
 
 /**
- * WebCodecs engine: the renderer encodes H.264 and AAC, main serves both to
- * ffmpeg over local HTTP so they arrive as two live inputs.
- */
-let webcodecsOutput = null;
-
-function closeWebcodecsOutput() {
-  if (!webcodecsOutput) return;
-  try {
-    webcodecsOutput.videoRes?.destroy();
-  } catch {}
-  try {
-    webcodecsOutput.audioRes?.destroy();
-  } catch {}
-  try {
-    webcodecsOutput.server?.close();
-  } catch {}
-  try {
-    webcodecsOutput.audioServer?.close();
-  } catch {}
-  webcodecsOutput = null;
-}
-
-/**
- * Stops the encoder feeding the live stream (used by the Quit guard too).
+ * Main-process source of truth for live stream and recording ownership.
  *
- * The old version fired SIGINT and forgot about the process, so a wedged
- * encoder (or one stuck in a network write) could outlive the app and keep the
- * stream key open.  This waits for the graceful exit and escalates to SIGKILL.
+ * Every encoder process, WebCodecs server/socket and renderer owner is
+ * associated with a session here.  Delayed events from an old process can
+ * never mutate a newer session, and renderer crash/reload, window destruction
+ * and app quit all route through the same shutdown paths.
  */
-function stopActiveStream({ timeoutMs = 7000 } = {}) {
-  streamStopRequested = true;
-  closeWebcodecsOutput();
-  const proc = activeStreamProcess;
-  activeStreamProcess = null;
-  if (!proc) return Promise.resolve();
-  return new Promise((resolve) => {
-    let settled = false;
-    let killTimer = null;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      if (killTimer) clearTimeout(killTimer);
-      resolve();
-    };
-    proc.once('close', finish);
-    proc.once('exit', finish);
-    try {
-      proc.stdin?.end();
-    } catch {
-      /* already closed */
-    }
-    try {
-      proc.kill('SIGINT');
-    } catch {
-      /* already gone */
-    }
-    killTimer = setTimeout(() => {
-      try {
-        proc.kill('SIGKILL');
-      } catch {
-        /* already gone */
-      }
-      setTimeout(finish, 1000);
-    }, timeoutMs);
-  });
-}
+const broadcastSessions = new BroadcastSessionRegistry({
+  emit: (_session, channel, payload) => sendStreamEvent(channel, payload),
+  onActiveChange: (active) => updateStreamPowerSave(active)
+});
 
 // Default directory for Direct OBS File Output (Text GDI+ Read-from-file integration)
 function getObsOutputDir() {
@@ -844,7 +792,24 @@ function guardWebviewAttach(win) {
  */
 const rendererCrashTimes = new Map();
 app.on('web-contents-created', (_event, contents) => {
+  const ownerId = contents.id;
+  const stopOwnedSessions = (reason) => {
+    void broadcastSessions.stopForOwner(ownerId, reason).catch((error) => {
+      console.warn(
+        `[broadcast] failed to stop sessions for renderer ${ownerId}: ${
+          error && error.message ? error.message : String(error)
+        }`
+      );
+    });
+  };
+  contents.on('destroyed', () => stopOwnedSessions('renderer-destroyed'));
+  contents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+    // A main-frame reload/navigation is a new renderer document.  Do not let
+    // the old document's encoder keep running or deliver events into it.
+    if (isMainFrame && !isInPlace) stopOwnedSessions('renderer-navigation');
+  });
   contents.on('render-process-gone', (_e, details) => {
+    stopOwnedSessions('renderer-gone');
     if (details?.reason === 'clean-exit') return;
     const now = Date.now();
     const recent = (rendererCrashTimes.get(contents.id) || []).filter(at => now - at < 60000);
@@ -862,7 +827,6 @@ app.on('web-contents-created', (_event, contents) => {
 });
 
 function createMainWindow() {
-  isStreamingActive = false;
   allowWindowClose = false;
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -912,26 +876,36 @@ function createMainWindow() {
   loadAppOutputUrl(mainWindow, null);
 
   mainWindow.on('close', async (event) => {
-    if (allowWindowClose || !isStreamingActive) return;
+    if (allowWindowClose || !broadcastSessions.hasActiveSessions()) return;
     event.preventDefault();
 
     const win = mainWindow;
     if (!win || win.isDestroyed()) return;
+    const active = broadcastSessions.describeActive();
+    const streaming = Boolean(active.stream);
+    const recording = Boolean(active.recording);
+    const what =
+      streaming && recording
+        ? 'A live stream and recording are currently running.'
+        : recording
+        ? 'A recording is currently running.'
+        : 'A live stream is currently running.';
+    const streamOnly = streaming && !recording;
 
     const { response } = await dialog.showMessageBox(win, {
       type: 'warning',
-      buttons: ['End stream and close', 'Keep streaming'],
+      buttons: streamOnly ? ['End stream and close', 'Keep streaming'] : ['End broadcast and close', 'Keep running'],
       defaultId: 1,
       cancelId: 1,
       noLink: true,
-      title: 'Live stream is running',
-      message: 'A live stream is currently running.',
-      detail: 'Closing Live Psalms will stop the broadcast. End the stream and close the app?'
+      title: streamOnly ? 'Live stream is running' : 'Broadcast is running',
+      message: what,
+      detail: 'Closing Live Psalms will stop the broadcast. End it and close the app?'
     });
 
     if (response === 0) {
       allowWindowClose = true;
-      stopActiveStream();
+      await broadcastSessions.shutdownAll('window-close', { blockNewStarts: false });
       if (!win.isDestroyed()) win.close();
     }
   });
@@ -1187,11 +1161,10 @@ function updateStreamPowerSave(active) {
   }
 }
 
-// Renderer tells us when a live stream is on air so window close can warn.
-registerOn('streaming-state', (_event, active) => {
-  isStreamingActive = Boolean(active);
-  updateStreamPowerSave(isStreamingActive);
-});
+// Kept for IPC compatibility only.  The renderer-maintained flag is advisory;
+// the session registry (which owns real encoder processes) is the source of
+// truth for close guards, power saving and shutdown.
+registerOn('streaming-state', () => {});
 
 // Relay broadcast payloads across all open Electron windows + SSE network clients
 registerOn('broadcast-payload', (event, payload) => {
@@ -1537,16 +1510,15 @@ function sendStreamEvent(channel, payload) {
 }
 
 /** Parses ffmpeg's progress lines and reports encoder telemetry to the UI. */
-function attachStreamLogging() {
-  const process = activeStreamProcess;
-  if (!process) return;
+function attachStreamLogging(session, process) {
+  if (!process) return () => ({});
 
   // Writes race with the encoder shutting down; an unhandled stream error here
   // surfaces as an uncaught exception in the main process.
   if (process.stdin) process.stdin.on('error', () => {});
   process.on('error', () => {});
 
-  sendStreamEvent('stream-state', { state: 'connecting' });
+  session.emit('stream-state', { state: 'connecting' });
 
   let announcedLive = false;
   let lastErrorLine = '';
@@ -1576,9 +1548,9 @@ function attachStreamLogging() {
 
     if (!announcedLive) {
       announcedLive = true;
-      sendStreamEvent('stream-state', { state: 'live' });
+      session.emit('stream-state', { state: 'live' });
     }
-    sendStreamEvent('stream-stats', stats);
+    session.emit('stream-stats', stats);
     return true;
   };
 
@@ -1595,54 +1567,50 @@ function attachStreamLogging() {
         lastErrorLine = trimmed;
       }
       // ffmpeg repeats a progress frame twice a second; keep it out of the log.
-      if (!applyProgress(trimmed)) sendStreamEvent('stream-log', trimmed);
+      if (!applyProgress(trimmed)) session.emit('stream-log', trimmed);
     }
   });
 
-  process.on('close', (code) => {
-    activeStreamProcess = null;
-    const failed = typeof code === 'number' && code !== 0 && !streamStopRequested;
-    sendStreamEvent('stream-state', {
-      state: failed ? 'error' : 'ended',
-      error: failed
-        ? publishAttempted
-          ? 'The server rejected the stream. Check the stream key and that live streaming is enabled for this account.'
-          : lastErrorLine || `ffmpeg exited with code ${code}`
-        : undefined
-    });
-    sendStreamEvent('stream-ended');
-  });
+  // The session registry emits the terminal stream-state/stream-ended pair
+  // after the process has actually closed.  This callback only supplies the
+  // error text for that terminal transition.
+  return (code) => {
+    const failed = !session.stopReason && code !== 0;
+    if (!failed) return {};
+    return {
+      error: publishAttempted
+        ? 'The server rejected the stream. Check the stream key and that live streaming is enabled for this account.'
+        : lastErrorLine || `ffmpeg exited with code ${code}`
+    };
+  };
 }
 
-/** Scene frames arrive from the renderer as WebM chunks. */
-registerOn('stream-data', (_event, chunk) => {
-  writeEncoderChunk(activeStreamProcess, chunk, { kind: 'stream', hardLimitBytes: 8 * 1024 * 1024 });
+/**
+ * Media chunks arrive through bounded transports.  The invoke path returns an
+ * acknowledgement so the renderer can pause its encoder queue and wait for
+ * Node 'drain'; the legacy send path is kept for older renderer bundles but
+ * shares the same bounded transport and fatal-overflow behaviour.
+ */
+registerHandle('stream-data', (event, chunk) =>
+  writeMediaFromIpc('stream', 'stream', 'bytes', event, chunk)
+);
+registerOn('stream-data', (event, chunk) => {
+  void writeMediaFromIpc('stream', 'stream', 'bytes', event, chunk).catch(() => {});
 });
 
-/** WebCodecs engine: encoded H.264 and AAC arrive as separate live streams. */
-registerOn('stream-video-chunk', (_event, bytes, isKey) => {
-  const response = webcodecsOutput?.videoRes;
-  if (!response || response.writableEnded) return;
-  // The renderer already bounds its encoder queue; this is the last-resort
-  // guard on the socket side.  Keyframes are kept because dropping one would
-  // make the receiver wait for the next IDR anyway.
-  if (!isKey && response.writableLength > 2 * 1024 * 1024) return;
-  try {
-    response.write(Buffer.from(bytes));
-  } catch {
-    /* the encoder has already gone away */
-  }
+/** WebCodecs engine: encoded H.264 access units and AAC ADTS packets. */
+registerHandle('stream-video-chunk', (event, bytes, isKey, timing) =>
+  writeMediaFromIpc('stream', 'video', 'video', event, bytes, isKey, timing)
+);
+registerOn('stream-video-chunk', (event, bytes, isKey, timing) => {
+  void writeMediaFromIpc('stream', 'video', 'video', event, bytes, isKey, timing).catch(() => {});
 });
 
-registerOn('stream-audio-chunk', (_event, bytes) => {
-  const response = webcodecsOutput?.audioRes;
-  if (!response || response.writableEnded) return;
-  if (response.writableLength > 512 * 1024) return;
-  try {
-    response.write(Buffer.from(bytes));
-  } catch {
-    /* the encoder has already gone away */
-  }
+registerHandle('stream-audio-chunk', (event, bytes, timing) =>
+  writeMediaFromIpc('stream', 'audio', 'audio', event, bytes, false, timing)
+);
+registerOn('stream-audio-chunk', (event, bytes, timing) => {
+  void writeMediaFromIpc('stream', 'audio', 'audio', event, bytes, false, timing).catch(() => {});
 });
 
 // Screen region that the live stream should show: the display the audience
@@ -1699,9 +1667,8 @@ function encoderUsable(ffmpegPath, encoder) {
   });
 }
 
-function attachNativeEngineLogging() {
-  const proc = activeStreamProcess;
-  if (!proc) return;
+function attachNativeEngineLogging(session, proc) {
+  if (!proc) return () => ({});
   if (proc.stdin) proc.stdin.on('error', () => {});
   proc.on('error', () => {});
 
@@ -1717,9 +1684,10 @@ function attachNativeEngineLogging() {
         try {
           const evt = JSON.parse(trimmed);
           if (evt.event === 'state') {
-            sendStreamEvent('stream-state', { state: evt.state, error: evt.error, engine: evt.engine });
+            if (evt.pid) session.trackChildGroup(evt.pid);
+            session.emit('stream-state', { state: evt.state, error: evt.error, engine: evt.engine });
           } else if (evt.event === 'stats') {
-            sendStreamEvent('stream-stats', {
+            session.emit('stream-stats', {
               frames: evt.frames,
               fps: evt.fps,
               bitrateKbps: evt.bitrateKbps,
@@ -1728,77 +1696,157 @@ function attachNativeEngineLogging() {
               timeSeconds: evt.timeSeconds
             });
           } else if (evt.event === 'log' && evt.message) {
-            sendStreamEvent('stream-log', `[C Engine] ${evt.message}`);
+            session.emit('stream-log', `[C Engine] ${evt.message}`);
           }
         } catch {
-          sendStreamEvent('stream-log', trimmed);
+          session.emit('stream-log', trimmed);
         }
       }
     });
   }
 
-  proc.on('close', (code) => {
-    activeStreamProcess = null;
-    const failed = typeof code === 'number' && code !== 0 && !streamStopRequested;
-    if (failed) {
-      sendStreamEvent('stream-state', {
-        state: 'error',
-        error: `Native C broadcast engine exited with code ${code}`
-      });
-    } else {
-      sendStreamEvent('stream-state', { state: 'ended' });
-    }
-    sendStreamEvent('stream-ended');
-  });
+  return (code) => {
+    const failed = !session.stopReason && code !== 0;
+    return failed ? { error: `Native C broadcast engine exited with code ${code}` } : {};
+  };
 }
 
 /**
- * Bounded writer for encoder stdin.
- *
- * The renderer already applies backpressure in the WebCodecs path, but the
- * MediaRecorder path sends arbitrary chunks over IPC.  If the encoder stalls
- * (slow disk, congested network) `stdin.write()` would buffer without limit in
- * the main process.  This keeps a hard ceiling and reports the loss instead of
- * growing until the app is killed.
+ * Attach the spawned encoder to its session before any renderer chunk can
+ * arrive.  Logging is installed only for a still-open session; a process that
+ * finishes spawning after cancellation is killed by attachProcess itself.
  */
-const encoderPumpStats = new WeakMap();
-
-function writeEncoderChunk(proc, chunk, { kind, hardLimitBytes, onOverflow }) {
-  if (!proc || !proc.stdin || proc.stdin.destroyed || proc.stdin.writableEnded || !proc.stdin.writable) {
-    return false;
-  }
-  let stats = encoderPumpStats.get(proc);
-  if (!stats) {
-    stats = { droppedBytes: 0, warnedAt: 0, overflowed: false };
-    encoderPumpStats.set(proc, stats);
-  }
-  const backlog = proc.stdin.writableLength;
-  if (backlog > hardLimitBytes) {
-    stats.droppedBytes += Buffer.byteLength(chunk);
-    stats.overflowed = true;
-    if (Date.now() - stats.warnedAt > 5000) {
-      stats.warnedAt = Date.now();
-      const message =
-        `${kind} encoder is behind (${Math.round(backlog / 1024)} KiB queued); ` +
-        `dropping input to protect memory (${Math.round(stats.droppedBytes / 1024)} KiB dropped).`;
-      console.warn(`[${kind}] ${message}`);
-      if (kind === 'stream') sendStreamEvent('stream-log', message);
-      if (onOverflow) onOverflow(stats);
-    }
-    return false;
-  }
-  try {
-    return proc.stdin.write(Buffer.from(chunk));
-  } catch {
-    return false;
-  }
+function adoptEncoderProcess(session, proc, attachLogging) {
+  let onClose = null;
+  const attached = session.attachProcess(proc, {
+    onClose: (code, signal) => (onClose ? onClose(code, signal) : {})
+  });
+  if (!attached) return false;
+  onClose = attachLogging(session, proc);
+  return true;
 }
 
-registerHandle('start-stream', async (_event, { rtmpUrl, resolution = '1920x1080', fps = 30, bitrate = 4500, audio = {}, mode, lut = '', encoder = 'libx264', codec = 'vp8', reencode = false, hardwareEncoder = 'auto', useMediaPipe = false, hasVideo = true, hasAudio = true }) => {
-  if (activeStreamProcess) {
-    return { success: false, error: 'A stream is already running.' };
-  }
+const MEDIA_TRANSPORT_LIMITS = {
+  streamBytes: 8 * 1024 * 1024,
+  recordingBytes: 16 * 1024 * 1024,
+  videoBytes: 4 * 1024 * 1024,
+  audioBytes: 512 * 1024,
+  webcodecsTsBytes: 8 * 1024 * 1024,
+  webcodecsReadyTimeoutMs: 10000
+};
 
+function mediaTransportFatalHandler(session, kind) {
+  return (error) => {
+    if (!session || session.finalized) return;
+    const message = error && error.message ? error.message : String(error);
+    console.error(`[${kind}] media transport failed: ${message}`);
+    if (kind === 'stream') session.emit('stream-log', `❌ Media transport error: ${message}`);
+    void broadcastSessions
+      .stopSession(kind, {
+        ownerId: session.ownerId,
+        reason: 'media-transport-error',
+        error: message,
+        flush: false
+      })
+      .catch(() => {});
+  };
+}
+
+function attachStdinTransport(session, proc, kind) {
+  if (!proc || !proc.stdin) return null;
+  const recording = kind === 'recording';
+  const key = recording ? 'recording' : 'stream';
+  const transport = new MediaTransport({
+    label: recording ? 'recording WebM' : 'stream WebM',
+    mode: 'bytes',
+    maxQueuedBytes: recording
+      ? MEDIA_TRANSPORT_LIMITS.recordingBytes
+      : MEDIA_TRANSPORT_LIMITS.streamBytes,
+    maxQueuedPackets: 4096,
+    endSinkOnShutdown: false,
+    sink: proc.stdin,
+    onFatal: mediaTransportFatalHandler(session, kind),
+    onInfo: (message) => {
+      if (kind === 'stream') session.emit('stream-log', message);
+      else console.warn(`[recording] ${message}`);
+    }
+  });
+  if (!session.media) session.media = {};
+  session.media[key] = transport;
+  session.trackFlushable(transport);
+  return transport;
+}
+
+/**
+ * WebCodecs uses one timestamped MPEG-TS input on FFmpeg's stdin instead of
+ * the old pair of raw H.264/AAC TCP sockets.  The transport tracks outstanding
+ * writes with the same bounded backpressure used by the WebM relay paths.
+ */
+function attachWebCodecsStreamTransport(session, proc) {
+  if (!proc || !proc.stdin) return null;
+  const transport = new MediaTransport({
+    label: 'WebCodecs MPEG-TS',
+    mode: 'bytes',
+    maxQueuedBytes: MEDIA_TRANSPORT_LIMITS.webcodecsTsBytes,
+    maxQueuedPackets: 4096,
+    endSinkOnShutdown: false,
+    sink: proc.stdin,
+    onFatal: mediaTransportFatalHandler(session, 'stream'),
+    onInfo: (message) => session.emit('stream-log', message)
+  });
+  if (!session.media) session.media = {};
+  session.media.webcodecs = transport;
+  session.trackFlushable(transport);
+  return transport;
+}
+
+async function writeMediaFromIpc(kind, transportKey, mode, event, chunk, key = false, timing = null) {
+  const session = broadcastSessions.getActiveSession(kind, event.sender.id);
+  if (!session || !session.acceptsMediaFrom(event.sender.id)) {
+    throw new MediaTransportError(`No active ${kind} accepts media from this renderer.`, 'no-session');
+  }
+  if (
+    kind === 'stream' &&
+    session.webcodecsInput &&
+    (transportKey === 'video' || transportKey === 'audio')
+  ) {
+    const payload = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    return transportKey === 'video'
+      ? session.webcodecsInput.writeVideo(payload, { key: Boolean(key), timing })
+      : session.webcodecsInput.writeAudio(payload, { timing });
+  }
+  const transport = session.media && session.media[transportKey];
+  if (!transport) {
+    throw new MediaTransportError(`${kind} ${mode} transport is not ready.`, 'not-ready');
+  }
+  if (!transport.ready) {
+    await transport.waitForReady(MEDIA_TRANSPORT_LIMITS.webcodecsReadyTimeoutMs);
+  }
+  return transport.write(chunk, mode === 'video' ? { key: Boolean(key) } : {});
+}
+
+registerHandle('start-stream', async (event, params = {}) => {
+  return broadcastSessions.startSession('stream', event.sender.id, (session) =>
+    initializeStream(session, params || {})
+  );
+});
+
+async function initializeStream(session, {
+  rtmpUrl,
+  resolution = '1920x1080',
+  fps = 30,
+  bitrate = 4500,
+  audio = {},
+  mode,
+  lut = '',
+  encoder = 'libx264',
+  codec = 'vp8',
+  reencode = false,
+  hardwareEncoder = 'auto',
+  useMediaPipe = false,
+  hasVideo = true,
+  hasAudio = true
+}) {
   // Validate before touching a process so an impossible request is reported
   // instead of being silently clamped to different settings.
   const normalized = normalizeStreamSettings({ resolution, fps, bitrate });
@@ -1830,9 +1878,19 @@ registerHandle('start-stream', async (_event, { rtmpUrl, resolution = '1920x1080
         String(delayMs),
         typeof lut === 'string' ? lut.trim() : ''
       ];
-      activeStreamProcess = spawn(nativeBin, cArgs, { windowsHide: true });
-      streamStopRequested = false;
-      attachNativeEngineLogging();
+      session.initToken.throwIfCancelled();
+      // The native supervisor gives FFmpeg its own 8 s shutdown window, so let
+      // it drain before escalating; SIGKILL also targets the tracked child group.
+      // Native supervisor limits: drain 8 s + exit 8 s + SIGINT 2.5 s +
+      // SIGKILL 2 s (+ final reap 2 s).  Keep Electron's windows above those
+      // so it never escalates while the engine is still finalising FFmpeg.
+      session.setShutdownTiming({ eofGraceMs: 25000, termGraceMs: 25000, killGraceMs: 3000 });
+      const proc = spawn(nativeBin, cArgs, { windowsHide: true });
+      if (!adoptEncoderProcess(session, proc, attachNativeEngineLogging)) {
+        throw new CancellationError(session.initToken.reason || 'Stream start was cancelled.');
+      }
+      session.initToken.throwIfCancelled();
+      attachStdinTransport(session, proc, 'stream');
       return { success: true, engine: 'live_psalms_engine.c' };
     }
 
@@ -1893,9 +1951,13 @@ registerHandle('start-stream', async (_event, { rtmpUrl, resolution = '1920x1080
           ];
         }
 
-        activeStreamProcess = spawn(ffmpegPath, args, { windowsHide: true });
-        streamStopRequested = false;
-        attachStreamLogging();
+        session.initToken.throwIfCancelled();
+        const proc = spawn(ffmpegPath, args, { windowsHide: true });
+        if (!adoptEncoderProcess(session, proc, attachStreamLogging)) {
+          throw new CancellationError(session.initToken.reason || 'Stream start was cancelled.');
+        }
+        session.initToken.throwIfCancelled();
+        if (useMediaPipe) attachStdinTransport(session, proc, 'stream');
       return { success: true };
     }
 
@@ -1904,51 +1966,47 @@ registerHandle('start-stream', async (_event, { rtmpUrl, resolution = '1920x1080
         return { success: false, error: 'ffmpeg was not found. Use Locate ffmpeg in stream setup.' };
       }
       const hasAudio = Boolean(audio && audio.hasAudio);
-      const listen = (handler) =>
-        new Promise((resolve) => {
-          const server = net.createServer((socket) => {
-            socket.on('error', () => {});
-            socket.setNoDelay(true);
-            handler(socket);
-          });
-          server.on('error', () => {});
-          server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
-        });
-      const video = await listen((socket) => {
-        if (webcodecsOutput) webcodecsOutput.videoRes = socket;
+      const audioDelayMs =
+        audio && typeof audio.delayMs === 'number'
+          ? Math.max(0, Math.min(5000, Math.round(audio.delayMs)))
+          : 0;
+      // WebCodecs chunks arrive through IPC with their own presentation
+      // timestamps.  They are muxed into one MPEG-TS input (see
+      // webcodecs-input.cjs), so FFmpeg does not need to invent timestamps
+      // from packet arrival (`-use_wallclock_as_timestamps`) or frame count.
+      // The renderer's H.264 output is copied as encoded by the encoder the
+      // bitrate setting actually configured; audio is re-encoded through the
+      // same `aresample=async=1` path used by the other engines.  That filter
+      // absorbs audio-clock drift/discontinuities and changes the sample count
+      // to match the timestamped input; `adelay` applies the configured A/V
+      // offset once, in the muxer.
+      const wcArgs = webcodecsFfmpegArgs({ hasAudio, audioDelayMs, rtmpUrl });
+      session.initToken.throwIfCancelled();
+      const proc = spawn(ffmpegPath, wcArgs, { windowsHide: true });
+      if (!adoptEncoderProcess(session, proc, attachStreamLogging)) {
+        throw new CancellationError(session.initToken.reason || 'Stream start was cancelled.');
+      }
+      const outputTransport = attachWebCodecsStreamTransport(session, proc);
+      if (!outputTransport) {
+        throw new Error('FFmpeg did not provide a stdin pipe for WebCodecs input.');
+      }
+      session.webcodecsInput = new WebCodecsInput({
+        hasAudio,
+        fps,
+        transport: outputTransport,
+        onInfo: (message) => session.emit('stream-log', message)
       });
-      const audioServer = hasAudio
-        ? await listen((socket) => {
-            if (webcodecsOutput) webcodecsOutput.audioRes = socket;
-          })
-        : null;
-      webcodecsOutput = {
-        server: video.server,
-        audioServer: audioServer ? audioServer.server : null,
+      session.webcodecs = {
+        ...session.webcodecs,
+        mode: 'mpegts',
+        server: null,
+        audioServer: null,
         videoRes: null,
         audioRes: null,
-        port: video.port
+        port: null
       };
-      const wcArgs = [
-        '-use_wallclock_as_timestamps', '1', '-f', 'h264', '-framerate', String(fps), '-i', `tcp://127.0.0.1:${video.port}`,
-        ...(hasAudio
-          ? ['-f', 'aac', '-i', `tcp://127.0.0.1:${audioServer.port}`, '-c:a', 'copy', '-bsf:a', 'aac_adtstoasc']
-          : ['-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2']),
-        ...videoCodecArgs('libx264', bitrate, fps),
-        // Audio is copied from the renderer's AAC encoder, so it cannot be
-        // re-timed here; the muxer bound still keeps a dry audio stream from
-        // holding video.
-        ...muxerArgs(),
-        '-rtmp_buffer', '3000',
-        '-rtmp_live', 'live',
-        '-f', 'flv',
-        rtmpUrl
-      ];
-      activeStreamProcess = spawn(ffmpegPath, wcArgs, { windowsHide: true });
-      streamStopRequested = false;
-      attachStreamLogging();
-      activeStreamProcess.once('close', () => closeWebcodecsOutput());
-      return { success: true, port: video.port };
+      session.initToken.throwIfCancelled();
+      return { success: true, mode: 'mpegts' };
     }
     // Audio input: a real capture device when one is configured, otherwise silence.
     const audioInputArgs = [];
@@ -1988,19 +2046,19 @@ registerHandle('start-stream', async (_event, { rtmpUrl, resolution = '1920x1080
       const hardwareCandidates = ['h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_vaapi'];
       let effectiveEncoder = 'libx264';
       if (String(hardwareEncoder) !== 'auto') {
-        if (await encoderUsable(ffmpegPath, hardwareEncoder)) {
+        if (await raceWithCancellation(encoderUsable(ffmpegPath, hardwareEncoder), session.initToken)) {
           effectiveEncoder = hardwareEncoder;
         }
       } else {
         for (const candidate of hardwareCandidates) {
-          if (await encoderUsable(ffmpegPath, candidate)) {
+          if (await raceWithCancellation(encoderUsable(ffmpegPath, candidate), session.initToken)) {
             effectiveEncoder = candidate;
             break;
           }
         }
       }
       if (reencode && effectiveEncoder === 'libx264' && String(hardwareEncoder) !== 'auto') {
-        sendStreamEvent('stream-log', `${hardwareEncoder} could not start; using x264.`);
+        session.emit('stream-log', `${hardwareEncoder} could not start; using x264.`);
       }
 
       // A LUT needs a filter pass, so it cannot ride on a copied stream.
@@ -2027,10 +2085,14 @@ registerHandle('start-stream', async (_event, { rtmpUrl, resolution = '1920x1080
 
       // A retry would start ffmpeg mid-stream, after the WebM header has already
       // gone to the failed process, so the encoder must be right before launch.
-      sendStreamEvent('stream-log', 'Video encoder: ' + effectiveEncoder + (copyVideo ? ' (copy)' : ' (CBR)'));
-      activeStreamProcess = spawn(ffmpegPath, buildSceneArgs(effectiveEncoder), { windowsHide: true });
-      streamStopRequested = false;
-      attachStreamLogging();
+      session.emit('stream-log', 'Video encoder: ' + effectiveEncoder + (copyVideo ? ' (copy)' : ' (CBR)'));
+      session.initToken.throwIfCancelled();
+      const proc = spawn(ffmpegPath, buildSceneArgs(effectiveEncoder), { windowsHide: true });
+      if (!adoptEncoderProcess(session, proc, attachStreamLogging)) {
+        throw new CancellationError(session.initToken.reason || 'Stream start was cancelled.');
+      }
+      session.initToken.throwIfCancelled();
+      attachStdinTransport(session, proc, 'stream');
       return { success: true };
     }
 
@@ -2094,23 +2156,40 @@ registerHandle('start-stream', async (_event, { rtmpUrl, resolution = '1920x1080
     if (!ffmpegPath) {
       return { success: false, error: 'ffmpeg was not found. Use Locate ffmpeg in stream setup.' };
     }
-    activeStreamProcess = spawn(ffmpegPath, args, { windowsHide: true });
-    streamStopRequested = false;
-
-    attachStreamLogging();
+    session.initToken.throwIfCancelled();
+    const proc = spawn(ffmpegPath, args, { windowsHide: true });
+    if (!adoptEncoderProcess(session, proc, attachStreamLogging)) {
+      throw new CancellationError(session.initToken.reason || 'Stream start was cancelled.');
+    }
+    session.initToken.throwIfCancelled();
 
     return { success: true };
   } catch (err) {
-    activeStreamProcess = null;
-    return { success: false, error: err.message };
+    return {
+      success: false,
+      error: err && err.message ? err.message : String(err),
+      ...(err instanceof CancellationError ? { cancelled: true } : {})
+    };
   }
-});
+}
 
 
-registerHandle('stop-stream', async () => {
-  isStreamingActive = false;
-  await stopActiveStream();
-  return { success: true };
+registerHandle('stop-stream', async (event, options = {}) => {
+  const error =
+    options && typeof options.error === 'string' && options.error.trim()
+      ? options.error.slice(0, 2000)
+      : null;
+  const result = await broadcastSessions.stopSession('stream', {
+    ownerId: event.sender.id,
+    reason: error ? 'renderer-media-error' : 'operator-stop',
+    ...(error ? { error } : {})
+  });
+  return {
+    success: result.success !== false,
+    ...(result.error ? { error: result.error } : {}),
+    ...(result.ignored ? { ignored: true } : {}),
+    ...(result.media ? { media: result.media } : {})
+  };
 });
 
 // ── Broadcast Studio: Local Recording, Hardware Encoders, Diagnostics & Connection Test ──
@@ -2219,10 +2298,20 @@ registerHandle('test-rtmp-connection', async (_event, { rtmpUrl }) => {
   });
 });
 
-registerHandle('start-recording', async (_event, { recordingDir, format = 'mp4', resolution = '1920x1080', fps = 30, bitrate = 6000, audioBitrate = 192 }) => {
-  if (activeRecordProcess) {
-    return { success: false, error: 'A recording is already running.' };
-  }
+registerHandle('start-recording', async (event, params = {}) => {
+  return broadcastSessions.startSession('recording', event.sender.id, (session) =>
+    initializeRecording(session, params || {})
+  );
+});
+
+async function initializeRecording(session, {
+  recordingDir,
+  format = 'mp4',
+  resolution = '1920x1080',
+  fps = 30,
+  bitrate = 6000,
+  audioBitrate = 192
+}) {
   try {
     const targetDir = recordingDir || getDefaultRecordingDir();
     if (!fs.existsSync(targetDir)) {
@@ -2239,10 +2328,17 @@ registerHandle('start-recording', async (_event, { recordingDir, format = 'mp4',
     const ext = ['mp4', 'mkv', 'flv'].includes(format) ? format : 'mp4';
     const filePath = path.join(targetDir, `LivePsalms_${stamp}.${ext}`);
     const nativeBin = getNativeEnginePath();
-    const ffmpegPath = resolveFfmpegBinary() || 'ffmpeg';
+    const ffmpegPath = resolveFfmpegBinary();
+    if (!nativeBin && !ffmpegPath) {
+      return { success: false, error: 'ffmpeg was not found. Use Locate ffmpeg in stream setup.' };
+    }
+    session.meta.filePath = filePath;
 
+    session.initToken.throwIfCancelled();
+    let proc;
     if (nativeBin) {
-      activeRecordProcess = spawn(nativeBin, [
+      session.setShutdownTiming({ eofGraceMs: 25000, termGraceMs: 25000, killGraceMs: 3000 });
+      proc = spawn(nativeBin, [
         '--record',
         ffmpegPath,
         filePath,
@@ -2274,14 +2370,14 @@ registerHandle('start-recording', async (_event, { recordingDir, format = 'mp4',
         filePath
       ];
 
-      activeRecordProcess = spawn(ffmpegPath, args, { windowsHide: true });
+      proc = spawn(ffmpegPath, args, { windowsHide: true });
     }
     // The native recorder writes JSON telemetry to stdout.  Nobody consumed it
     // before, so the 64 KiB pipe eventually filled and the engine blocked on
     // its own logging — the recording appeared to freeze after a few minutes.
     let recordingStdout = '';
     let recordingErrorTail = '';
-    activeRecordProcess.stdout?.on('data', (chunk) => {
+    proc.stdout?.on('data', (chunk) => {
       recordingStdout += chunk.toString();
       const lines = recordingStdout.split(/\r?\n/);
       recordingStdout = lines.pop() || '';
@@ -2298,101 +2394,65 @@ registerHandle('start-recording', async (_event, { recordingDir, format = 'mp4',
         }
       }
     });
-    activeRecordProcess.stderr?.on('data', (chunk) => {
+    proc.stderr?.on('data', (chunk) => {
       recordingErrorTail = (recordingErrorTail + chunk.toString()).slice(-2000);
     });
-    activeRecordProcess.stdin.on('error', () => {});
-    activeRecordProcess.on('close', (code) => {
-      activeRecordProcess = null;
-      const failed = typeof code === 'number' && code !== 0;
-      if (failed) {
-        const lastLine = recordingErrorTail.trim().split(/\r?\n/).pop();
-        console.warn(`[recording] encoder exited with code ${code}${lastLine ? `: ${lastLine}` : ''}`);
-      }
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('recording-ended', {
-          filePath,
-          code,
-          error: failed
-            ? recordingErrorTail.trim().split(/\r?\n/).pop() || `Encoder exited with code ${code}`
-            : undefined
-        });
+    if (proc.stdin) proc.stdin.on('error', () => {});
+    const attached = session.attachProcess(proc, {
+      onClose: (code) => {
+        const failed =
+          !session.stopReason && (typeof code === 'number' ? code !== 0 : true);
+        const info = { filePath, code };
+        if (failed) {
+          const lastLine = recordingErrorTail.trim().split(/\r?\n/).pop();
+          const error =
+            (session.spawnError && session.spawnError.message) ||
+            lastLine ||
+            `Encoder exited with code ${code === null ? 'unknown' : code}`;
+          info.error = error;
+          console.warn(`[recording] encoder exited with code ${code}${lastLine ? `: ${lastLine}` : ''}`);
+        }
+        return info;
       }
     });
+    if (!attached) {
+      throw new CancellationError(session.initToken.reason || 'Recording start was cancelled.');
+    }
+    session.initToken.throwIfCancelled();
+    attachStdinTransport(session, proc, 'recording');
     return { success: true, filePath, engine: nativeBin ? 'live_psalms_engine.c' : 'ffmpeg' };
   } catch (err) {
-    activeRecordProcess = null;
-    return { success: false, error: err.message };
-  }
-});
-
-registerOn('recording-data', (_event, chunk) => {
-  writeEncoderChunk(activeRecordProcess, chunk, {
-    kind: 'recording',
-    hardLimitBytes: 16 * 1024 * 1024,
-    onOverflow: () => {
-      // A recording that silently loses media is worse than a stopped one:
-      // stop and tell the operator where the partial file is.
-      if (activeRecordProcess) {
-        const proc = activeRecordProcess;
-        try {
-          proc.stdin?.end();
-        } catch {
-          /* already closed */
-        }
-        setTimeout(() => {
-          try {
-            proc.kill('SIGINT');
-          } catch {
-            /* already gone */
-          }
-        }, 500);
-      }
-    }
-  });
-});
-
-registerHandle('stop-recording', async () => {
-  const proc = activeRecordProcess;
-  activeRecordProcess = null;
-  if (!proc) return { success: true };
-
-  await new Promise((resolve) => {
-    let settled = false;
-    let sigintTimer = null;
-    let killTimer = null;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(sigintTimer);
-      clearTimeout(killTimer);
-      resolve();
+    return {
+      success: false,
+      error: err && err.message ? err.message : String(err),
+      ...(err instanceof CancellationError ? { cancelled: true } : {})
     };
-    proc.once('close', finish);
-    proc.once('exit', finish);
-    try {
-      proc.stdin?.end();
-    } catch {
-      /* already closed */
-    }
-    // Let the muxer finish the file (moov/trailer) before interrupting it.
-    sigintTimer = setTimeout(() => {
-      try {
-        proc.kill('SIGINT');
-      } catch {
-        /* already gone */
-      }
-    }, 1200);
-    killTimer = setTimeout(() => {
-      try {
-        proc.kill('SIGKILL');
-      } catch {
-        /* already gone */
-      }
-      setTimeout(finish, 1000);
-    }, 8000);
+  }
+}
+
+registerHandle('recording-data', (event, chunk) =>
+  writeMediaFromIpc('recording', 'recording', 'bytes', event, chunk)
+);
+registerOn('recording-data', (event, chunk) => {
+  void writeMediaFromIpc('recording', 'recording', 'bytes', event, chunk).catch(() => {});
+});
+
+registerHandle('stop-recording', async (event, options = {}) => {
+  const error =
+    options && typeof options.error === 'string' && options.error.trim()
+      ? options.error.slice(0, 2000)
+      : null;
+  const result = await broadcastSessions.stopSession('recording', {
+    ownerId: event.sender.id,
+    reason: error ? 'renderer-media-error' : 'operator-stop',
+    ...(error ? { error } : {})
   });
-  return { success: true };
+  return {
+    success: result.success !== false,
+    ...(result.error ? { error: result.error } : {}),
+    ...(result.ignored ? { ignored: true } : {}),
+    ...(result.media ? { media: result.media } : {})
+  };
 });
 
 function getNativeEnginePath() {
@@ -2739,6 +2799,32 @@ app.on('before-quit', () => {
   activeNdiReceivers.clear();
 });
 
+// Do not let app shutdown leave an encoder/recorder running.  The first quit
+// attempt is held until both sessions have closed and finalised their output;
+// the second (after cleanup) proceeds normally.
+let quitBroadcastCleanupDone = false;
+let quitBroadcastCleanupPromise = null;
+app.on('before-quit', (event) => {
+  if (quitBroadcastCleanupDone) return;
+  if (!broadcastSessions.hasActiveSessions()) return;
+  event.preventDefault();
+  if (quitBroadcastCleanupPromise) return;
+  quitBroadcastCleanupPromise = broadcastSessions
+    .shutdownAll('app-quit')
+    .catch((error) => {
+      console.warn(
+        `[broadcast] shutdown during app quit failed: ${
+          error && error.message ? error.message : String(error)
+        }`
+      );
+    })
+    .finally(() => {
+      quitBroadcastCleanupDone = true;
+      quitBroadcastCleanupPromise = null;
+      app.quit();
+    });
+});
+
 registerHandle('benchmark-native-engine', async (_event, opts) => {
   const w = String(opts?.width || 1920);
   const h = String(opts?.height || 1080);
@@ -2936,5 +3022,3 @@ app.on('window-all-closed', () => {
     app.quit();
   }
 });
-
-

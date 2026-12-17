@@ -73,6 +73,28 @@ unplugged mid-service the stream keeps running, the input reconnects
 automatically, and the log reports it. The **Sync offset** setting delays audio
 against video in every encoder mode.
 
+Media delivery from the renderer to the encoder is bounded: the renderer waits
+for encoder writes and Node.js `drain` acknowledgements, WebM/audio packets are
+never silently dropped, and WebCodecs video under congestion resumes only on a
+recovery keyframe. Unrecoverable congestion is reported as a stream error;
+stopping waits for pending media to flush.
+
+The WebCodecs path preserves encoder presentation timestamps on a common
+session clock, wraps H.264/AAC in timestamped MPEG-TS and sends that to
+FFmpeg's stdin. FFmpeg copies the H.264 produced by the actual selected
+encoder and resamples audio (`aresample=async=1`) to absorb clock drift and
+device-recovery discontinuities; the **Sync offset** is applied once there.
+Video/audio encoder failures are retried from the resolved configuration with
+a new keyframe, and an unrecoverable failure stops the whole session so the
+broadcast reconnect loop can restart it. The real FFmpeg sync tests measure
+the decoded position of a video flash and audio beep under normal timing,
+audio delay, 1 % clock drift and a timestamp discontinuity.
+
+The native FFmpeg supervisor drains queued relay data, closes FFmpeg stdin
+gracefully and waits for exit before escalating SIGINT → SIGKILL against the
+whole child process group. Expected stops are distinguished from crashes and
+unexpected signals, and startup/input-drain/exit watchdogs are independent.
+
 If the encoder shows as missing right after installing it, the app is probably
 holding the `PATH` it started with. Use **Locate ffmpeg…** in Stream setup to
 pick `ffmpeg.exe` once; the path is remembered. The browser dev preview cannot
