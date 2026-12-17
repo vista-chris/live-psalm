@@ -604,7 +604,8 @@ broadcast, scene, presentation, diagnostics and audio work. The existing
 1.0.0), so it is left as historical rather than rewritten. The next semantic
 minor release is **1.2.0**.
 
-The theme/background corrections in 3.20 are released as the **1.2.1** patch.
+The theme/background corrections in 3.20 are released as the **1.2.1** patch;
+**1.2.2** restores effective backgrounds on the slide-selector cards too.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.

@@ -1693,6 +1693,16 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
                     (activeItem.type === 'bible' || slide.sectionLabel === 'Scripture') &&
                     Boolean(targetParallelVersionId) &&
                     Boolean(onTranslateActiveBible);
+                  const cardBackground = resolveEffectiveBackground({
+                    slide,
+                    theme: previewTheme,
+                    item: activeItem.videoBackgroundUrl
+                      ? { url: activeItem.videoBackgroundUrl, type: activeItem.videoBackgroundType }
+                      : null,
+                    global: globalVideoBgUrl
+                      ? { url: globalVideoBgUrl, type: globalVideoBgType }
+                      : null
+                  });
 
                   return (
                     <div
@@ -1728,25 +1738,30 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
                         />
                       ) : (
                         <>
-                          {(slide.backgroundUrl || activeItem.videoBackgroundUrl || globalVideoBgUrl) &&
-                            (slide.backgroundType === 'video' ||
-                            (!slide.backgroundUrl && (activeItem.videoBackgroundUrl || globalVideoBgUrl)) ? (
+                          {cardBackground &&
+                            (cardBackground.isVideo ? (
                               <video
-                                src={slide.backgroundUrl || activeItem.videoBackgroundUrl || globalVideoBgUrl || ''}
+                                src={cardBackground.url}
+                                autoPlay
+                                loop
                                 muted
                                 playsInline
                                 className={cn(
                                   'pointer-events-none absolute inset-0 h-full w-full',
-                                  !slide.content?.trim() && slide.backgroundUrl ? 'object-contain opacity-95' : 'object-cover opacity-30'
+                                  cardBackground.isPureMedia
+                                    ? 'object-contain opacity-95'
+                                    : 'object-cover opacity-60'
                                 )}
                               />
                             ) : (
                               <img
-                                src={slide.backgroundUrl}
+                                src={cardBackground.url}
                                 alt=""
                                 className={cn(
                                   'pointer-events-none absolute inset-0 h-full w-full',
-                                  !slide.content?.trim() && slide.backgroundUrl ? 'object-contain opacity-95' : 'object-cover opacity-30'
+                                  cardBackground.isPureMedia
+                                    ? 'object-contain opacity-95'
+                                    : 'object-cover opacity-60'
                                 )}
                               />
                             ))}
@@ -1754,7 +1769,12 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
                           <div className="absolute inset-0 z-10 flex items-center justify-center p-3 text-center">
                             <div
                               className="whitespace-pre-line font-semibold leading-tight text-white drop-shadow"
-                              style={getFlexibleFontSize(slide.content, 11)}
+                              style={{
+                                ...getFlexibleFontSize(slide.content, 11),
+                                color: previewTheme.textColor || '#ffffff',
+                                fontFamily: previewTheme.fontFamily,
+                                fontStyle: previewTheme.italic ? 'italic' : 'normal'
+                              }}
                             >
                               {slide.content}
                             </div>

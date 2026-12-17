@@ -5,6 +5,16 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.2.2] - 2026-12-17
+
+### Fixed
+
+- The slide selector cards now use the same effective-background resolution as
+  the Program/Audience canvases: selected-slide, item, every-slide and theme
+  backgrounds (images and videos) all appear, with the theme's text colour,
+  font and italic setting. Previously the selector only checked slide/item/
+  global layers and stayed black for theme backgrounds.
+
 ## [1.2.1] - 2026-12-17
 
 ### Fixed
@@ -81,7 +91,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.2.1]: https://github.com/vista-chris/live-psalm/compare/v1.2.0...v1.2.1
+[1.2.2]: https://github.com/vista-chris/live-psalm/compare/v1.2.1...v1.2.2
+[1.2.1]: https://github.com/vista-chris/live-psalm/releases/tag/v1.2.1
 [1.2.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.2.0
 [1.1.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.1.0
 [1.0.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.0.0
