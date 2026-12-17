@@ -27,6 +27,11 @@ interface SceneCanvasProps {
   sceneRole?: string;
   /** Library assets available to image and media elements. */
   mediaList?: MediaAsset[];
+  /** Scoped service backgrounds, independent of the theme/slide settings. */
+  itemVideoBgUrl?: string | null;
+  itemVideoBgType?: 'image' | 'video' | null;
+  globalVideoBgUrl?: string | null;
+  globalVideoBgType?: 'image' | 'video' | null;
   /** Cap the canvas backing store to the broadcast output (e.g. 1280x720). */
   outputWidth?: number;
   outputHeight?: number;
@@ -59,6 +64,10 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
   enableAudio = false,
   sceneRole,
   mediaList = [],
+  itemVideoBgUrl,
+  itemVideoBgType,
+  globalVideoBgUrl,
+  globalVideoBgType,
   outputWidth,
   outputHeight
 }) => {
@@ -522,9 +531,29 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [browserKey, enableCamera]);
 
-  const renderPropsRef = React.useRef({ scene, slide, theme, scenesById, assets });
+  const renderPropsRef = React.useRef({
+    scene,
+    slide,
+    theme,
+    scenesById,
+    assets,
+    itemVideoBgUrl,
+    itemVideoBgType,
+    globalVideoBgUrl,
+    globalVideoBgType
+  });
   const dirtyRef = React.useRef(true);
-  renderPropsRef.current = { scene, slide, theme, scenesById, assets };
+  renderPropsRef.current = {
+    scene,
+    slide,
+    theme,
+    scenesById,
+    assets,
+    itemVideoBgUrl,
+    itemVideoBgType,
+    globalVideoBgUrl,
+    globalVideoBgType
+  };
   dirtyRef.current = true;
 
   React.useEffect(() => {
@@ -559,7 +588,13 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
             media: mediaRef.current,
             browsers: browsersRef.current,
             assets: current.assets,
-            scenes: current.scenesById
+            scenes: current.scenesById,
+            itemBackground: current.itemVideoBgUrl
+              ? { url: current.itemVideoBgUrl, type: current.itemVideoBgType }
+              : null,
+            globalBackground: current.globalVideoBgUrl
+              ? { url: current.globalVideoBgUrl, type: current.globalVideoBgType }
+              : null
           },
           canvas.width,
           canvas.height

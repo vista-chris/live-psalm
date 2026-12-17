@@ -1,6 +1,8 @@
 import { Slide, Theme } from '../types/presentation';
 import { resolveSource } from './assetUrls';
 import { drawPresentationSlideIntoFrame } from '../presentation/raster';
+import { resolveEffectiveBackground } from '../services/slideBackground';
+import type { BackgroundLayer } from '../services/slideBackground';
 import {
   BrowserElement,
   CaptureElement,
@@ -42,6 +44,9 @@ export interface SceneRenderContext {
   depth?: number;
   /** Media library asset id to object URL. */
   assets?: Record<string, string>;
+  /** Service backgrounds independent of the theme/slide settings. */
+  itemBackground?: BackgroundLayer | null;
+  globalBackground?: BackgroundLayer | null;
 }
 
 export function resolveText(element: TextElement, context: SceneRenderContext): string {
@@ -109,7 +114,8 @@ function drawTextElement(ctx: CanvasRenderingContext2D, element: TextElement, co
   if (!raw) return;
   const content = element.uppercase ? raw.toUpperCase() : raw;
 
-  const fontFor = (size: number) => `${element.fontWeight} ${size}px "${element.fontFamily}", system-ui, sans-serif`;
+  const fontFor = (size: number) =>
+    `${element.italic ? 'italic ' : ''}${element.fontWeight} ${size}px "${element.fontFamily}", system-ui, sans-serif`;
   const innerWidth = Math.max(32, frame.width - element.padding * 2);
   const innerHeight = Math.max(32, frame.height - element.padding * 2);
 
@@ -319,8 +325,13 @@ function drawPresentationElement(
   }
 
   if (element.showBackground) {
-    const background = slide?.backgroundUrl;
-    const image = background ? getImage(background) : null;
+    const background = resolveEffectiveBackground({
+      slide,
+      theme: context.theme,
+      item: context.itemBackground,
+      global: context.globalBackground
+    });
+    const image = background && !background.isVideo ? getImage(background.url) : null;
     if (image) {
       const scale = Math.max(frame.width / image.naturalWidth, frame.height / image.naturalHeight);
       const width = image.naturalWidth * scale;
@@ -328,6 +339,10 @@ function drawPresentationElement(
       ctx.drawImage(image, frame.x + (frame.width - width) / 2, frame.y + (frame.height - height) / 2, width, height);
     } else {
       ctx.fillStyle = '#0e0e10';
+      ctx.fillRect(frame.x, frame.y, frame.width, frame.height);
+    }
+    if (background && !background.isPureMedia && slide?.content?.trim()) {
+      ctx.fillStyle = `rgba(0,0,0,${context.theme.scrimOpacity ?? 0.45})`;
       ctx.fillRect(frame.x, frame.y, frame.width, frame.height);
     }
   }
@@ -359,6 +374,7 @@ function drawPresentationElement(
     fontFamily: context.theme.fontFamily || 'Inter',
     fontSize: Math.max(24, Math.round(frame.height * 0.11)),
     fontWeight: context.theme.fontWeight || '600',
+    italic: context.theme.italic === true,
     color: context.theme.textColor || '#ffffff',
     align: context.theme.align || 'center',
     verticalAlign: context.theme.mainVerticalAlign || 'middle',

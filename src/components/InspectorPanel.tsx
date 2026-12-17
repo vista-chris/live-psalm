@@ -37,6 +37,7 @@ interface InspectorPanelProps {
   speakerNotes: string;
   onUpdateSpeakerNotes: (notes: string) => void;
   globalVideoBgUrl?: string | null;
+  globalVideoBgType?: 'image' | 'video' | null;
   onClearGlobalVideoBg?: () => void;
   onClearItemVideoBg?: () => void;
   open?: boolean;
@@ -64,6 +65,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   speakerNotes,
   onUpdateSpeakerNotes,
   globalVideoBgUrl,
+  globalVideoBgType,
   onClearGlobalVideoBg,
   onClearItemVideoBg,
   open = false,
@@ -86,7 +88,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       ? SECTION_DEFAULT_MAIN_SIZE[themeContext]
       : null;
 
-  const backgroundValue = activeSlide?.backgroundUrl || '__default__';
+  const backgroundValue =
+    theme.backgroundUrl && mediaList.some(asset => asset.url === theme.backgroundUrl)
+      ? theme.backgroundUrl
+      : '__default__';
 
   return (
     <Sheet open={open} onOpenChange={next => !next && onClose?.()}>
@@ -164,7 +169,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               label="Slide preview"
               isLive={false}
               itemVideoBgUrl={activeItem?.videoBackgroundUrl}
+              itemVideoBgType={activeItem?.videoBackgroundType}
               globalVideoBgUrl={globalVideoBgUrl}
+              globalVideoBgType={globalVideoBgType}
             />
           </div>
 
@@ -411,6 +418,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   />
                 </div>
 
+                <div className="flex items-center justify-between gap-3 pt-1">
+                  <div>
+                    <Label htmlFor="inspector-italic-font">Italic main text</Label>
+                    <p className="text-2xs text-muted-foreground">
+                      Renders projected lyrics and scripture in italics.
+                    </p>
+                  </div>
+                  <Switch
+                    id="inspector-italic-font"
+                    checked={theme.italic === true}
+                    onCheckedChange={(checked) => onUpdateTheme({ italic: checked })}
+                    aria-label="Italic main text"
+                  />
+                </div>
+
                 <div className="grid grid-cols-2 gap-2">
                   <Field label="Text colour">
                     <ColorField
@@ -438,7 +460,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     value={backgroundValue}
                     onValueChange={value => {
                       if (value === '__default__') {
-                        onUpdateSlide({
+                        onUpdateTheme({
                           backgroundUrl: undefined,
                           backgroundType: undefined,
                           backgroundAssetId: undefined
@@ -450,7 +472,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         asset?.type === 'video' ||
                         /\.(mp4|webm|mov)$/i.test(value) ||
                         value.startsWith('data:video');
-                      onUpdateSlide({
+                      onUpdateTheme({
                         backgroundUrl: value,
                         backgroundAssetId: asset?.id,
                         backgroundType: isVideo ? 'video' : 'image'
@@ -461,7 +483,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="__default__">Theme default</SelectItem>
+                      <SelectItem value="__default__">
+                        {themeContext === 'global' ? 'No background' : 'Theme default'}
+                      </SelectItem>
                       {images.length > 0 && (
                         <>
                           <GroupLabel>Images</GroupLabel>
@@ -507,16 +531,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               {(globalVideoBgUrl || activeItem?.videoBackgroundUrl) && (
                 <>
                   <Separator />
-                  <FieldGroup title="Active motion layers">
+                  <FieldGroup title="Active service backgrounds">
                     {globalVideoBgUrl && (
                       <LayerRow
                         label="Whole service"
-                        detail="Loops behind every slide"
+                        detail="Behind every slide"
                         onClear={onClearGlobalVideoBg}
                       />
                     )}
                     {activeItem?.videoBackgroundUrl && (
-                      <LayerRow label={activeItem.title} detail="Loops behind this item" onClear={onClearItemVideoBg} />
+                      <LayerRow label={activeItem.title} detail="Behind this item's slides" onClear={onClearItemVideoBg} />
                     )}
                   </FieldGroup>
                 </>

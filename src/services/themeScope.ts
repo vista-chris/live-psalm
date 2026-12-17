@@ -1,14 +1,18 @@
-import type { ItemType, SectionTag, Slide, Theme } from '../types/presentation';
+import type {
+  ItemType,
+  SectionTag,
+  Slide,
+  Theme,
+  ThemeScopeOverrides
+} from '../types/presentation';
 
 /**
  * Slide settings are independent per content kind.
  *
- * `global` is the theme every slide falls back to. `bible` and `songs` may each
- * carry a partial override on top of it, so customising scripture never
- * restyles the songs (and the other way round). Overrides live outside the
- * theme library: editing a section never creates a new theme preset, and the
- * custom settings survive a later theme change while unedited properties
- * follow the newly applied theme.
+ * `global` is a theme's own settings. Each theme may also carry independent
+ * partial `bible` and `songs` overrides. Switching themes therefore selects
+ * that theme's defaults for any scope that was not customised, while each
+ * theme's customisations remain separate.
  */
 export type ContentScope = 'global' | 'bible' | 'songs';
 
@@ -20,9 +24,11 @@ export const SECTION_DEFAULT_MAIN_SIZE: Record<'bible' | 'songs', number> = {
 
 export interface ThemeSelection {
   activeThemeId: string;
-  /** Partial slide-setting overrides for Bible slides (not a theme preset). */
+  /** Per-theme partial slide-setting overrides, keyed by the theme id. */
+  themeSlideOverrides?: Record<string, ThemeScopeOverrides>;
+  /** @deprecated Pre-1.2.1 global overrides; migrated by storage. */
   bibleOverrides?: Partial<Theme> | null;
-  /** Partial slide-setting overrides for song slides (not a theme preset). */
+  /** @deprecated Pre-1.2.1 global overrides; migrated by storage. */
   songOverrides?: Partial<Theme> | null;
 }
 
@@ -97,9 +103,9 @@ export function getThemeById(themes: Theme[], id?: string | null): Theme | null 
 }
 
 /**
- * The theme that drives a scope: the applied theme, with the section's custom
- * settings layered on top. The main-band size belongs to the section, so its
- * default (Bible 120 / songs 100) applies unless it has been edited.
+ * The theme that drives a scope: the applied theme, with that theme's own
+ * section settings layered on top. The main-band size belongs to the section,
+ * so its default (Bible 120 / songs 100) applies unless it has been edited.
  */
 export function resolveThemeForScope(
   themes: Theme[],
@@ -108,13 +114,17 @@ export function resolveThemeForScope(
 ): Theme {
   const base = getThemeById(themes, selection.activeThemeId) || themes[0] || FALLBACK_THEME;
   if (scope === 'global') return base;
-  const overrides = scope === 'bible' ? selection.bibleOverrides : selection.songOverrides;
+  const scoped = selection.themeSlideOverrides
+    ? selection.themeSlideOverrides[base.id]?.[scope] ?? null
+    : scope === 'bible'
+    ? selection.bibleOverrides ?? null
+    : selection.songOverrides ?? null;
   return {
     ...base,
-    ...overrides,
+    ...scoped,
     id: base.id,
     name: base.name,
-    fontSize: overrides?.fontSize ?? SECTION_DEFAULT_MAIN_SIZE[scope]
+    fontSize: scoped?.fontSize ?? SECTION_DEFAULT_MAIN_SIZE[scope]
   };
 }
 
@@ -130,6 +140,49 @@ export function resolveThemeForSlide(
 
 export function hasThemeOverrides(overrides?: Partial<Theme> | null): boolean {
   return Boolean(overrides && Object.keys(overrides).length > 0);
+}
+
+export type ThemeSlideOverrides = Record<string, ThemeScopeOverrides>;
+
+/**
+ * Apply a scoped slide-settings change to one theme only. An undefined value
+ * removes that override so the theme's own default becomes visible again.
+ */
+export function updateThemeScopeOverrides(
+  overrides: ThemeSlideOverrides,
+  themeId: string,
+  scope: 'bible' | 'songs',
+  updated: Partial<Theme>
+): ThemeSlideOverrides {
+  const themeEntry = overrides[themeId] || {};
+  const scoped: Partial<Theme> = { ...(themeEntry[scope] || {}) };
+  for (const key of Object.keys(updated) as (keyof Theme)[]) {
+    if (updated[key] === undefined) delete scoped[key];
+    else (scoped as Record<string, unknown>)[key] = updated[key];
+  }
+  const next = { ...overrides };
+  const nextTheme: ThemeScopeOverrides = { ...themeEntry };
+  if (hasThemeOverrides(scoped)) nextTheme[scope] = scoped;
+  else delete nextTheme[scope];
+  if (Object.keys(nextTheme).length > 0) next[themeId] = nextTheme;
+  else delete next[themeId];
+  return next;
+}
+
+/** Reset one theme's Bible or song settings without touching any other theme. */
+export function resetThemeScopeOverrides(
+  overrides: ThemeSlideOverrides,
+  themeId: string,
+  scope: 'bible' | 'songs'
+): ThemeSlideOverrides {
+  const themeEntry = overrides[themeId];
+  if (!themeEntry || !themeEntry[scope]) return overrides;
+  const nextTheme: ThemeScopeOverrides = { ...themeEntry };
+  delete nextTheme[scope];
+  const next = { ...overrides };
+  if (Object.keys(nextTheme).length > 0) next[themeId] = nextTheme;
+  else delete next[themeId];
+  return next;
 }
 
 /**

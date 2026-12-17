@@ -5,6 +5,23 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.2.1] - 2026-12-17
+
+### Fixed
+
+- Each theme now keeps its own Bible and song slide settings. Selecting another
+  theme uses that theme's background, opacity and typography defaults; reset
+  only resets the applied theme's current section.
+- Slide-settings image/video backgrounds now apply to the active theme scope,
+  with an explicit media kind so uploaded images no longer fail as videos.
+- Backgrounds/media-tab actions are service backgrounds only (every slide,
+  this item, or selected slide) and no longer edit themes or slide settings.
+  The selected-slide layer takes priority regardless of image/video kind.
+- Background opacity and main text colour now reach Program and Audience
+  rendering, including far mode; added the Italic main text setting.
+- Migrates old shared Bible background stamps and restores built-in theme
+  backgrounds overwritten by the old every-slide image action.
+
 ## [1.2.0] - 2026-12-17
 
 This is the first release after the broadcast, scenes, presentation and audio
@@ -64,6 +81,7 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.2.0]: https://github.com/vista-chris/live-psalm/compare/v1.1.0...v1.2.0
+[1.2.1]: https://github.com/vista-chris/live-psalm/compare/v1.2.0...v1.2.1
+[1.2.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.2.0
 [1.1.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.1.0
 [1.0.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.0.0

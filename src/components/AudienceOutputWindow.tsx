@@ -5,6 +5,7 @@ import { runViewTransition, supportsViewTransitions } from '../services/transiti
 import { StorageService } from '../services/storage';
 import { normaliseTickerTargets, tickerTargetsFromSettings } from '../services/tickerTargets';
 import { resolveThemeForSlide } from '../services/themeScope';
+import { resolveEffectiveBackground } from '../services/slideBackground';
 import { Flame, Megaphone, Bell } from 'lucide-react';
 import { SlideTextBands } from './SlideTextBands';
 import { useAutoFitFontSize } from '../utils/useAutoFitFontSize';
@@ -75,8 +76,7 @@ export const AudienceOutputWindow: React.FC = () => {
         saved.themes,
         {
           activeThemeId: saved.activeThemeId,
-          bibleOverrides: saved.bibleOverrides,
-          songOverrides: saved.songOverrides
+          themeSlideOverrides: saved.themeSlideOverrides
         },
         savedSlide
       );
@@ -148,9 +148,27 @@ export const AudienceOutputWindow: React.FC = () => {
       return null;
     }
   });
+  const [globalVideoBgType, setGlobalVideoBgType] = useState<'image' | 'video' | null>(() => {
+    try {
+      const stored = localStorage.getItem('live_psalms_global_video_bg_type_v1');
+      if (stored === 'image' || stored === 'video') return stored;
+      return localStorage.getItem('live_psalms_global_video_bg_v1') ? 'video' : null;
+    } catch (e) {
+      return null;
+    }
+  });
   const [itemVideoBgUrl, setItemVideoBgUrl] = useState<string | null>(() => {
     try {
       return localStorage.getItem('live_psalms_item_video_bg_v1') || null;
+    } catch (e) {
+      return null;
+    }
+  });
+  const [itemVideoBgType, setItemVideoBgType] = useState<'image' | 'video' | null>(() => {
+    try {
+      const stored = localStorage.getItem('live_psalms_item_video_bg_type_v1');
+      if (stored === 'image' || stored === 'video') return stored;
+      return localStorage.getItem('live_psalms_item_video_bg_v1') ? 'video' : null;
     } catch (e) {
       return null;
     }
@@ -180,7 +198,9 @@ export const AudienceOutputWindow: React.FC = () => {
     theme?: Theme;
     lowerThird?: { title?: string; subtitle?: string; content?: string } | null;
     globalVideoBgUrl?: string | null;
+    globalVideoBgType?: 'image' | 'video' | null;
     itemVideoBgUrl?: string | null;
+    itemVideoBgType?: 'image' | 'video' | null;
   }>({});
 
   const churchProfile = StorageService.getChurchProfile();
@@ -226,8 +246,14 @@ export const AudienceOutputWindow: React.FC = () => {
           if (pending.liveSlide !== undefined) applyLiveSlide(pending.liveSlide);
           if (pending.theme !== undefined) setTheme(pending.theme);
           if (pending.lowerThird !== undefined) setLowerThirdAnnouncement(pending.lowerThird);
-          if (pending.globalVideoBgUrl !== undefined) setGlobalVideoBgUrl(pending.globalVideoBgUrl);
-          if (pending.itemVideoBgUrl !== undefined) setItemVideoBgUrl(pending.itemVideoBgUrl);
+          if (pending.globalVideoBgUrl !== undefined) {
+            setGlobalVideoBgUrl(pending.globalVideoBgUrl);
+            setGlobalVideoBgType(pending.globalVideoBgType ?? null);
+          }
+          if (pending.itemVideoBgUrl !== undefined) {
+            setItemVideoBgUrl(pending.itemVideoBgUrl);
+            setItemVideoBgType(pending.itemVideoBgType ?? null);
+          }
           pendingStateRef.current = {};
         }
       }
@@ -300,18 +326,24 @@ export const AudienceOutputWindow: React.FC = () => {
       }
       if (payload.type === 'GLOBAL_VIDEO_BG_CHANGE') {
         const nextUrl = payload.globalVideoBgUrl !== undefined ? payload.globalVideoBgUrl : null;
+        const nextType = nextUrl ? payload.globalVideoBgType ?? null : null;
         if (isFrozenRef.current) {
           pendingStateRef.current.globalVideoBgUrl = nextUrl;
+          pendingStateRef.current.globalVideoBgType = nextType;
         } else {
           setGlobalVideoBgUrl(nextUrl);
+          setGlobalVideoBgType(nextType);
         }
       }
       if (payload.type === 'ITEM_VIDEO_BG_CHANGE') {
         const nextUrl = payload.itemVideoBgUrl !== undefined ? payload.itemVideoBgUrl : null;
+        const nextType = nextUrl ? payload.itemVideoBgType ?? null : null;
         if (isFrozenRef.current) {
           pendingStateRef.current.itemVideoBgUrl = nextUrl;
+          pendingStateRef.current.itemVideoBgType = nextType;
         } else {
           setItemVideoBgUrl(nextUrl);
+          setItemVideoBgType(nextType);
         }
       }
       if (payload.type === 'THEME_CHANGE' && payload.theme) {
@@ -357,8 +389,14 @@ export const AudienceOutputWindow: React.FC = () => {
         } catch (err) {}
       } else if (e.key === 'live_psalms_global_video_bg_v1') {
         setGlobalVideoBgUrl(e.newValue || null);
+        if (!e.newValue) setGlobalVideoBgType(null);
+      } else if (e.key === 'live_psalms_global_video_bg_type_v1') {
+        setGlobalVideoBgType(e.newValue === 'image' || e.newValue === 'video' ? e.newValue : null);
       } else if (e.key === 'live_psalms_item_video_bg_v1') {
         setItemVideoBgUrl(e.newValue || null);
+        if (!e.newValue) setItemVideoBgType(null);
+      } else if (e.key === 'live_psalms_item_video_bg_type_v1') {
+        setItemVideoBgType(e.newValue === 'image' || e.newValue === 'video' ? e.newValue : null);
       } else if (e.key === 'live_psalms_app_settings_v1') {
         try {
           const parsed = e.newValue ? JSON.parse(e.newValue) : null;
@@ -422,21 +460,18 @@ export const AudienceOutputWindow: React.FC = () => {
     }
   }, [liveSlide?.backgroundUrl, itemVideoBgUrl, globalVideoBgUrl]);
 
-  // Background priority:
-  //  1. Slide-specific video background (or explicit slide image when no item/global motion video BG is active)
-  //  2. Item-level video BG
-  //  3. Global video BG
-  //  4. Slide-specific image / Theme backgroundUrl
-  const slideBgUrl = liveSlide?.backgroundUrl ?? null;
-  const isSlideVideoBg = isVideoUrl(slideBgUrl, liveSlide?.backgroundType);
-  const isPureMediaSlide = !!(liveSlide && slideBgUrl && !liveSlide.content?.trim());
-  const isPureVideoSlide = !!(isPureMediaSlide && isSlideVideoBg);
-  const isPureImageSlide = !!(isPureMediaSlide && !isSlideVideoBg);
-  const activeMotionLoopUrl = isPureMediaSlide
-    ? (isSlideVideoBg ? slideBgUrl : null)
-    : (isSlideVideoBg ? slideBgUrl : (itemVideoBgUrl || globalVideoBgUrl || null));
-  const bgUrl = isPureMediaSlide ? slideBgUrl : (activeMotionLoopUrl || slideBgUrl || theme.backgroundUrl);
-  const isVideoBg = isPureMediaSlide ? isSlideVideoBg : (!!activeMotionLoopUrl || isVideoUrl(bgUrl));
+  // Selected slide > item layer > service-wide layer > theme/slide-settings.
+  const resolvedBackground = resolveEffectiveBackground({
+    slide: liveSlide,
+    theme,
+    item: itemVideoBgUrl ? { url: itemVideoBgUrl, type: itemVideoBgType } : null,
+    global: globalVideoBgUrl ? { url: globalVideoBgUrl, type: globalVideoBgType } : null
+  });
+  const bgUrl = resolvedBackground?.url ?? null;
+  const isVideoBg = resolvedBackground?.isVideo ?? false;
+  const isPureMediaSlide = resolvedBackground?.isPureMedia ?? false;
+  const isPureVideoSlide = isPureMediaSlide && isVideoBg;
+  const isPureImageSlide = isPureMediaSlide && !isVideoBg;
 
   // Compute font style for current slide content
   const isFarMode = audienceViewMode === 'far';
@@ -451,6 +486,7 @@ export const AudienceOutputWindow: React.FC = () => {
       liveSlide?.content,
       theme.fontSize,
       theme.fontWeight,
+      theme.italic,
       theme.projectorLayout,
       theme.lowerThirdStyle,
       theme.fontFamily,
@@ -463,7 +499,7 @@ export const AudienceOutputWindow: React.FC = () => {
   // The bands themselves are rendered by SlideTextBands in the same 1920x1080
   // design space the monitors use, so both screens agree.
   const contentPadding = isFarMode ? 'py-[0.5vh] px-[3vw]' : 'py-[0.5vh] px-[5vw]';
-  const effectiveScrimOpacity = isFarMode ? Math.max(theme.scrimOpacity, 0.88) : theme.scrimOpacity;
+  const effectiveScrimOpacity = theme.scrimOpacity;
 
   // Compute transition animation style
   const getTransitionClass = () => {
@@ -766,12 +802,13 @@ export const AudienceOutputWindow: React.FC = () => {
                       style={{
                         fontFamily: theme.fontFamily,
                         fontWeight: theme.fontWeight || (isFarMode ? '900' : '800'),
+                        fontStyle: theme.italic ? 'italic' : 'normal',
                         fontSize: bannerFittedPx
                           ? `${bannerFittedPx}px`
                           : isFarMode
                           ? 'clamp(1.5rem, 4.2vw, 4.8rem)'
                           : 'clamp(1rem, 3vw, 3.5rem)',
-                        color: isFarMode ? '#ffffff' : theme.textColor,
+                        color: theme.textColor,
                         textShadow: isFarMode
                           ? '0 6px 22px rgba(0,0,0,1), 0 2px 4px rgba(0,0,0,1)'
                           : undefined,

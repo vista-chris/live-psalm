@@ -241,7 +241,7 @@ export function renderBroadcastScene(
         // Only apply dark scrim when rendering text over a background (keep pure video/image media at 100% brightness)
         if (!isPureMedia) {
           const scrim = theme?.scrimOpacity ?? 0.55;
-          ctx.fillStyle = `rgba(0,0,0,${Math.max(0.35, scrim)})`;
+          ctx.fillStyle = `rgba(0,0,0,${scrim})`;
           ctx.fillRect(x, y, w, h);
         }
       } else if (src.bgColor) {

@@ -1965,8 +1965,8 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
                     </div>
                     <div className="inline-flex h-7 w-full items-center gap-0.5 rounded-md border border-border bg-background/60 p-0.5">
                       {[
-                        { id: 'global', label: 'Live layer' },
-                        { id: 'item', label: 'Current item' },
+                        { id: 'global', label: 'Every slide' },
+                        { id: 'item', label: 'This item' },
                         { id: 'slide', label: 'Selected slide' }
                       ].map(scope => (
                         <button
@@ -2007,20 +2007,12 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
                       const isVideo = item.type === 'video';
 
                       const applyBackground = () => {
-                        if (bgTargetScope === 'global') {
-                          if (isVideo && onSetGlobalVideoBackground) {
-                            onSetGlobalVideoBackground(item);
-                          } else if (onSetMediaAsBackground) {
-                            onSetMediaAsBackground(item);
-                          }
-                        } else if (bgTargetScope === 'item') {
-                          if (isVideo && onSetVideoBackgroundForItem) {
-                            onSetVideoBackgroundForItem(item);
-                          } else if (onSetMediaAsBackground) {
-                            onSetMediaAsBackground(item);
-                          }
-                        } else {
-                          if (onSetMediaAsBackground) onSetMediaAsBackground(item);
+                        if (bgTargetScope === 'global' && onSetGlobalVideoBackground) {
+                          onSetGlobalVideoBackground(item);
+                        } else if (bgTargetScope === 'item' && onSetVideoBackgroundForItem) {
+                          onSetVideoBackgroundForItem(item);
+                        } else if (onSetMediaAsBackground) {
+                          onSetMediaAsBackground(item);
                         }
                       };
 

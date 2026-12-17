@@ -50,6 +50,7 @@ import { SceneMultiview } from '../scene/SceneMultiview';
 import { getActiveScene, getPreviewScene, sceneLibrary, useSceneLibrary } from '../scene/store';
 import { setSceneCanvas } from '../services/sceneCanvas';
 import { PresentationLiveView } from '../presentation/PresentationSlideView';
+import { resolveEffectiveBackground } from '../services/slideBackground';
 
 const WORKSPACE_QUICK_BIBLE_VERSIONS = [
   { id: 'bible-eng-nkjv', abbr: 'NKJV' },
@@ -90,6 +91,7 @@ interface CenterWorkspaceProps {
   onClearPreviewMedia?: () => void;
   /** Global persistent video BG URL for preview (from App state) */
   globalVideoBgUrl?: string | null;
+  globalVideoBgType?: 'image' | 'video' | null;
   onSelectSlidePreview: (slide: Slide) => void;
   onSendSlideLive: (slide: Slide) => void;
   onJumpSection: (sectionLabel: SectionTag) => void;
@@ -199,8 +201,19 @@ export const SlideCanvas: React.FC<{
   audienceViewMode?: 'near' | 'far';
   dimmed?: boolean;
   itemVideoBgUrl?: string | null;
+  itemVideoBgType?: 'image' | 'video' | null;
   globalVideoBgUrl?: string | null;
-}> = ({ slide, theme, isLive, audienceViewMode = 'near', itemVideoBgUrl, globalVideoBgUrl }) => {
+  globalVideoBgType?: 'image' | 'video' | null;
+}> = ({
+  slide,
+  theme,
+  isLive,
+  audienceViewMode = 'near',
+  itemVideoBgUrl,
+  itemVideoBgType,
+  globalVideoBgUrl,
+  globalVideoBgType
+}) => {
   const isFarPreview = isLive && audienceViewMode === 'far';
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [liveTimecode, setLiveTimecode] = useState<{ current: number; duration: number } | null>(null);
@@ -209,31 +222,17 @@ export const SlideCanvas: React.FC<{
   const isBanner = layout === 'lower_third' || layout === 'top_banner';
   const isBoxed = layout === 'boxed_card';
 
-  const slideBgUrl = slide?.backgroundUrl ?? null;
-  // An explicit backgroundType wins. A blob: URL has no extension, so the
-  // heuristics below would otherwise treat an uploaded image as a video and
-  // render a <video> that cannot decode it (a black monitor).
-  const isSlideVideoBg =
-    slide?.backgroundType === 'video' ||
-    (slide?.backgroundType !== 'image' &&
-      !!(
-        slideBgUrl &&
-        (slideBgUrl.endsWith('.mp4') ||
-          slideBgUrl.endsWith('.webm') ||
-          slideBgUrl.endsWith('.mov') ||
-          slideBgUrl.endsWith('.mkv') ||
-          slideBgUrl.endsWith('.m4v') ||
-          slideBgUrl.startsWith('data:video') ||
-          slideBgUrl.startsWith('blob:'))
-      ));
-  const isPureMediaSlide = !!(slide && slideBgUrl && !slide.content?.trim());
-  const isPureForegroundVideo = !!(isPureMediaSlide && isSlideVideoBg);
-  const isPureImageSlide = !!(isPureMediaSlide && !isSlideVideoBg);
-  const activeMotionLoopUrl = isPureMediaSlide
-    ? (isSlideVideoBg ? slideBgUrl : null)
-    : (isSlideVideoBg ? slideBgUrl : (itemVideoBgUrl || globalVideoBgUrl || null));
-  const bgUrl = isPureMediaSlide ? slideBgUrl : (activeMotionLoopUrl || slideBgUrl || theme.backgroundUrl);
-  const isVideo = isPureMediaSlide ? isSlideVideoBg : !!activeMotionLoopUrl;
+  const resolvedBackground = resolveEffectiveBackground({
+    slide,
+    theme,
+    item: itemVideoBgUrl ? { url: itemVideoBgUrl, type: itemVideoBgType } : null,
+    global: globalVideoBgUrl ? { url: globalVideoBgUrl, type: globalVideoBgType } : null
+  });
+  const bgUrl = resolvedBackground?.url ?? null;
+  const isVideo = resolvedBackground?.isVideo ?? false;
+  const isPureMediaSlide = resolvedBackground?.isPureMedia ?? false;
+  const isPureForegroundVideo = isPureMediaSlide && isVideo;
+  const isPureImageSlide = isPureMediaSlide && !isVideo;
 
   // Sync Program Monitor foreground video with MediaPlayerBar transport commands
   useEffect(() => {
@@ -329,8 +328,6 @@ export const SlideCanvas: React.FC<{
         if (isFullFrameCam && (isBanner || isBoxed || !slide)) return null;
         const scrimAlpha = isFullFrameCam
           ? Math.min(theme.scrimOpacity ?? 0.45, 0.2)
-          : isFarPreview
-          ? Math.max(theme.scrimOpacity ?? 0.45, 0.88)
           : (theme.scrimOpacity ?? 0.45);
         return (
           <div
@@ -390,13 +387,26 @@ const BroadcastMonitor: React.FC<{
   theme: Theme;
   audienceViewMode?: 'near' | 'far';
   itemVideoBgUrl?: string | null;
+  itemVideoBgType?: 'image' | 'video' | null;
   globalVideoBgUrl?: string | null;
+  globalVideoBgType?: 'image' | 'video' | null;
   activeAlert?: AudienceAlert | null;
   lowerThird?: { title?: string; content?: string; speed?: string } | null;
   countdownSeconds?: number;
   mediaList?: MediaAsset[];
   onOpenStreamSettings?: () => void;
-}> = React.memo(({ liveSlide, theme, activeAlert, lowerThird, mediaList = [], onOpenStreamSettings }) => {
+}> = React.memo(({
+  liveSlide,
+  theme,
+  itemVideoBgUrl,
+  itemVideoBgType,
+  globalVideoBgUrl,
+  globalVideoBgType,
+  activeAlert,
+  lowerThird,
+  mediaList = [],
+  onOpenStreamSettings
+}) => {
   const [audio] = useAudioSettings();
   const status = useStreamStatus();
   const library = useSceneLibrary();
@@ -470,6 +480,10 @@ const BroadcastMonitor: React.FC<{
             enableAudio
             sceneRole="broadcast"
             mediaList={mediaList}
+            itemVideoBgUrl={itemVideoBgUrl}
+            itemVideoBgType={itemVideoBgType}
+            globalVideoBgUrl={globalVideoBgUrl}
+            globalVideoBgType={globalVideoBgType}
             onCanvasReady={handleCanvasReady}
             outputWidth={broadcastResolution.width}
             outputHeight={broadcastResolution.height}
@@ -541,6 +555,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
   onPresentPreviewMedia,
   onClearPreviewMedia,
   globalVideoBgUrl,
+  globalVideoBgType,
   onSelectSlidePreview,
   onSendSlideLive,
   onJumpSection,
@@ -957,6 +972,10 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
                   theme={previewTheme}
                   sceneRole="preview-scene"
                   mediaList={mediaList}
+                  itemVideoBgUrl={activeItem?.videoBackgroundUrl}
+                  itemVideoBgType={activeItem?.videoBackgroundType}
+                  globalVideoBgUrl={globalVideoBgUrl}
+                  globalVideoBgType={globalVideoBgType}
                   className="absolute inset-0"
                 />
               ) : (
@@ -999,7 +1018,9 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
                 isLive={false}
                 dimmed={true}
                 itemVideoBgUrl={activeItem?.videoBackgroundUrl}
+                itemVideoBgType={activeItem?.videoBackgroundType}
                 globalVideoBgUrl={globalVideoBgUrl}
+                globalVideoBgType={globalVideoBgType}
               />
             ) : (
               <div className="absolute inset-0 flex items-center justify-center">
@@ -1113,6 +1134,10 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
                 slide={liveSlide}
                 theme={liveTheme}
                 mediaList={mediaList}
+                itemVideoBgUrl={activeItem?.videoBackgroundUrl}
+                itemVideoBgType={activeItem?.videoBackgroundType}
+                globalVideoBgUrl={globalVideoBgUrl}
+                globalVideoBgType={globalVideoBgType}
                 className="absolute inset-0"
               />
             ) : liveSlide ? (
@@ -1124,7 +1149,9 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
                 audienceViewMode={audienceViewMode}
                 dimmed={false}
                 itemVideoBgUrl={activeItem?.videoBackgroundUrl}
+                itemVideoBgType={activeItem?.videoBackgroundType}
                 globalVideoBgUrl={globalVideoBgUrl}
+                globalVideoBgType={globalVideoBgType}
               />
             ) : (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-1">
@@ -1230,7 +1257,9 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
           theme={liveTheme}
           audienceViewMode={audienceViewMode}
           itemVideoBgUrl={activeItem?.videoBackgroundUrl}
+          itemVideoBgType={activeItem?.videoBackgroundType}
           globalVideoBgUrl={globalVideoBgUrl}
+          globalVideoBgType={globalVideoBgType}
           activeAlert={activeAlert}
           lowerThird={showBroadcastTicker ? activeLowerThirdText : null}
           countdownSeconds={countdownSeconds}

@@ -1,4 +1,4 @@
-import { Song, Theme, MediaAsset, PlaylistItem, Slide, BiblePassage, AnnouncementItem, ChurchProfile, AppSettings, SavedData } from '../types/presentation';
+import { Song, Theme, MediaAsset, PlaylistItem, Slide, BiblePassage, AnnouncementItem, ChurchProfile, AppSettings, SavedData, ThemeScopeOverrides, QuickPinnedItem } from '../types/presentation';
 import { ImporterService } from './importer';
 import { hasThemeOverrides, themeOverrides } from './themeScope';
 import { getCanonicalBookName, getLocalizedBookName } from '../lib/bibleLanguages';
@@ -949,17 +949,39 @@ export class StorageService {
             parsed.themes.find((theme: Theme) => theme.id === parsed.activeThemeId) ||
             parsed.themes[0] ||
             DEFAULT_THEMES[0];
+          const themeSlideOverrides: Record<string, ThemeScopeOverrides> =
+            parsed.themeSlideOverrides && typeof parsed.themeSlideOverrides === 'object'
+              ? { ...parsed.themeSlideOverrides }
+              : {};
+          const captureScopedOverride = (
+            themeId: string,
+            scope: 'bible' | 'songs',
+            overrides: Partial<Theme>
+          ) => {
+            if (!hasThemeOverrides(overrides)) return;
+            const current = themeSlideOverrides[themeId] || {};
+            if (current[scope] && hasThemeOverrides(current[scope])) return;
+            themeSlideOverrides[themeId] = { ...current, [scope]: overrides };
+          };
           const captureOverrides = (
             copy: Theme | null | undefined,
             scope: 'bible' | 'songs'
           ) => {
             if (!copy) return;
-            if (scope === 'bible' ? parsed.bibleOverrides : parsed.songOverrides) return;
             const overrides = themeOverrides(copy, baseTheme);
-            if (!hasThemeOverrides(overrides)) return;
-            if (scope === 'bible') parsed.bibleOverrides = overrides;
-            else parsed.songOverrides = overrides;
+            // Old generated section presets belonged to the then-applied
+            // theme. Attach them to that theme before removing the presets.
+            captureScopedOverride(baseTheme.id, scope, overrides);
           };
+          // Pre-1.2.1 stored one global Bible/song override shared by every
+          // theme. The applied theme inherits it; other themes now use their
+          // own defaults unless they have their own settings.
+          if (parsed.bibleOverrides) {
+            captureScopedOverride(baseTheme.id, 'bible', { ...parsed.bibleOverrides });
+          }
+          if (parsed.songOverrides) {
+            captureScopedOverride(baseTheme.id, 'songs', { ...parsed.songOverrides });
+          }
           captureOverrides(legacy.bibleTheme || legacyTheme(legacy.activeBibleThemeId), 'bible');
           captureOverrides(legacy.songTheme || legacyTheme(legacy.activeSongThemeId), 'songs');
           delete legacy.activeBibleThemeId;
@@ -970,12 +992,103 @@ export class StorageService {
             (theme: Theme) =>
               !/^theme-(bible|songs)-/.test(theme.id) || theme.id === parsed.activeThemeId
           );
+          const validThemeIds = new Set(parsed.themes.map((theme: Theme) => theme.id));
+          for (const themeId of Object.keys(themeSlideOverrides)) {
+            if (!validThemeIds.has(themeId)) delete themeSlideOverrides[themeId];
+          }
+          parsed.themeSlideOverrides = themeSlideOverrides;
+          delete parsed.bibleOverrides;
+          delete parsed.songOverrides;
         } else {
           parsed.themes = DEFAULT_THEMES;
           parsed.activeThemeId = DEFAULT_THEMES[0].id;
-          parsed.bibleOverrides = null;
-          parsed.songOverrides = null;
+          parsed.themeSlideOverrides = {};
         }
+        // One-time cleanup of the old background model. Scripture slides were
+        // stamped with the shared Bible background (defaulting to Unsplash),
+        // and the old every-slide image action overwrote every theme's
+        // background. Both bypassed per-theme slide settings. Retire that
+        // state once; theme defaults and the new scoped service layers take
+        // over from here, without touching later user choices.
+        try {
+          if (localStorage.getItem('live_psalms_visual_scope_v5') !== '1') {
+            const legacyBibleBackground = this.getBibleBackground();
+            const isLegacyBibleStamped = (slide: Slide) =>
+              slide.sectionLabel === 'Scripture' &&
+              ((!!legacyBibleBackground.backgroundUrl &&
+                slide.backgroundUrl === legacyBibleBackground.backgroundUrl) ||
+                (!!legacyBibleBackground.backgroundAssetId &&
+                  slide.backgroundAssetId === legacyBibleBackground.backgroundAssetId));
+            if (Array.isArray(parsed.playlist)) {
+              parsed.playlist = parsed.playlist.map((item: PlaylistItem) => ({
+                ...item,
+                slides: Array.isArray(item.slides)
+                  ? item.slides.map((slide: Slide) =>
+                      isLegacyBibleStamped(slide)
+                        ? {
+                            ...slide,
+                            backgroundUrl: undefined,
+                            backgroundType: undefined,
+                            backgroundAssetId: undefined
+                          }
+                        : slide
+                    )
+                  : item.slides
+              }));
+            }
+            const sharedAssetCounts = new Map<string, number>();
+            for (const theme of parsed.themes) {
+              if (!theme.backgroundAssetId) continue;
+              sharedAssetCounts.set(
+                theme.backgroundAssetId,
+                (sharedAssetCounts.get(theme.backgroundAssetId) || 0) + 1
+              );
+            }
+            parsed.themes = parsed.themes.map((theme: Theme) => {
+              if (!theme.backgroundAssetId || (sharedAssetCounts.get(theme.backgroundAssetId) || 0) < 2) {
+                return theme;
+              }
+              const fallback = DEFAULT_THEMES.find(defaultTheme => defaultTheme.id === theme.id);
+              if (!fallback) return theme;
+              return {
+                ...theme,
+                backgroundUrl: fallback.backgroundUrl,
+                backgroundType: fallback.backgroundType,
+                backgroundAssetId: fallback.backgroundAssetId
+              };
+            });
+            try {
+              const rawQuickPins = localStorage.getItem('live_psalms_quick_pins_v1');
+              if (rawQuickPins) {
+                const quickPins = JSON.parse(rawQuickPins) as QuickPinnedItem[];
+                if (Array.isArray(quickPins)) {
+                  localStorage.setItem(
+                    'live_psalms_quick_pins_v1',
+                    JSON.stringify(
+                      quickPins.map(pin => ({
+                        ...pin,
+                        slides: Array.isArray(pin.slides)
+                          ? pin.slides.map(slide =>
+                              isLegacyBibleStamped(slide)
+                                ? {
+                                    ...slide,
+                                    backgroundUrl: undefined,
+                                    backgroundType: undefined,
+                                    backgroundAssetId: undefined
+                                  }
+                                : slide
+                            )
+                          : pin.slides
+                      }))
+                    )
+                  );
+                }
+              }
+            } catch (e) {}
+            localStorage.removeItem('live_psalms_bible_bg_v1');
+            localStorage.setItem('live_psalms_visual_scope_v5', '1');
+          }
+        } catch (e) {}
         return parsed;
       }
     } catch (e) {
@@ -1000,8 +1113,7 @@ export class StorageService {
     themes?: Theme[];
     media?: MediaAsset[];
     activeThemeId?: string;
-    bibleOverrides?: Partial<Theme> | null;
-    songOverrides?: Partial<Theme> | null;
+    themeSlideOverrides?: Record<string, ThemeScopeOverrides>;
   }) {
     try {
       const existing = this.getSavedData();
@@ -2031,4 +2143,3 @@ export class StorageService {
     } catch (e) {}
   }
 }
-

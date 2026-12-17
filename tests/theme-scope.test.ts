@@ -4,10 +4,12 @@ import {
   FALLBACK_THEME,
   SECTION_DEFAULT_MAIN_SIZE,
   hasThemeOverrides,
+  resetThemeScopeOverrides,
   resolveThemeForScope,
   resolveThemeForSlide,
   scopeForSlide,
-  themeOverrides
+  themeOverrides,
+  updateThemeScopeOverrides
 } from '../src/services/themeScope';
 import {
   DEFAULT_TICKER_TARGETS,
@@ -92,8 +94,12 @@ describe('slide-settings scopes', () => {
 describe('theme selection', () => {
   const selection = {
     activeThemeId: 'global-theme',
-    bibleOverrides: { fontFamily: 'Cinzel' },
-    songOverrides: { fontFamily: 'Montserrat' }
+    themeSlideOverrides: {
+      'global-theme': {
+        bible: { fontFamily: 'Cinzel' },
+        songs: { fontFamily: 'Montserrat' }
+      }
+    }
   };
 
   it('layers each section custom settings over the applied theme', () => {
@@ -115,34 +121,109 @@ describe('theme selection', () => {
     expect(
       resolveThemeForScope(
         themes,
-        { activeThemeId: 'global-theme', bibleOverrides: { fontSize: 96 } },
+        {
+          activeThemeId: 'global-theme',
+          themeSlideOverrides: { 'global-theme': { bible: { fontSize: 96 } } }
+        },
         'bible'
       ).fontSize
     ).toBe(96);
     expect(
       resolveThemeForScope(
         themes,
-        { activeThemeId: 'global-theme', songOverrides: { fontSize: 90 } },
+        {
+          activeThemeId: 'global-theme',
+          themeSlideOverrides: { 'global-theme': { songs: { fontSize: 90 } } }
+        },
         'songs'
       ).fontSize
     ).toBe(90);
   });
 
-  it('retains custom settings when the applied theme changes', () => {
-    const custom = {
+  it('does not leak one theme\'s slide settings into another theme', () => {
+    const customSettings = {
       activeThemeId: 'global-theme',
-      songOverrides: { fontFamily: 'Montserrat', textColor: '#ff0000' }
+      themeSlideOverrides: {
+        'global-theme': {
+          songs: { fontFamily: 'Montserrat', textColor: '#ff0000', scrimOpacity: 0.1 }
+        }
+      }
     };
-    const after = resolveThemeForScope(
-      themes,
-      { ...custom, activeThemeId: 'classic-theme' },
-      'songs'
-    );
-    expect(after.fontFamily).toBe('Montserrat');
-    expect(after.textColor).toBe('#ff0000');
-    // Everything that was not customised follows the newly applied theme.
+    const after = resolveThemeForScope(themes, { ...customSettings, activeThemeId: 'classic-theme' }, 'songs');
+    // The newly selected theme supplies its own defaults, not the previous
+    // theme's custom font, colour or opacity.
+    expect(after.fontFamily).toBe(classicTheme.fontFamily);
+    expect(after.textColor).toBe(classicTheme.textColor);
+    expect(after.scrimOpacity).toBe(classicTheme.scrimOpacity);
+    // Its base fields still come from the selected theme.
     expect(after.fontWeight).toBe(classicTheme.fontWeight);
     expect(after.accentColor).toBe(classicTheme.accentColor);
+  });
+
+  it('gives every theme its own independent Bible and song settings', () => {
+    const both = {
+      activeThemeId: 'global-theme',
+      themeSlideOverrides: {
+        'global-theme': {
+          bible: { fontFamily: 'Cinzel', italic: true },
+          songs: { fontFamily: 'Montserrat' }
+        },
+        'classic-theme': {
+          bible: { textColor: '#00ff00', scrimOpacity: 0.15 }
+        }
+      }
+    };
+    expect(resolveThemeForScope(themes, both, 'bible')).toMatchObject({
+      id: 'global-theme',
+      fontFamily: 'Cinzel',
+      italic: true
+    });
+    expect(resolveThemeForScope(themes, { ...both, activeThemeId: 'classic-theme' }, 'bible')).toMatchObject({
+      id: 'classic-theme',
+      fontFamily: 'Inter',
+      textColor: '#00ff00',
+      scrimOpacity: 0.15
+    });
+    expect(resolveThemeForScope(themes, { ...both, activeThemeId: 'classic-theme' }, 'bible').italic).toBeUndefined();
+    // Classic has no song override, so it uses its own defaults instead of the
+    // global theme's songs customisation.
+    expect(resolveThemeForScope(themes, { ...both, activeThemeId: 'classic-theme' }, 'songs')).toMatchObject({
+      id: 'classic-theme',
+      fontFamily: 'Inter',
+      fontSize: SECTION_DEFAULT_MAIN_SIZE.songs
+    });
+  });
+
+  it('applies theme background, opacity, colour and italics only when set for that theme/scope', () => {
+    const withVisuals = {
+      activeThemeId: 'global-theme',
+      themeSlideOverrides: {
+        'global-theme': {
+          bible: {
+            backgroundUrl: 'blob:bible-image',
+            backgroundType: 'image' as const,
+            scrimOpacity: 0.12,
+            textColor: '#f0c040',
+            italic: true
+          }
+        }
+      }
+    };
+    expect(resolveThemeForScope(themes, withVisuals, 'bible')).toMatchObject({
+      backgroundUrl: 'blob:bible-image',
+      backgroundType: 'image',
+      scrimOpacity: 0.12,
+      textColor: '#f0c040',
+      italic: true
+    });
+    // Songs still get the selected theme's untouched defaults.
+    expect(resolveThemeForScope(themes, withVisuals, 'songs')).toMatchObject({
+      scrimOpacity: 0.45,
+      textColor: '#ffffff'
+    });
+    const songTheme = resolveThemeForScope(themes, withVisuals, 'songs');
+    expect(songTheme.backgroundUrl).toBeUndefined();
+    expect(songTheme.italic).toBeUndefined();
   });
 
   it('renders scripture and songs with their custom settings', () => {
@@ -166,6 +247,56 @@ describe('theme selection', () => {
     const shared = { activeThemeId: 'global-theme' };
     expect(resolveThemeForScope(themes, shared, 'bible').fontFamily).toBe('Inter');
     expect(resolveThemeForScope(themes, shared, 'songs').fontFamily).toBe('Inter');
+  });
+
+  it('supports the single-theme maps saved by the pre-1.2.1 migration', () => {
+    const legacy = {
+      activeThemeId: 'global-theme',
+      bibleOverrides: { textColor: '#123456' }
+    };
+    expect(resolveThemeForScope(themes, legacy, 'bible').textColor).toBe('#123456');
+    expect(resolveThemeForScope(themes, { activeThemeId: 'classic-theme' }, 'bible').textColor).toBe(
+      '#ffffff'
+    );
+  });
+
+  it('updates only the selected theme and lets undefined remove an override', () => {
+    let overrides = updateThemeScopeOverrides({}, 'global-theme', 'bible', {
+      textColor: '#f0c040',
+      italic: true
+    });
+    overrides = updateThemeScopeOverrides(overrides, 'classic-theme', 'bible', {
+      scrimOpacity: 0.2
+    });
+    expect(overrides['global-theme'].bible).toEqual({ textColor: '#f0c040', italic: true });
+    expect(overrides['classic-theme'].bible).toEqual({ scrimOpacity: 0.2 });
+    // Removing the colour returns that property to the theme default without
+    // dropping the other override or the other theme's settings.
+    overrides = updateThemeScopeOverrides(overrides, 'global-theme', 'bible', {
+      textColor: undefined
+    });
+    expect(overrides['global-theme'].bible).toEqual({ italic: true });
+    expect(overrides['classic-theme'].bible).toEqual({ scrimOpacity: 0.2 });
+  });
+
+  it('resets only the applied theme scope and leaves other themes untouched', () => {
+    const overrides = {
+      'global-theme': {
+        bible: { textColor: '#ff0000' },
+        songs: { fontFamily: 'Montserrat' }
+      },
+      'classic-theme': {
+        bible: { scrimOpacity: 0.2 }
+      }
+    };
+    const afterBibleReset = resetThemeScopeOverrides(overrides, 'global-theme', 'bible');
+    expect(afterBibleReset['global-theme'].bible).toBeUndefined();
+    expect(afterBibleReset['global-theme'].songs).toEqual({ fontFamily: 'Montserrat' });
+    expect(afterBibleReset['classic-theme']).toEqual({ bible: { scrimOpacity: 0.2 } });
+
+    const afterSongReset = resetThemeScopeOverrides(afterBibleReset, 'global-theme', 'songs');
+    expect(afterSongReset['global-theme']).toBeUndefined();
+    expect(afterSongReset['classic-theme']).toEqual({ bible: { scrimOpacity: 0.2 } });
   });
 
   it('extracts only the changed settings for a section override', () => {

@@ -86,6 +86,10 @@ export interface PlaylistItem {
   metadata?: Record<string, any>;
   /** Video URL that loops silently behind ALL slides of this item (item-level BG) */
   videoBackgroundUrl?: string;
+  /** Whether the item-level service background is a still image or motion loop. */
+  videoBackgroundType?: 'image' | 'video';
+  /** MediaVault asset backing the item-level background (survives a restart). */
+  videoBackgroundAssetId?: string;
   /** Original reference this item was created from (kept across translation). */
   sourceRef?: string;
   /** ProPresenter auto-advance slide loop interval in seconds (0 or undefined = disabled) */
@@ -209,8 +213,12 @@ export interface Theme {
   audienceCameraMirror?: boolean;
   accentColor: string;
   backgroundUrl?: string;
+  /** Explicit media kind for theme backgrounds (blob URLs have no extension). */
+  backgroundType?: 'image' | 'video';
   /** MediaVault asset id backing `backgroundUrl` (survives a restart). */
   backgroundAssetId?: string;
+  /** Italicise the main lyric/Scripture band. */
+  italic?: boolean;
   textTransform?: 'none' | 'uppercase' | 'capitalize';
   letterSpacing?: string;
   /** Legacy single-block anchor; the three bands now drive vertical layout. */
@@ -295,6 +303,12 @@ export interface ServicePackage {
   media: MediaAsset[];
 }
 
+/** Per-theme partial slide settings for the Bible and song scopes. */
+export interface ThemeScopeOverrides {
+  bible?: Partial<Theme> | null;
+  songs?: Partial<Theme> | null;
+}
+
 /** Persisted operator library. Per-scope theme overrides are optional. */
 export interface SavedData {
   playlist: PlaylistItem[];
@@ -302,12 +316,11 @@ export interface SavedData {
   themes: Theme[];
   media: MediaAsset[];
   activeThemeId: string;
-  /**
-   * Partial slide-setting overrides for Bible/song slides. They live outside
-   * the theme library, so editing a section never creates a theme preset, and
-   * they survive applying a different theme.
-   */
+  /** Per-theme slide-setting overrides, keyed by the theme id. */
+  themeSlideOverrides?: Record<string, ThemeScopeOverrides>;
+  /** @deprecated Pre-1.2.1 global overrides, migrated into themeSlideOverrides. */
   bibleOverrides?: Partial<Theme> | null;
+  /** @deprecated Pre-1.2.1 global overrides, migrated into themeSlideOverrides. */
   songOverrides?: Partial<Theme> | null;
 }
 
@@ -371,4 +384,3 @@ export interface LedWallDisplayState {
   activeTheme?: Theme;
   motionBackgroundUrl?: string;
 }
-

@@ -64,8 +64,12 @@ export interface BroadcastPayload {
   lowerThirdText?: { title?: string; subtitle?: string; content?: string } | null;
   /** Global looping video BG URL — null to clear */
   globalVideoBgUrl?: string | null;
+  /** Kind of the global service background. */
+  globalVideoBgType?: 'image' | 'video' | null;
   /** Item-scoped looping video BG URL — null to clear */
   itemVideoBgUrl?: string | null;
+  /** Kind of the item-scoped service background. */
+  itemVideoBgType?: 'image' | 'video' | null;
   // Media command payloads
   mediaCmd?: {
     url?: string;          // for MEDIA_CMD_PLAY

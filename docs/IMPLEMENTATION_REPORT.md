@@ -604,6 +604,8 @@ broadcast, scene, presentation, diagnostics and audio work. The existing
 1.0.0), so it is left as historical rather than rewritten. The next semantic
 minor release is **1.2.0**.
 
+The theme/background corrections in 3.20 are released as the **1.2.1** patch.
+
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
 `scripts/version.cjs` exposes `show`, `tag`, `check` and `check-tag`;
@@ -613,6 +615,27 @@ tag against the package version, and uploads assets for that tag. The local
 `release:all` upload uses the same computed tag through
 `scripts/release-upload.cjs`, removing the last hard-coded `v1.1.0`.
 `tests/versioning.test.ts` covers the metadata check and tag validation.
+
+### 3.20 Theme-scoped slide settings and service backgrounds
+
+- Slide settings for Bible and songs are now stored per theme
+  (`themeSlideOverrides[themeId].bible/songs`). Selecting a theme uses that
+  theme's own defaults and its own overrides; it no longer inherits a global
+  Bible/song override. Reset removes only the current theme's section entry.
+  Saved pre-1.2.1 overrides migrate onto the then-applied theme.
+- The Inspector background picker edits the theme/override (with an explicit
+  image/video kind) instead of only the selected slide. Theme backgrounds
+  therefore apply to all slides of that scope and survive restarts.
+- Backgrounds/media actions are service layers, independent of themes:
+  every-slide, this-item and selected-slide. `resolveEffectiveBackground`
+  uses selected slide > item > every-slide > theme, for both images and
+  videos; an image is no longer hidden by a broad video layer.
+- A one-time migration retires the old shared Bible background stamp and
+  restores built-in theme backgrounds that the old every-slide image action
+  had overwritten.
+- `scrimOpacity`, `textColor` and the new `italic` text setting are honoured
+  by Program and Audience rendering, including far mode. Program/Audience no
+  longer clamp low opacity values or force white main text in far mode.
 
 ---
 
@@ -624,7 +647,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (32 files) | `npx vitest run` | **271 passed** (includes 14 scene-audio cases, 4 confidence-monitor cases, 5 Bible-presentation cases and 3 versioning cases) |
+| Unit (34 files) | `npx vitest run` | **286 passed** (includes theme-scope, background-resolution and saved-data migration regression cases) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |

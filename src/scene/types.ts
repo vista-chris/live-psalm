@@ -48,6 +48,8 @@ export interface TextElement extends BaseElement {
   fontFamily: string;
   fontSize: number;
   fontWeight: string;
+  /** Italicise the text (used by live-slide theme settings). */
+  italic?: boolean;
   color: string;
   align: 'left' | 'center' | 'right';
   /** Where the text block sits inside its frame; absent means centred. */

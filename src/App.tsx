@@ -12,15 +12,18 @@ import {
   QuickPinnedItem,
   ChurchProfile,
   ProjectorLayout,
-  TickerTarget
+  TickerTarget,
+  ThemeScopeOverrides
 } from './types/presentation';
 import { DEFAULT_THEMES, StorageService } from './services/storage';
 import { BroadcastService } from './services/broadcast';
 import {
   hasThemeOverrides,
+  resetThemeScopeOverrides,
   resolveThemeForScope,
   resolveThemeForSlide,
-  scopeForSlide
+  scopeForSlide,
+  updateThemeScopeOverrides
 } from './services/themeScope';
 import type { ContentScope, ThemeSelection } from './services/themeScope';
 import {
@@ -111,15 +114,12 @@ export const App: React.FC = () => {
   const [themes, setThemes] = useState<Theme[]>(savedData.themes);
   const [media, setMedia] = useState<MediaAsset[]>(savedData.media);
   const [activeThemeId, setActiveThemeId] = useState<string>(savedData.activeThemeId);
-  // Independent slide settings for Bible and songs: partial overrides on the
-  // applied theme. They are kept out of the theme library and survive theme
-  // changes, so custom settings are never lost.
-  const [bibleOverrides, setBibleOverrides] = useState<Partial<Theme> | null>(
-    savedData.bibleOverrides ?? null
-  );
-  const [songOverrides, setSongOverrides] = useState<Partial<Theme> | null>(
-    savedData.songOverrides ?? null
-  );
+  // Independent slide settings for Bible and songs, keyed by theme id. Each
+  // theme keeps its own partial overrides; selecting another theme shows that
+  // theme's defaults and own customisations instead of inheriting these.
+  const [themeSlideOverrides, setThemeSlideOverrides] = useState<
+    Record<string, ThemeScopeOverrides>
+  >(savedData.themeSlideOverrides ?? {});
   /** Which section the slide-settings sheet is currently editing (null = follow the selected slide). */
   const [inspectorScope, setInspectorScope] = useState<ContentScope | null>(null);
   const [tickerTargets, setTickerTargets] = useState<TickerTarget[]>(() =>
@@ -317,17 +317,22 @@ export const App: React.FC = () => {
       return null;
     }
   });
+  /** Type of the global service background; images and videos share the layer. */
+  const [globalVideoBgType, setGlobalVideoBgType] = useState<'image' | 'video' | null>(() => {
+    try {
+      const stored = localStorage.getItem('live_psalms_global_video_bg_type_v1');
+      if (stored === 'image' || stored === 'video') return stored;
+      // Before typed layers existed the global layer was video-only.
+      return localStorage.getItem('live_psalms_global_video_bg_v1') ? 'video' : null;
+    } catch {
+      return null;
+    }
+  });
   /** Item-level video BG: loops behind all slides of the currently active item only */
   const [itemVideoBgUrl, setItemVideoBgUrl] = useState<string | null>(null);
+  const [itemVideoBgType, setItemVideoBgType] = useState<'image' | 'video' | null>(null);
   /** Active fullscreen video being controlled by MediaPlayerBar */
   const [activeVideoMedia, setActiveVideoMedia] = useState<MediaAsset | null>(null);
-  /** Shared background applied across all Bible scripture slides */
-  const [bibleBackground, setBibleBackground] = useState<{
-    backgroundUrl?: string;
-    backgroundType?: Slide['backgroundType'];
-    backgroundAssetId?: string;
-  }>(() => StorageService.getBibleBackground());
-
   // Sync media logo item name & URL whenever the user updates Church Profile in Settings
   useEffect(() => {
     const handleProfileUpdated = (evt?: any) => {
@@ -429,29 +434,57 @@ export const App: React.FC = () => {
         setThemes(prev =>
           prev.map(theme => {
             const nextUrl = resolveUrl(theme.backgroundUrl, theme.backgroundAssetId);
-            if (nextUrl === theme.backgroundUrl) return theme;
+            const asset = theme.backgroundAssetId
+              ? freshById.get(theme.backgroundAssetId)
+              : undefined;
+            const nextType = nextUrl
+              ? asset
+                ? asset.type === 'video'
+                  ? ('video' as const)
+                  : ('image' as const)
+                : theme.backgroundType
+              : undefined;
+            if (nextUrl === theme.backgroundUrl && nextType === theme.backgroundType) return theme;
             if (!nextUrl && theme.backgroundUrl?.startsWith('blob:')) {
+              const fallback = DEFAULT_THEMES.find(t => t.id === theme.id);
               return {
                 ...theme,
-                backgroundUrl: themeFallback(theme.id),
+                backgroundUrl: fallback?.backgroundUrl || themeFallback(theme.id),
+                backgroundType: fallback?.backgroundType,
                 backgroundAssetId: undefined
               };
             }
             return {
               ...theme,
               backgroundUrl: nextUrl,
+              backgroundType: nextType,
               backgroundAssetId: nextUrl ? theme.backgroundAssetId : undefined
             };
           })
         );
 
         setPlaylist(prev =>
-          prev.map(item => ({
-            ...item,
-            mediaUrl: resolveUrl(item.mediaUrl),
-            videoBackgroundUrl: resolveUrl(item.videoBackgroundUrl),
-            slides: item.slides.map(resolveSlide)
-          }))
+          prev.map(item => {
+            const nextItemBgUrl = resolveUrl(item.videoBackgroundUrl, item.videoBackgroundAssetId);
+            const itemBgAsset = item.videoBackgroundAssetId
+              ? freshById.get(item.videoBackgroundAssetId)
+              : undefined;
+            const nextItemBgType = nextItemBgUrl
+              ? itemBgAsset
+                ? itemBgAsset.type === 'video'
+                  ? ('video' as const)
+                  : ('image' as const)
+                : item.videoBackgroundType || 'video'
+              : undefined;
+            return {
+              ...item,
+              mediaUrl: resolveUrl(item.mediaUrl),
+              videoBackgroundUrl: nextItemBgUrl,
+              videoBackgroundType: nextItemBgType,
+              videoBackgroundAssetId: nextItemBgUrl ? item.videoBackgroundAssetId : undefined,
+              slides: item.slides.map(resolveSlide)
+            };
+          })
         );
         setQuickPinnedItems(prev =>
           prev.map(pin => ({ ...pin, slides: pin.slides.map(resolveSlide) }))
@@ -461,111 +494,32 @@ export const App: React.FC = () => {
         setItemVideoBgUrl(prev => resolveUrl(prev) || null);
 
         const resolvedGlobalVideo = resolveUrl(globalVideoBgUrl, globalVideoBgAssetId) || null;
+        const globalAsset = globalVideoBgAssetId
+          ? freshById.get(globalVideoBgAssetId)
+          : undefined;
         setGlobalVideoBgUrl(resolvedGlobalVideo);
+        setGlobalVideoBgType(
+          resolvedGlobalVideo
+            ? globalAsset
+              ? globalAsset.type === 'video'
+                ? 'video'
+                : 'image'
+              : globalVideoBgType || 'video'
+            : null
+        );
         if (!resolvedGlobalVideo) setGlobalVideoBgAssetId(null);
 
-        setBibleBackground(prev => {
-          const nextUrl = resolveUrl(prev.backgroundUrl, prev.backgroundAssetId);
-          const stale = !!prev.backgroundUrl?.startsWith('blob:') && !nextUrl;
-          const next = {
-            backgroundUrl: nextUrl || (stale ? DEFAULT_THEMES[0]?.backgroundUrl : prev.backgroundUrl),
-            backgroundType: nextUrl
-              ? prev.backgroundType
-              : stale
-                ? ('image' as const)
-                : prev.backgroundType,
-            backgroundAssetId: nextUrl ? prev.backgroundAssetId : undefined
-          };
-          StorageService.saveBibleBackground(next);
-          return next;
-        });
       })
       .catch(() => {});
     // Run once on launch; later media imports create live blob URLs on purpose.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Helper to apply current Bible background to any Bible slides
-  const applyBibleBgToSlides = (slides: Slide[], bg = bibleBackground): Slide[] => {
-    return slides.map(s =>
-      s.sectionLabel === 'Scripture'
-        ? {
-            ...s,
-            backgroundUrl: bg.backgroundUrl,
-            backgroundType: bg.backgroundType,
-            backgroundAssetId: bg.backgroundAssetId
-          }
-        : s
-    );
-  };
-
-  // Update background across ALL Bible slides in playlist, quickPinnedItems, previewSlide, and liveSlide
-  const propagateBibleBackground = (bg: {
-    backgroundUrl?: string;
-    backgroundType?: Slide['backgroundType'];
-    backgroundAssetId?: string;
-  }) => {
-    setBibleBackground(bg);
-    StorageService.saveBibleBackground(bg);
-
-    setPlaylist(prev =>
-      prev.map(item => {
-        const isBibleItem = item.type === 'bible' || item.slides.some(s => s.sectionLabel === 'Scripture');
-        if (!isBibleItem) return item;
-        return {
-          ...item,
-          slides: item.slides.map(s =>
-            item.type === 'bible' || s.sectionLabel === 'Scripture'
-              ? {
-                  ...s,
-                  backgroundUrl: bg.backgroundUrl,
-                  backgroundType: bg.backgroundType,
-                  backgroundAssetId: bg.backgroundAssetId
-                }
-              : s
-          )
-        };
-      })
-    );
-
-    setQuickPinnedItems(prev =>
-      prev.map(pin =>
-        pin.type === 'bible'
-          ? {
-              ...pin,
-              slides: pin.slides.map(s => ({
-                ...s,
-                backgroundUrl: bg.backgroundUrl,
-                backgroundType: bg.backgroundType,
-                backgroundAssetId: bg.backgroundAssetId
-              }))
-            }
-          : pin
-      )
-    );
-
-    setPreviewSlide(prev =>
-      prev && (prev.sectionLabel === 'Scripture' || activeItem?.type === 'bible')
-        ? {
-            ...prev,
-            backgroundUrl: bg.backgroundUrl,
-            backgroundType: bg.backgroundType,
-            backgroundAssetId: bg.backgroundAssetId
-          }
-        : prev
-    );
-
-    setLiveSlide(prev =>
-      prev && prev.sectionLabel === 'Scripture'
-        ? {
-            ...prev,
-            backgroundUrl: bg.backgroundUrl,
-            backgroundType: bg.backgroundType,
-            backgroundAssetId: bg.backgroundAssetId
-          }
-        : prev
-    );
-  };
+  // Legacy Bible backgrounds used to be stamped onto every Scripture slide.
+  // That bypassed per-theme slide settings and service-background scopes; the
+  // identity helper keeps existing call sites harmless while those styling
+  // choices now live on the theme override or the scoped service layer.
+  const applyBibleBgToSlides = (slides: Slide[]): Slide[] => slides;
 
   // Modal Dialog States
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -622,8 +576,8 @@ export const App: React.FC = () => {
   const liveItem = playlist.find(item => item.id === liveItemId) || null;
 
   const themeSelection = React.useMemo<ThemeSelection>(
-    () => ({ activeThemeId, bibleOverrides, songOverrides }),
-    [activeThemeId, bibleOverrides, songOverrides]
+    () => ({ activeThemeId, themeSlideOverrides }),
+    [activeThemeId, themeSlideOverrides]
   );
 
   /**
@@ -655,7 +609,7 @@ export const App: React.FC = () => {
   );
 
   const sectionOverrides =
-    editingScope === 'bible' ? bibleOverrides : editingScope === 'songs' ? songOverrides : null;
+    editingScope === 'global' ? null : themeSlideOverrides[activeThemeId]?.[editingScope] ?? null;
   const activeThemeIsScoped = editingScope !== 'global' && hasThemeOverrides(sectionOverrides);
 
   /** Operator-uploaded fonts, kept in IndexedDB and registered as @font-face */
@@ -676,29 +630,30 @@ export const App: React.FC = () => {
   /**
    * Edit the slide settings for the active scope. Bible and song edits are
    * stored as partial overrides on the applied theme, so they stay out of the
-   * theme library, never restyle the other section, and survive theme changes.
+   * theme library, never restyle another section or another theme, and
+   * undefined values remove an override so the theme's default returns.
    */
   const handleUpdateTheme = (updated: Partial<Theme>) => {
     if (editingScope === 'global') {
       setThemes(prev => prev.map(t => (t.id === activeTheme.id ? { ...t, ...updated } : t)));
       return;
     }
-    if (editingScope === 'bible') {
-      setBibleOverrides(prev => ({ ...(prev || {}), ...updated }));
-    } else {
-      setSongOverrides(prev => ({ ...(prev || {}), ...updated }));
-    }
+    const themeId = activeTheme.id;
+    const scope = editingScope;
+    setThemeSlideOverrides(prev => updateThemeScopeOverrides(prev, themeId, scope, updated));
   };
 
-  /** Drop a section's custom settings and follow the applied theme again. */
+  /** Reset only the applied theme's settings for this section. */
   const handleResetSectionTheme = () => {
-    if (editingScope === 'bible') setBibleOverrides(null);
-    else if (editingScope === 'songs') setSongOverrides(null);
+    if (editingScope === 'global') return;
+    const themeId = activeThemeId;
+    const scope = editingScope;
+    setThemeSlideOverrides(prev => resetThemeScopeOverrides(prev, themeId, scope));
   };
 
   /**
-   * Themes are global presets. Applying one changes the base look for the
-   * whole service while each section's custom slide settings are retained.
+   * Themes are global presets. Applying one selects that theme's defaults and
+   * its own Bible/song slide settings; customisations on other themes remain.
    */
   const handleSelectTheme = (themeId: string) => {
     setActiveThemeId(themeId);
@@ -789,14 +744,13 @@ export const App: React.FC = () => {
         themes,
         media,
         activeThemeId,
-        bibleOverrides,
-        songOverrides
+        themeSlideOverrides
       });
       setIsSaved(true);
     }, 500);
 
     return () => clearTimeout(handler);
-  }, [playlist, songs, themes, media, activeThemeId, bibleOverrides, songOverrides]);
+  }, [playlist, songs, themes, media, activeThemeId, themeSlideOverrides]);
 
   // Window Status Check Interval & Broadcast Sync
   useEffect(() => {
@@ -813,6 +767,9 @@ export const App: React.FC = () => {
   useEffect(() => {
     const targetItem = playlist.find(i => i.id === (liveItemId || activeItemId));
     setItemVideoBgUrl(targetItem?.videoBackgroundUrl || null);
+    setItemVideoBgType(
+      targetItem?.videoBackgroundUrl ? targetItem.videoBackgroundType || 'video' : null
+    );
   }, [liveItemId, activeItemId, playlist]);
 
   //Sync activeVideoMedia when liveSlide changes
@@ -955,27 +912,36 @@ export const App: React.FC = () => {
       } else {
         localStorage.removeItem('live_psalms_global_video_bg_asset_v1');
       }
+      if (globalVideoBgType && globalVideoBgUrl) {
+        localStorage.setItem('live_psalms_global_video_bg_type_v1', globalVideoBgType);
+      } else {
+        localStorage.removeItem('live_psalms_global_video_bg_type_v1');
+      }
     } catch (e) {}
     BroadcastService.postMessage({
       type: 'GLOBAL_VIDEO_BG_CHANGE',
-      globalVideoBgUrl
+      globalVideoBgUrl,
+      globalVideoBgType
     });
-  }, [globalVideoBgUrl, globalVideoBgAssetId]);
+  }, [globalVideoBgUrl, globalVideoBgAssetId, globalVideoBgType]);
 
   // Broadcast item-level video BG changes to all output windows
   useEffect(() => {
     try {
       if (itemVideoBgUrl) {
         localStorage.setItem('live_psalms_item_video_bg_v1', itemVideoBgUrl);
+        localStorage.setItem('live_psalms_item_video_bg_type_v1', itemVideoBgType || 'video');
       } else {
         localStorage.removeItem('live_psalms_item_video_bg_v1');
+        localStorage.removeItem('live_psalms_item_video_bg_type_v1');
       }
     } catch (e) {}
     BroadcastService.postMessage({
       type: 'ITEM_VIDEO_BG_CHANGE',
-      itemVideoBgUrl
+      itemVideoBgUrl,
+      itemVideoBgType
     });
-  }, [itemVideoBgUrl]);
+  }, [itemVideoBgUrl, itemVideoBgType]);
 
   useEffect(() => {
     BroadcastService.postMessage({
@@ -1048,8 +1014,16 @@ export const App: React.FC = () => {
         BroadcastService.postMessage({ type: 'THEME_CHANGE', theme: liveTheme });
         BroadcastService.postMessage({ type: 'TRANSITION_CHANGE', transition });
         BroadcastService.postMessage({ type: 'EMERGENCY_STATE_CHANGE', emergency });
-        BroadcastService.postMessage({ type: 'GLOBAL_VIDEO_BG_CHANGE', globalVideoBgUrl });
-        BroadcastService.postMessage({ type: 'ITEM_VIDEO_BG_CHANGE', itemVideoBgUrl });
+        BroadcastService.postMessage({
+          type: 'GLOBAL_VIDEO_BG_CHANGE',
+          globalVideoBgUrl,
+          globalVideoBgType
+        });
+        BroadcastService.postMessage({
+          type: 'ITEM_VIDEO_BG_CHANGE',
+          itemVideoBgUrl,
+          itemVideoBgType
+        });
         BroadcastService.postMessage({ type: 'LIVE_SLIDE_CHANGE', liveSlide });
         BroadcastService.postMessage({ type: 'LOWER_THIRD_TRIGGER', lowerThirdText: activeLowerThirdText });
         BroadcastService.postMessage({ type: 'APP_SETTINGS_UPDATE', appSettings: StorageService.getSettings() });
@@ -1094,7 +1068,9 @@ export const App: React.FC = () => {
     transition,
     emergency,
     globalVideoBgUrl,
+    globalVideoBgType,
     itemVideoBgUrl,
+    itemVideoBgType,
     liveSlide,
     activeLowerThirdText,
     countdownSeconds,
@@ -2619,173 +2595,94 @@ export const App: React.FC = () => {
     setLiveItemId(newItem.id);
   };
 
-  /** Workflow 2 — Set image/video as looping background on the currently active slide (or all Bible slides if viewing a Bible verse) */
-  const handleSetMediaAsBackground = (mediaAsset: MediaAsset, specificSlide?: Slide) => {
-    // Save to catalog
-    setMedia(prev => (prev.find(m => m.id === mediaAsset.id) ? prev : [mediaAsset, ...prev]));
-    // A background change should show the slide again, not the media preview.
-    setPreviewMediaAsset(null);
+  const withoutServiceSlideBackground = (slide: Slide): Slide => {
+    // A textless media slide uses backgroundUrl as its content, not as a
+    // decorative service background. Never remove that foreground media.
+    if (slide.backgroundUrl && !slide.content?.trim()) return slide;
+    return {
+      ...slide,
+      backgroundUrl: undefined,
+      backgroundType: undefined,
+      backgroundAssetId: undefined
+    };
+  };
 
+  /** Apply a backgrounds/media item to ONLY the selected slide's service layer. */
+  const handleSetMediaAsBackground = (mediaAsset: MediaAsset, specificSlide?: Slide) => {
+    setMedia(prev => (prev.find(m => m.id === mediaAsset.id) ? prev : [mediaAsset, ...prev]));
+    setPreviewMediaAsset(null);
     const isVideo = mediaAsset.type === 'video';
-    const bgUpdate = {
+    const bgUpdate: Partial<Slide> = {
       backgroundUrl: mediaAsset.url,
       backgroundAssetId: mediaAsset.id,
-      backgroundType: (isVideo ? 'video' : 'image') as 'video' | 'image'
+      backgroundType: isVideo ? 'video' : 'image'
     };
-
     const targetSlide = specificSlide || previewSlide;
-
-    if (targetSlide?.sectionLabel === 'Scripture' || activeItem?.type === 'bible') {
-      propagateBibleBackground(bgUpdate);
-      return;
+    if (!targetSlide) return;
+    const apply = (s: Slide) => (s.id === targetSlide.id ? { ...s, ...bgUpdate } : s);
+    setPlaylist(prev => prev.map(item => ({ ...item, slides: item.slides.map(apply) })));
+    setQuickPinnedItems(prev => prev.map(pin => ({ ...pin, slides: pin.slides.map(apply) })));
+    if (previewSlide?.id === targetSlide.id) {
+      setPreviewSlide(prev => (prev ? { ...prev, ...bgUpdate } : prev));
     }
-
-    if (activeItemId && activeItem && targetSlide) {
-      setPlaylist(prev =>
-        prev.map(item =>
-          item.id === activeItemId
-            ? { ...item, slides: item.slides.map(s => (s.id === targetSlide.id ? { ...s, ...bgUpdate } : s)) }
-            : item
-        )
-      );
-      if (previewSlide?.id === targetSlide.id) {
-        setPreviewSlide(prev => (prev ? { ...prev, ...bgUpdate } : prev));
-      }
-      if (liveSlide?.id === targetSlide.id) {
-        setLiveSlide(prev => (prev ? { ...prev, ...bgUpdate } : prev));
-      }
+    if (liveSlide?.id === targetSlide.id) {
+      setLiveSlide(prev => (prev ? { ...prev, ...bgUpdate } : prev));
     }
   };
 
-  /**
-   * Workflow 3 — Set video or image as background behind ALL slides of the active item.
-   */
+  /** Apply an image or video as the item-level service background. */
   const handleSetVideoBackgroundForItem = (mediaAsset: MediaAsset) => {
     setMedia(prev => (prev.find(m => m.id === mediaAsset.id) ? prev : [mediaAsset, ...prev]));
     setPreviewMediaAsset(null);
-    if (activeItem?.type === 'bible') {
-      propagateBibleBackground({
-        backgroundUrl: mediaAsset.url,
-        backgroundAssetId: mediaAsset.id,
-        backgroundType: mediaAsset.type === 'video' ? 'video' : 'image'
-      });
-    }
     if (!activeItemId) return;
-    if (mediaAsset.type === 'video') {
-      setPlaylist(prev =>
-        prev.map(item =>
-          item.id === activeItemId
-            ? { ...item, videoBackgroundUrl: mediaAsset.url }
-            : item
-        )
-      );
-      if (activeItemId === liveItemId || liveItemId === null) {
-        setItemVideoBgUrl(mediaAsset.url);
-      }
-    } else {
-      // For still image across an entire item, apply to all slides of that item
-      setPlaylist(prev =>
-        prev.map(item =>
-          item.id === activeItemId
-            ? {
-                ...item,
-                videoBackgroundUrl: undefined,
-                slides: item.slides.map(s => ({
-                  ...s,
-                  backgroundUrl: mediaAsset.url,
-                  backgroundAssetId: mediaAsset.id,
-                  backgroundType: 'image' as const
-                }))
-              }
-            : item
-        )
-      );
-      setPreviewSlide(prev =>
-        prev
+    const itemSlideIds = new Set(activeItem?.slides.map(slide => slide.id) || []);
+    setPlaylist(prev =>
+      prev.map(item =>
+        item.id === activeItemId
           ? {
-              ...prev,
-              backgroundUrl: mediaAsset.url,
-              backgroundAssetId: mediaAsset.id,
-              backgroundType: 'image'
+              ...item,
+              videoBackgroundUrl: mediaAsset.url,
+              videoBackgroundType: mediaAsset.type === 'video' ? ('video' as const) : ('image' as const),
+              videoBackgroundAssetId: mediaAsset.id,
+              // Narrower slide layers would hide the newly applied item layer.
+              slides: item.slides.map(withoutServiceSlideBackground)
             }
-          : prev
-      );
-      setLiveSlide(prev =>
-        prev
-          ? {
-              ...prev,
-              backgroundUrl: mediaAsset.url,
-              backgroundAssetId: mediaAsset.id,
-              backgroundType: 'image'
-            }
-          : prev
-      );
-    }
+          : item
+      )
+    );
+    setPreviewSlide(prev =>
+      prev && itemSlideIds.has(prev.id) ? withoutServiceSlideBackground(prev) : prev
+    );
+    setLiveSlide(prev =>
+      prev && itemSlideIds.has(prev.id) ? withoutServiceSlideBackground(prev) : prev
+    );
   };
 
-  /** Workflow 4 — Set a video or still image as the persistent global background behind the entire service */
+  /** Apply an image or video as the every-slide service background (never a theme edit). */
   const handleSetGlobalVideoBackground = (mediaAsset: MediaAsset) => {
     setMedia(prev => (prev.find(m => m.id === mediaAsset.id) ? prev : [mediaAsset, ...prev]));
     setPreviewMediaAsset(null);
-    if (mediaAsset.type === 'video') {
-      setGlobalVideoBgUrl(mediaAsset.url);
-      setGlobalVideoBgAssetId(mediaAsset.id);
-    } else {
-      setGlobalVideoBgUrl(null);
-      setGlobalVideoBgAssetId(null);
-      setItemVideoBgUrl(null);
-      // "Every slide" spans every theme now that Bible and songs can be
-      // styled independently.
-      setThemes(prev =>
-        prev.map(t => ({
-          ...t,
-          backgroundUrl: mediaAsset.url,
-          backgroundAssetId: mediaAsset.id
-        }))
-      );
-      // "Every slide" must beat per-slide and per-item overrides.
-      setPlaylist(prev =>
-        prev.map(item => ({
-          ...item,
-          videoBackgroundUrl: undefined,
-          slides: item.slides.map(slide =>
-            slide.backgroundUrl || slide.backgroundType
-              ? {
-                  ...slide,
-                  backgroundUrl: undefined,
-                  backgroundType: undefined,
-                  backgroundAssetId: undefined
-                }
-              : slide
-          )
-        }))
-      );
-    }
-    // Clear slide-specific background override on active preview/live slide if user explicitly applies Global BG
-    if (previewSlide?.backgroundUrl) {
-      setPreviewSlide(prev =>
-        prev
-          ? {
-              ...prev,
-              backgroundUrl: undefined,
-              backgroundType: undefined,
-              backgroundAssetId: undefined
-            }
-          : prev
-      );
-    }
-    if (liveSlide?.backgroundUrl && liveSlide.content) {
-      setLiveSlide(prev =>
-        prev
-          ? {
-              ...prev,
-              backgroundUrl: undefined,
-              backgroundType: undefined,
-              backgroundAssetId: undefined
-            }
-          : prev
-      );
-    }
+    setGlobalVideoBgUrl(mediaAsset.url);
+    setGlobalVideoBgAssetId(mediaAsset.id);
+    setGlobalVideoBgType(mediaAsset.type === 'video' ? 'video' : 'image');
+    setItemVideoBgUrl(null);
+    setItemVideoBgType(null);
+    // "Every slide" overrides narrower service layers, but leaves theme and
+    // per-theme slide-settings backgrounds untouched underneath.
+    setPlaylist(prev =>
+      prev.map(item => ({
+        ...item,
+        videoBackgroundUrl: undefined,
+        videoBackgroundType: undefined,
+        videoBackgroundAssetId: undefined,
+        slides: item.slides.map(withoutServiceSlideBackground)
+      }))
+    );
+    setQuickPinnedItems(prev =>
+      prev.map(pin => ({ ...pin, slides: pin.slides.map(withoutServiceSlideBackground) }))
+    );
+    setPreviewSlide(prev => (prev ? withoutServiceSlideBackground(prev) : prev));
+    setLiveSlide(prev => (prev ? withoutServiceSlideBackground(prev) : prev));
   };
 
   /** Unified ProPresenter background application helper (used by Quick BG Drawer & Drag-and-Drop) */
@@ -2807,7 +2704,9 @@ export const App: React.FC = () => {
   const handleClearAllBackgrounds = () => {
     setGlobalVideoBgUrl(null);
     setGlobalVideoBgAssetId(null);
+    setGlobalVideoBgType(null);
     setItemVideoBgUrl(null);
+    setItemVideoBgType(null);
     if (activeItemId) {
       setPlaylist(prev =>
         prev.map(item =>
@@ -2815,42 +2714,42 @@ export const App: React.FC = () => {
             ? {
                 ...item,
                 videoBackgroundUrl: undefined,
-                slides: item.slides.map(s => ({
-                  ...s,
-                  backgroundUrl: undefined,
-                  backgroundType: undefined,
-                  backgroundAssetId: undefined
-                }))
+                videoBackgroundType: undefined,
+                videoBackgroundAssetId: undefined,
+                slides: item.slides.map(withoutServiceSlideBackground)
               }
             : item
         )
       );
     }
-    setPreviewSlide(prev =>
-      prev
-        ? { ...prev, backgroundUrl: undefined, backgroundType: undefined, backgroundAssetId: undefined }
-        : prev
-    );
-    setLiveSlide(prev =>
-      prev && prev.content
-        ? { ...prev, backgroundUrl: undefined, backgroundType: undefined, backgroundAssetId: undefined }
-        : prev
-    );
+    setPreviewSlide(prev => (prev ? withoutServiceSlideBackground(prev) : prev));
+    setLiveSlide(prev => (prev ? withoutServiceSlideBackground(prev) : prev));
   };
 
   /** Clear the global video background */
   const handleClearGlobalVideoBackground = () => {
     setGlobalVideoBgUrl(null);
     setGlobalVideoBgAssetId(null);
+    setGlobalVideoBgType(null);
   };
 
   /** Clear the video background for the active item */
   const handleClearItemVideoBackground = () => {
     if (!activeItemId) return;
     setPlaylist(prev =>
-      prev.map(item => (item.id === activeItemId ? { ...item, videoBackgroundUrl: undefined } : item))
+      prev.map(item =>
+        item.id === activeItemId
+          ? {
+              ...item,
+              videoBackgroundUrl: undefined,
+              videoBackgroundType: undefined,
+              videoBackgroundAssetId: undefined
+            }
+          : item
+      )
     );
     setItemVideoBgUrl(null);
+    setItemVideoBgType(null);
   };
 
   // Package Export & Import
@@ -3048,6 +2947,7 @@ export const App: React.FC = () => {
           onSwitchBibleTranslation={handleSwitchActiveBibleTranslation}
           mediaList={media}
           globalVideoBgUrl={globalVideoBgUrl}
+          globalVideoBgType={globalVideoBgType}
           onEditActivePresentation={openPresentationEditor}
           onSelectSlidePreview={(slide) => {
             setPreviewSlide(slide);
@@ -3151,21 +3051,6 @@ export const App: React.FC = () => {
           activeItem={activeItem}
           onUpdateSlide={(updated) => {
             if (!previewSlide || !activeItem) return;
-            const isBibleSlide = previewSlide.sectionLabel === 'Scripture' || activeItem.type === 'bible';
-            const isBgChange =
-              'backgroundUrl' in updated ||
-              'backgroundType' in updated ||
-              'backgroundAssetId' in updated;
-
-            if (isBibleSlide && isBgChange) {
-              propagateBibleBackground({
-                backgroundUrl: updated.backgroundUrl,
-                backgroundType: updated.backgroundType,
-                backgroundAssetId: updated.backgroundAssetId
-              });
-              return;
-            }
-
             const updatedSlides = activeItem.slides.map(s => s.id === previewSlide.id ? { ...s, ...updated } : s);
             setPlaylist(prev => prev.map(i => i.id === activeItem.id ? { ...i, slides: updatedSlides } : i));
             setPreviewSlide(prev => prev ? { ...prev, ...updated } : null);
@@ -3182,6 +3067,7 @@ export const App: React.FC = () => {
             }
           }}
           globalVideoBgUrl={globalVideoBgUrl}
+          globalVideoBgType={globalVideoBgType}
           onClearGlobalVideoBg={handleClearGlobalVideoBackground}
           onClearItemVideoBg={handleClearItemVideoBackground}
         />

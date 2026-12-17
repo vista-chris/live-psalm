@@ -80,7 +80,7 @@ export const SlideTextBands: React.FC<{
   const fittedPx = useAutoFitFontSize(
     mainContainerRef,
     mainTextRef,
-    [slide?.content, slide?.title, theme.fontFamily, theme.fontSize, farMode, frame.width],
+    [slide?.content, slide?.title, theme.fontFamily, theme.fontSize, theme.italic, farMode, frame.width],
     { minPx: 16, maxPx: mainZonePx, startPx: mainZonePx }
   );
 
@@ -177,7 +177,8 @@ export const SlideTextBands: React.FC<{
                   lineHeight: sizing.lineHeight,
                   textAlign: theme.align,
                   fontWeight: theme.fontWeight || (farMode ? 900 : 800),
-                  color: farMode ? '#ffffff' : theme.textColor,
+                  fontStyle: theme.italic ? 'italic' : 'normal',
+                  color: theme.textColor,
                   letterSpacing: farMode
                     ? theme.letterSpacing && theme.letterSpacing !== 'normal'
                       ? theme.letterSpacing
