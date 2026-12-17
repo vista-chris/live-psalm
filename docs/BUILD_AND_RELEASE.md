@@ -117,17 +117,23 @@ allow-listed preload.
 
 ## 5. Release process
 
-1. **Version** — `package.json` `version` is the single source of truth. The
-   workflow reads it and creates/updates tag `v<version>`. Do not hard-code a
-   tag in the workflow (the previous workflow pinned `v1.1.0` while
-   `package.json` said `1.0.0`).
-2. **Checks** — the `test` job runs typecheck, vitest, OBS protocol tests and
-   the native regression suite. Both build jobs `needs: test`.
+1. **Version** — `package.json` `version` is the single source of truth,
+   mirrored in `VERSION`, the root of `package-lock.json` and the top section
+   of `CHANGELOG.md`. `npm run version:check` verifies all four.
+   Bump with `npm version X.Y.Z --no-git-tag-version` (or edit both files),
+   update `VERSION`/`CHANGELOG.md`, then commit, tag `vX.Y.Z`, and push the
+   branch and tag. `node scripts/version.cjs check-tag <tag>` rejects a tag
+   that does not match the package version.
+2. **Checks** — branch pushes run the `test` job: typecheck, vitest, OBS
+   protocol tests, native regression and native soak. The two packaging jobs
+   run only for `v*` tags (or manual `workflow_dispatch`) and `needs: test`.
 3. **Artifacts** — electron-builder writes to `dist_electron/`:
    `LivePsalms-Setup.exe`, `LivePsalms-Windows-Portable.exe`,
    `LivePsalms-Ubuntu-amd64.deb`.
-4. **Publish** — `softprops/action-gh-release` updates the release for the
-   current version. Upload the `.deb` and both `.exe` files together.
+4. **Publish** — a pushed `v*` tag builds and uploads the `.deb` and both
+   `.exe` files to the release for the current version. Local `npm run
+   release:all` now reads the same version for its upload tag
+   (`scripts/release-upload.cjs`); it no longer hard-codes a tag.
 5. **Release notes** — list only what the platform matrix above supports.
 
 Reproducibility: the build is *not* byte-for-byte reproducible (electron-

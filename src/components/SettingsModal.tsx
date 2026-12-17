@@ -69,6 +69,20 @@ const SHORTCUTS = [
   { keys: 'Esc', description: 'Clear the text overlay' }
 ];
 
+/**
+ * Only this leaf subscribes to live audio levels. Keeping the subscription out
+ * of SettingsModal stops its ~30 Hz meter updates from reconciling the whole
+ * settings tree, and also stops the subscription when the IO tab is closed.
+ */
+const LiveAudioInputLevel: React.FC = React.memo(function LiveAudioInputLevel() {
+  const audioLevels = useAudioLevels();
+  return (
+    <Field label="Input level" hint={audioLevels.error}>
+      <AudioMeterRow levels={audioLevels} />
+    </Field>
+  );
+});
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
@@ -99,7 +113,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [backupNotice, setBackupNotice] = useState<string>('');
   const [profileNotice, setProfileNotice] = useState<string>('');
   const [audio, updateAudio] = useAudioSettings();
-  const audioLevels = useAudioLevels();
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
   const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
   const sceneState = useSceneLibrary();
@@ -1127,9 +1140,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         />
                       </div>
 
-                      <Field label="Input level" hint={audioLevels.error}>
-                        <AudioMeterRow levels={audioLevels} />
-                      </Field>
+                      <LiveAudioInputLevel />
 
                       <Field
                         label="Sync offset"

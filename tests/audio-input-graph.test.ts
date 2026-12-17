@@ -332,6 +332,61 @@ describe('AudioInputGraph', () => {
     expect(sceneTrack.readyState).toBe('live');
   });
 
+  it('keeps a shared scene track alive when a new stream wrapper is applied', async () => {
+    const sceneTrack = makeTrack();
+    const { graph, context } = setupGraph({
+      source: 'scene',
+      sceneStream: makeStream(sceneTrack)
+    });
+    await graph.start();
+
+    // Calling setOptions with another MediaStream around the same destination
+    // track is what the live volume/edit path does. It must reconnect without
+    // stopping the track owned by the scene mixer.
+    graph.setOptions({ sceneStream: makeStream(sceneTrack) });
+    await vi.waitFor(() => {
+      expect(context.sourceStreams).toHaveLength(2);
+      expect(graph.status.active).toBe(true);
+    });
+
+    expect(sceneTrack.stop).not.toHaveBeenCalled();
+    expect(sceneTrack.readyState).toBe('live');
+    expect(graph.status.error).toBeUndefined();
+    await graph.dispose();
+    expect(sceneTrack.stop).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the microphone and returns to scene audio without stopping the scene track', async () => {
+    const sceneTrack = makeTrack();
+    const microphone = makeTrack();
+    const { graph, getUserMedia, context } = setupGraph(
+      { source: 'scene', sceneStream: makeStream(sceneTrack) },
+      { streams: [makeStream(microphone)] }
+    );
+    await graph.start();
+    expect(getUserMedia).not.toHaveBeenCalled();
+
+    graph.setOptions({ source: 'device', sceneStream: null, deviceId: 'default' });
+    await vi.waitFor(() => {
+      expect(getUserMedia).toHaveBeenCalledTimes(1);
+      expect(graph.status.source).toBe('device');
+      expect(graph.status.active).toBe(true);
+    });
+    expect(sceneTrack.stop).not.toHaveBeenCalled();
+    expect(sceneTrack.readyState).toBe('live');
+
+    graph.setOptions({ source: 'scene', sceneStream: makeStream(sceneTrack) });
+    await vi.waitFor(() => {
+      expect(graph.status.source).toBe('scene');
+      expect(graph.status.active).toBe(true);
+    });
+
+    expect(microphone.stop).toHaveBeenCalled();
+    expect(sceneTrack.stop).not.toHaveBeenCalled();
+    expect(context.sourceStreams).toHaveLength(3);
+    await graph.dispose();
+  });
+
   it('stops the microphone and closes the context on dispose', async () => {
     const track = makeTrack();
     const { graph, context, unsubscribe } = setupGraph(

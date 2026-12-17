@@ -37,6 +37,7 @@ import {
 import { EmptyState, ListHeader } from './ui/primitives';
 import { usePresentationLibrary, presentationLibrary } from '../presentation/store';
 import { PresentationSlideView } from '../presentation/PresentationSlideView';
+import { createPresentationFromBibleSlides } from '../presentation/biblePresentation';
 import { TICKER_TARGET_OPTIONS } from '../services/tickerTargets';
 import type { TickerTarget } from '../types/presentation';
 
@@ -887,6 +888,79 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
     return false;
   };
 
+  /**
+   * Creates a new Presentation Editor document from the passage currently
+   * selected in the Bible browser. A chapter becomes one slide per verse; a
+   * selected verse becomes one slide. The created document opens in the normal
+   * presentation editor and is saved to the presentation library.
+   */
+  const handleCreatePresentationFromBible = async (
+    book: string,
+    chapter: number,
+    startVerse: number,
+    endVerse: number
+  ): Promise<boolean> => {
+    try {
+      const built = await StorageService.buildBiblePassageSlidesAsync(
+        book,
+        chapter,
+        startVerse,
+        endVerse,
+        effectivePrimaryTranslation,
+        effectiveParallelTranslation
+      );
+      let slides: Slide[] = built?.slides || [];
+      let displayBook = built?.passage?.displayBook || getLocalizedBookName(book, effectivePrimaryTranslation);
+
+      if (slides.length === 0 && settings.apiBibleEnabled) {
+        const apiPassage = await OnlineBibleApiService.fetchPassage(
+          effectivePrimaryTranslation,
+          book,
+          chapter,
+          startVerse,
+          endVerse
+        );
+        if (apiPassage?.verses?.length) {
+          displayBook = apiPassage.book || displayBook;
+          slides = apiPassage.verses.map((verse: any) => ({
+            id: `slide-bv-${apiPassage.book}-${apiPassage.chapter}-${verse.number}`,
+            title: `${apiPassage.book} ${apiPassage.chapter}:${verse.number}`,
+            content: verse.text,
+            subtitle: `${apiPassage.book} ${apiPassage.chapter}:${verse.number} (${apiPassage.translation})`,
+            sectionLabel: 'Scripture' as const,
+            bibleMeta: {
+              book: apiPassage.book,
+              chapter: apiPassage.chapter,
+              verse: verse.number,
+              translationId: effectivePrimaryTranslation
+            }
+          }));
+        }
+      }
+      if (slides.length === 0) return false;
+
+      const reference =
+        startVerse <= 1 && endVerse > 900
+          ? `${displayBook} ${chapter}`
+          : startVerse === endVerse
+          ? `${displayBook} ${chapter}:${startVerse}`
+          : `${displayBook} ${chapter}:${startVerse}-${endVerse}`;
+      const document = presentationLibrary.create(reference);
+      const withSlides = createPresentationFromBibleSlides(document, slides);
+      const saved = presentationLibrary.saveDocument(withSlides);
+      if (!saved) {
+        presentationLibrary.delete(document.id);
+        return false;
+      }
+      setActiveTab('presentations');
+      onEditPresentation(withSlides.id);
+      return true;
+    } catch (error) {
+      console.error('Could not create a presentation from the Bible passage:', error);
+      return false;
+    }
+  };
+
   const bibleBookLabel = getLocalizedBookName(bibleBook, effectivePrimaryTranslation);
   const currentBibleMeta: PlaylistItem['bibleMeta'] = {
     book: chapterPassage?.book || bibleBook,
@@ -1409,6 +1483,7 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
                 }}
                 onAddChapter={handleAddChapterFromPicker}
                 onAddVerse={handleAddVerseFromBrowser}
+                onCreatePresentation={handleCreatePresentationFromBible}
                 className="min-h-0 flex-1"
               />
             </>

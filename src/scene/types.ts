@@ -109,6 +109,16 @@ export type AudioInputElement = BaseElement & {
   muted: boolean;
 };
 
+export const DEFAULT_MEDIA_VOLUME = 1;
+
+/** Media volume is stored as linear gain in the range 0–1. */
+export function normaliseMediaVolume(value: unknown): number {
+  if (value === undefined || value === null || value === '') return DEFAULT_MEDIA_VOLUME;
+  const numeric = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(numeric)) return DEFAULT_MEDIA_VOLUME;
+  return Math.max(0, Math.min(1, numeric));
+}
+
 export type MediaElement = BaseElement & {
   type: 'media';
   /** File URL, data URL or media library URL. */
@@ -116,7 +126,10 @@ export type MediaElement = BaseElement & {
   /** Media library asset id; preferred over src. */
   assetId?: string;
   loop: boolean;
-  muted: boolean;
+  /** Send this media element's audio to the broadcast mix (never to local speakers). */
+  audioEnabled: boolean;
+  /** Per-element linear gain, 0–1. Only used when audioEnabled is true. */
+  volume: number;
   fit: 'cover' | 'contain';
   radius: number;
 };
@@ -314,7 +327,8 @@ export function createMediaElement(patch: Partial<MediaElement> = {}): MediaElem
     type: 'media',
     src: '',
     loop: true,
-    muted: true,
+    audioEnabled: false,
+    volume: DEFAULT_MEDIA_VOLUME,
     fit: 'contain',
     radius: 12,
     id: createId('el'),
@@ -425,13 +439,18 @@ export function normaliseScene(input: Partial<SceneDocument>): SceneDocument {
         rotation: sourceFrame.rotation,
         opacity: sourceFrame.opacity
       };
-      return {
+      const normalised = {
         ...element,
         visible: element.visible ?? true,
         locked: element.locked ?? false,
         zIndex: element.zIndex ?? index,
         frame
       } as SceneElement;
+      if (normalised.type === 'media') {
+        normalised.audioEnabled = normalised.audioEnabled === true;
+        normalised.volume = normaliseMediaVolume(normalised.volume);
+      }
+      return normalised;
     })
   };
 }

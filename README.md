@@ -37,6 +37,10 @@ double-click or Take to broadcast. Cameras are live on the PGM/PVW tiles.
 **Read the Bible offline.** 30 translations ship with the app: 28 English
 versions plus Swahili `SUV` and `RSUV`. A second translation can run in parallel
 on the same screen, and full-text search works across the library.
+The Bible browser has Old Testament, New Testament and **All books** tabs.
+From a selected chapter or verse, **Make presentation** creates a normal
+editable presentation in the presentation library — each verse becomes one
+slide with an editable reference and Scripture text.
 
 **Design slides in place.** Font, size, alignment, colours, background image or
 motion loop, overlay strength and lower-third layout are edited from the Slide
@@ -72,6 +76,14 @@ Audio follows the selected microphone or scene audio. If the device is
 unplugged mid-service the stream keeps running, the input reconnects
 automatically, and the log reports it. The **Sync offset** setting delays audio
 against video in every encoder mode.
+
+In the Scene editor, enable **Media audio** on a media element to mix its sound
+(with a live **Volume** control) into the same scene track that feeds the
+encoder and the broadcast audio meter. Preview canvases stay silent. Removing
+or disabling all scene audio falls back to the selected microphone; the source
+is reattached without stopping the shared scene track.
+The same scene mix feeds the **Monitor** confidence output as well as the meter
+and encoder, while a microphone-only fallback remains untouched.
 
 Media delivery from the renderer to the encoder is bounded: the renderer waits
 for encoder writes and Node.js `drain` acknowledgements, WebM/audio packets are

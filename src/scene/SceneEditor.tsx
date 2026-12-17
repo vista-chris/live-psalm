@@ -1087,6 +1087,46 @@ const SourceProperties: React.FC<{
           <Label className="text-2xs">Loop</Label>
           <Switch checked={element.loop} onCheckedChange={loop => onChange({ loop } as Partial<SourceElement>)} aria-label="Loop media" />
         </div>
+        <div className="rounded-md border border-border bg-background/40 p-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <Label className="text-2xs">Media audio</Label>
+              <p className="mt-0.5 text-2xs text-muted-foreground">
+                Send this media's sound to the broadcast. Preview stays silent.
+              </p>
+            </div>
+            <Switch
+              checked={element.audioEnabled}
+              onCheckedChange={audioEnabled =>
+                onChange({ audioEnabled } as Partial<SourceElement>)
+              }
+              aria-label="Media audio"
+            />
+          </div>
+          {element.audioEnabled && (
+            <div className="mt-2">
+              <Field
+                label="Volume"
+                action={
+                  <span className="tabular text-2xs text-muted-foreground">
+                    {Math.round(element.volume * 100)}%
+                  </span>
+                }
+              >
+                <Slider
+                  value={[element.volume * 100]}
+                  min={0}
+                  max={100}
+                  step={1}
+                  onValueChange={([volume]) =>
+                    onChange({ volume: volume / 100 } as Partial<SourceElement>)
+                  }
+                  aria-label="Media volume"
+                />
+              </Field>
+            </div>
+          )}
+        </div>
       </>
     );
   }

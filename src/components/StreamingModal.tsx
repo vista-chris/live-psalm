@@ -15,13 +15,16 @@ import { ListHeader } from './ui/primitives';
 import { Switch } from './ui/switch';
 import { Slider } from './ui/slider';
 import { Label } from './ui/label';
-import { AudioMeterRow } from './AudioMeter';
-import { useAudioLevels, useAudioSettings } from '../hooks/useAudio';
+import { useAudioSettings } from '../hooks/useAudio';
 import { streamStatus, type StreamStats } from '../services/streamStatus';
 import { notifyBroadcastResolutionChange } from '../services/broadcastOutput';
-import { audioMonitor, type AudioSource } from '../services/audioMonitor';
 import { getActiveScene, useSceneLibrary } from '../scene/store';
-import { getSceneAudioTracks } from '../scene/sceneAudio';
+import {
+  getSceneAudioStream,
+  getSceneAudioTracks,
+  sceneAudioInputOptions,
+  subscribeSceneAudio
+} from '../scene/sceneAudio';
 import { WebCodecsStreamer } from '../services/webcodecsStreamer';
 import { BroadcastManager } from '../services/broadcastManager';
 import { AudioInputGraph } from '../services/audioInputGraph';
@@ -148,8 +151,8 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
   const [showKey, setShowKey] = useState<Record<string, boolean>>({});
   const [copied, setCopied] = useState<string | null>(null);
   const [audio, updateAudio] = useAudioSettings();
-
-  const audioLevels = useAudioLevels();
+  const audioSettingsRef = React.useRef(audio);
+  audioSettingsRef.current = audio;
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
   const [lutPath, setLutPath] = useState<string>(() => localStorage.getItem('live_psalms_stream_lut') || '');
   const [encoder, setEncoder] = useState<string>(() => localStorage.getItem('live_psalms_stream_encoder') || 'libx264');
@@ -192,6 +195,22 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
       delayMs: 0
     });
   }, [audio.gain, audio.muted, audioDelayMs, engine]);
+  React.useEffect(() => {
+    const syncSceneAudio = () => {
+      const graph = audioGraphRef.current;
+      if (!graph) return;
+      const sceneStream = getSceneAudioStream();
+      // A non-null scene stream takes over. When all scene media/inputs are
+      // removed or disabled, the selected microphone resumes immediately
+      // instead of leaving the encoder on a track that may have ended with
+      // the old scene canvas.
+      const nextOptions = sceneAudioInputOptions(sceneStream, audioSettingsRef.current);
+      if (nextOptions) graph.setOptions(nextOptions);
+    };
+    const unsubscribe = subscribeSceneAudio(syncSceneAudio);
+    syncSceneAudio();
+    return unsubscribe;
+  }, []);
   const streamerRef = useRef<WebCodecsStreamer | null>(null);
   const broadcastManagerRef = useRef<BroadcastManager | null>(null);
   const framePumpRef = useRef<number | null>(null);
@@ -319,14 +338,6 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
       setStreamLog(prev => [...prev, '⏹ Stream stopped by operator.']);
     }
   }
-
-  // Listen to the input only while this dialog is open, so nothing is captured
-  // in the background.
-  useEffect(() => {
-    if (!isOpen) return;
-    audioMonitor.retain();
-    return () => audioMonitor.release();
-  }, [isOpen]);
 
   // Probe Native C Broadcast Engine status
   useEffect(() => {

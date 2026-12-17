@@ -5,6 +5,7 @@ import { StorageService } from '../services/storage';
 import { OnlineBibleApiService } from '../services/onlineBibleApi';
 import { getLocalizedBookName } from '../lib/bibleLanguages';
 import { cn } from '../lib/utils';
+import { Button } from './ui/button';
 
 const OLD_TESTAMENT_BOOKS = [
   'Genesis', 'Exodus', 'Leviticus', 'Numbers', 'Deuteronomy', 'Joshua', 'Judges', 'Ruth',
@@ -22,6 +23,8 @@ const NEW_TESTAMENT_BOOKS = [
   '1 Peter', '2 Peter', '1 John', '2 John', '3 John', 'Jude', 'Revelation'
 ];
 
+export const ALL_BIBLE_BOOKS = [...OLD_TESTAMENT_BOOKS, ...NEW_TESTAMENT_BOOKS];
+
 const CHAPTER_COUNTS: Record<string, number> = {
   Genesis: 50, Exodus: 40, Leviticus: 27, Numbers: 36, Deuteronomy: 34, Joshua: 24, Judges: 21, Ruth: 4,
   '1 Samuel': 31, '2 Samuel': 24, '1 Kings': 22, '2 Kings': 25, '1 Chronicles': 29, '2 Chronicles': 36, Ezra: 10,
@@ -34,7 +37,7 @@ const CHAPTER_COUNTS: Record<string, number> = {
   '1 John': 5, '2 John': 1, '3 John': 1, Jude: 1, Revelation: 22
 };
 
-type Testament = 'old' | 'new';
+type Testament = 'old' | 'new' | 'all';
 type View = 'books' | 'chapters' | 'verses';
 
 interface BibleBrowserProps {
@@ -54,9 +57,21 @@ interface BibleBrowserProps {
     verse: number,
     slide?: Slide
   ) => Promise<boolean> | boolean | void;
+  /** Creates a normal editable presentation from the selected passage. */
+  onCreatePresentation?: (
+    book: string,
+    chapter: number,
+    startVerse: number,
+    endVerse: number
+  ) => Promise<boolean> | boolean | void;
 }
 
 const isNewTestamentBook = (book: string) => NEW_TESTAMENT_BOOKS.includes(book);
+const TESTAMENT_TABS: Array<{ id: Testament; label: string; books: string[] }> = [
+  { id: 'old', label: 'Old Testament', books: OLD_TESTAMENT_BOOKS },
+  { id: 'new', label: 'New Testament', books: NEW_TESTAMENT_BOOKS },
+  { id: 'all', label: 'All books', books: ALL_BIBLE_BOOKS }
+];
 
 /**
  * Inline book/chapter/verse picker. Selecting a chapter adds the whole chapter
@@ -74,7 +89,8 @@ export const BibleBrowser: React.FC<BibleBrowserProps> = ({
   className,
   onSelectionChange,
   onAddChapter,
-  onAddVerse
+  onAddVerse,
+  onCreatePresentation
 }) => {
   const startingBook = initialBook || 'Genesis';
   const [testament, setTestament] = React.useState<Testament>(
@@ -82,6 +98,7 @@ export const BibleBrowser: React.FC<BibleBrowserProps> = ({
   );
   const [selectedBook, setSelectedBook] = React.useState(startingBook);
   const [selectedChapter, setSelectedChapter] = React.useState(initialChapter || 1);
+  const [selectedVerse, setSelectedVerse] = React.useState<number | null>(null);
   const [view, setView] = React.useState<View>('books');
   const [chapterSlides, setChapterSlides] = React.useState<Slide[]>([]);
   const [isLoadingVerses, setIsLoadingVerses] = React.useState(false);
@@ -91,7 +108,12 @@ export const BibleBrowser: React.FC<BibleBrowserProps> = ({
   const cacheRef = React.useRef(new Map<string, Slide[]>());
   const noticeTimerRef = React.useRef<number | null>(null);
 
-  const books = testament === 'old' ? OLD_TESTAMENT_BOOKS : NEW_TESTAMENT_BOOKS;
+  const books =
+    testament === 'old'
+      ? OLD_TESTAMENT_BOOKS
+      : testament === 'new'
+      ? NEW_TESTAMENT_BOOKS
+      : ALL_BIBLE_BOOKS;
   const displayBook = (book: string) => getLocalizedBookName(book, translationId);
   const totalChapters = CHAPTER_COUNTS[selectedBook] || 1;
 
@@ -111,6 +133,7 @@ export const BibleBrowser: React.FC<BibleBrowserProps> = ({
   const selectBook = (book: string) => {
     setSelectedBook(book);
     setSelectedChapter(1);
+    setSelectedVerse(null);
     setView('chapters');
     setChapterSlides([]);
     setNotice(null);
@@ -192,6 +215,7 @@ export const BibleBrowser: React.FC<BibleBrowserProps> = ({
   const selectChapter = async (chapter: number) => {
     if (busyKey || isLoadingVerses) return;
     setSelectedChapter(chapter);
+    setSelectedVerse(null);
     onSelectionChange?.(selectedBook, chapter);
 
     if (wholeChapter) {
@@ -215,6 +239,7 @@ export const BibleBrowser: React.FC<BibleBrowserProps> = ({
 
   const selectVerse = async (verse: number, slide?: Slide) => {
     if (busyKey) return;
+    setSelectedVerse(verse);
     setBusyKey(`verse-${verse}`);
     try {
       const added = await onAddVerse(selectedBook, selectedChapter, verse, slide);
@@ -230,11 +255,40 @@ export const BibleBrowser: React.FC<BibleBrowserProps> = ({
 
   const changeMode = (whole: boolean) => {
     onWholeChapterChange(whole);
+    setSelectedVerse(null);
     if (whole && view === 'verses') {
       setView('chapters');
       setChapterSlides([]);
     }
   };
+
+  const canCreatePresentation = Boolean(onCreatePresentation) && view !== 'books' && (
+    wholeChapter || (view === 'verses' && selectedVerse !== null)
+  );
+  const createPresentation = async () => {
+    if (!onCreatePresentation || !canCreatePresentation) return;
+    const first = wholeChapter ? 1 : (selectedVerse as number);
+    const last = wholeChapter ? 999 : (selectedVerse as number);
+    setBusyKey('presentation');
+    try {
+      const created = await onCreatePresentation(selectedBook, selectedChapter, first, last);
+      showNotice(
+        created === false
+          ? `Could not create a presentation from ${displayBook(selectedBook)} ${selectedChapter}`
+          : `Created presentation from ${displayBook(selectedBook)} ${selectedChapter}`
+      );
+    } finally {
+      setBusyKey(null);
+    }
+  };
+  const presentationHint =
+    view === 'books'
+      ? 'Choose a book and chapter first.'
+      : wholeChapter
+      ? 'One presentation slide per verse in this chapter.'
+      : selectedVerse !== null
+      ? `One slide from verse ${selectedVerse}.`
+      : 'Choose a verse first (in Verses mode).';
 
   const chapterRows = Math.min(18, Math.max(1, totalChapters));
   const chapters = Array.from({ length: totalChapters }, (_, index) => index + 1);
@@ -256,44 +310,29 @@ export const BibleBrowser: React.FC<BibleBrowserProps> = ({
       <div className="flex min-h-7 items-center gap-1.5">
         {view === 'books' ? (
           <div className="flex min-w-0 flex-1 rounded-md border border-border bg-background/60 p-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                setTestament('old');
-                setView('books');
-                setChapterSlides([]);
-                setNotice(null);
-              }}
-              aria-pressed={testament === 'old'}
-              className={cn(
-                'flex min-w-0 flex-1 items-center justify-center gap-1 rounded-sm px-1.5 py-1 text-[11px] font-medium transition-colors',
-                testament === 'old'
-                  ? 'bg-accent text-accent-foreground'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-            >
-              Old Testament
-              <span className="tabular text-[9px] opacity-70">{OLD_TESTAMENT_BOOKS.length}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTestament('new');
-                setView('books');
-                setChapterSlides([]);
-                setNotice(null);
-              }}
-              aria-pressed={testament === 'new'}
-              className={cn(
-                'flex min-w-0 flex-1 items-center justify-center gap-1 rounded-sm px-1.5 py-1 text-[11px] font-medium transition-colors',
-                testament === 'new'
-                  ? 'bg-accent text-accent-foreground'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-            >
-              New Testament
-              <span className="tabular text-[9px] opacity-70">{NEW_TESTAMENT_BOOKS.length}</span>
-            </button>
+            {TESTAMENT_TABS.map(tab => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setTestament(tab.id);
+                  setView('books');
+                  setSelectedVerse(null);
+                  setChapterSlides([]);
+                  setNotice(null);
+                }}
+                aria-pressed={testament === tab.id}
+                className={cn(
+                  'flex min-w-0 flex-1 items-center justify-center gap-1 rounded-sm px-1 py-1 text-[10px] font-medium transition-colors',
+                  testament === tab.id
+                    ? 'bg-accent text-accent-foreground'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                {tab.label}
+                <span className="tabular text-[9px] opacity-70">{tab.books.length}</span>
+              </button>
+            ))}
           </div>
         ) : (
           <button
@@ -311,7 +350,7 @@ export const BibleBrowser: React.FC<BibleBrowserProps> = ({
           >
             <ChevronLeft className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <span className="truncate">
-              {view === 'verses' ? 'Chapters' : 'All books'}
+              {view === 'verses' ? 'Chapters' : 'Books'}
             </span>
             <span className="ml-auto truncate text-2xs text-muted-foreground">
               {displayBook(selectedBook)}
@@ -476,6 +515,23 @@ export const BibleBrowser: React.FC<BibleBrowserProps> = ({
               })}
             </div>
           )}
+        </div>
+      )}
+
+      {onCreatePresentation && (
+        <div className="flex min-h-7 items-center justify-between gap-2 border-t border-border/60 pt-1">
+          <span className="min-w-0 text-[10px] leading-tight text-muted-foreground">
+            {presentationHint}
+          </span>
+          <Button
+            size="xs"
+            variant="outline"
+            className="h-7 shrink-0 px-2 text-[10px]"
+            disabled={!canCreatePresentation || !!busyKey}
+            onClick={() => void createPresentation()}
+          >
+            {busyKey === 'presentation' ? 'Creating…' : 'Make presentation'}
+          </Button>
         </div>
       )}
     </div>

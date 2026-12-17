@@ -92,6 +92,8 @@ export class AudioInputGraph {
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private silenceNode: ConstantSourceNode | null = null;
   private sourceStream: MediaStream | null = null;
+  /** Only tracks obtained from getUserMedia are ours to stop. */
+  private sourceStreamOwned = false;
   private sourceTrack: MediaStreamTrack | null = null;
   private sourceEndedHandler: (() => void) | null = null;
   private unsubscribeDeviceChange: (() => void) | null = null;
@@ -213,6 +215,10 @@ export class AudioInputGraph {
     const deviceChanged = previous.deviceId !== this.options.deviceId;
     const sceneChanged = previous.sceneStream !== this.options.sceneStream;
     if (this.context && (sourceChanged || (this.options.source === 'device' && deviceChanged) || (this.options.source === 'scene' && sceneChanged))) {
+      if (this.retryTimer) {
+        clearTimeout(this.retryTimer);
+        this.retryTimer = null;
+      }
       this.setStatus({ source: this.options.source, deviceId: this.options.deviceId, delayMs: this.options.delayMs });
       void this.queueAcquire();
     }
@@ -254,6 +260,7 @@ export class AudioInputGraph {
     if (this.disposed || !this.context) return;
     try {
       let stream: MediaStream;
+      let ownsStream = false;
       if (this.options.source === 'scene') {
         if (!hasLiveAudio(this.options.sceneStream)) {
           throw new Error('Scene audio is not available.');
@@ -261,17 +268,18 @@ export class AudioInputGraph {
         stream = this.options.sceneStream as MediaStream;
       } else {
         stream = await this.acquireDeviceStream();
+        ownsStream = true;
       }
       if (token !== this.acquireToken || this.disposed || !this.context) {
-        if (stream !== this.options.sceneStream) {
+        if (ownsStream) {
           stream.getTracks().forEach((track) => track.stop());
         }
         return;
       }
       try {
-        this.replaceSource(stream);
+        this.replaceSource(stream, ownsStream);
       } catch (error) {
-        if (stream !== this.options.sceneStream) {
+        if (ownsStream) {
           stream.getTracks().forEach((track) => track.stop());
         }
         throw error;
@@ -305,10 +313,12 @@ export class AudioInputGraph {
     }
   }
 
-  private replaceSource(stream: MediaStream) {
+  private replaceSource(stream: MediaStream, ownsStream: boolean) {
     const context = this.context;
     if (!context) return;
 
+    const previousStream = this.sourceStream;
+    const previousOwned = this.sourceStreamOwned;
     if (this.sourceNode) {
       try {
         this.sourceNode.disconnect();
@@ -325,9 +335,6 @@ export class AudioInputGraph {
       }
       this.sourceEndedHandler = null;
     }
-    if (this.sourceStream && this.sourceStream !== this.options.sceneStream) {
-      this.sourceStream.getTracks().forEach((track) => track.stop());
-    }
 
     const track = stream.getAudioTracks()[0];
     if (!track || track.readyState !== 'live') {
@@ -336,8 +343,16 @@ export class AudioInputGraph {
 
     const source = context.createMediaStreamSource(stream);
     source.connect(this.gainNode as GainNode);
+    // A caller may wrap the same scene destination track in a fresh
+    // MediaStream (for example after a volume update). Stopping every track on
+    // the previous scene stream would end that shared destination track and
+    // silence the broadcast until restart. Only stop streams we captured.
+    if (previousOwned && previousStream && previousStream !== stream) {
+      previousStream.getTracks().forEach((previousTrack) => previousTrack.stop());
+    }
     this.sourceNode = source;
     this.sourceStream = stream;
+    this.sourceStreamOwned = ownsStream;
     this.sourceTrack = track;
     this.sourceEndedHandler = () => this.handleInputLost('The audio device disconnected.');
     try {
@@ -397,10 +412,11 @@ export class AudioInputGraph {
       /* already disconnected */
     }
     this.sourceNode = null;
-    if (this.sourceStream && this.sourceStream !== this.options.sceneStream) {
+    if (this.sourceStream && this.sourceStreamOwned) {
       this.sourceStream.getTracks().forEach((track) => track.stop());
     }
     this.sourceStream = null;
+    this.sourceStreamOwned = false;
     try {
       this.silenceNode?.stop?.();
       this.silenceNode?.disconnect();

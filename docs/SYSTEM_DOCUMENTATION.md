@@ -69,7 +69,7 @@ flowchart LR
 - [electron/linux-after-install.sh](file:///home/frank/Documents/Projects/Live%20Psalms/electron/linux-after-install.sh) — Debian `postinst` script creating the `/usr/bin/live-psalms` `--no-sandbox` wrapper, patching the `.desktop` launcher, and refreshing GTK icon/desktop caches.
 - [build/icons/](file:///home/frank/Documents/Projects/Live%20Psalms/build/icons) — Linux hicolor PNG icons (`16x16` through `512x512`).
 - [public/icon.png](file:///home/frank/Documents/Projects/Live%20Psalms/public/icon.png) & [public/icon.ico](file:///home/frank/Documents/Projects/Live%20Psalms/public/icon.ico) — Circular metallic badge app icons for Electron & Windows.
-- [.github/workflows/release.yml](file:///home/frank/Documents/Projects/Live%20Psalms/.github/workflows/release.yml) — Automated Windows & Ubuntu `.deb` build and `v1.1.0` release upload pipeline.
+- [.github/workflows/release.yml](file:///home/frank/Documents/Projects/Live%20Psalms/.github/workflows/release.yml) — Automated Windows & Ubuntu `.deb` build and tag-driven `v*` release upload pipeline.
 
 ### Frontend (`src/`)
 - **Entry & State Orchestration:** [src/App.tsx](file:///home/frank/Documents/Projects/Live%20Psalms/src/App.tsx) — routes `?output=audience|stage|led|obs` or renders the main operator console.
@@ -149,7 +149,7 @@ npm run build:win
 # Ubuntu/Debian amd64 .deb
 npm run build:deb
 
-# Build both Windows & Debian and upload to GitHub v1.1.0
+# Build both Windows & Debian and upload to the GitHub release for the package version
 npm run release:all
 ```
 
@@ -159,4 +159,4 @@ Pushing to `main` triggers `.github/workflows/release.yml`, which builds on both
 - `LivePsalms-Windows-Portable.exe`
 - `LivePsalms-Ubuntu-amd64.deb`
 
-to the `v1.1.0` (`Latest`) GitHub Release.
+to the GitHub Release for the current `v*` tag (`Latest`).

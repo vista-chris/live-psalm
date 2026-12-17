@@ -294,6 +294,34 @@ merged into `src/services/streamStatus.ts`, the shared monitoring store.
 `electron/renderer-lifecycle.cjs` owns the actual main-process crash/reload
 guards and releases a document's broadcast sessions and NDI receivers.
 
+### 4.12 Scene audio routing
+
+The active Broadcast `SceneCanvas` (`enableAudio`) owns a `SceneAudioMixer`:
+enabled media elements and scene audio-input devices feed gain nodes into one
+`MediaStreamAudioDestinationNode`. Preview/editor canvases stay silent. The
+destination track is published through `sceneAudio.ts`; `StreamingModal`'s
+`AudioInputGraph` selects it when present and falls back to the selected
+microphone when no scene source is audible. The same stream feeds
+`audioMonitor`, so the broadcast meters show what is on air. Volume/enable
+changes only retarget gain nodes; they never recreate `MediaElementSourceNode`s.
+`AudioInputGraph` tracks stream ownership and only stops microphone streams it
+captured, because a new `MediaStream` wrapper often carries the same scene
+destination track and stopping it would permanently silence the broadcast.
+
+The confidence **Monitor** (`audioMonitorOut.ts`) follows the same scene track
+when it is available and falls back to the selected microphone otherwise. It
+never stops scene-owned tracks, only microphone streams it opened itself.
+
+### 4.13 Bible passage presentations
+
+The Bible browser exposes Old Testament, New Testament and **All books** tabs.
+**Make presentation** on a selected chapter or verse builds the passage slides
+through the normal Bible storage path and converts them with
+`presentation/biblePresentation.ts`: one `PresentationSlide` per verse, each
+with editable reference and Scripture text objects, in a normal
+`PresentationDocument`. The document is saved to the presentation library and
+opened in the standard Presentation Editor; it is not a separate slide type.
+
 ## 5. Bounded queues and backpressure
 
 | Queue | Bound | Policy when full |

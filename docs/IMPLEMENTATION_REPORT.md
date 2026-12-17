@@ -554,6 +554,66 @@ locally).
 | Native engine shutdown | `native-supervisor.test.sh` and `native-engine.test.sh` graceful drain/EOF/SIGTERM/KILL/no-orphan paths |
 | Long-duration streaming | `native-soak.test.sh` real 1280×720 4 Mbps stream cycles with RSS/fd/orphan/duration checks; wired into `test:all` and `.github/workflows/release.yml` |
 
+### 3.17 Scene media audio routing
+
+The broadcast scene canvas now owns a `SceneAudioMixer`: media elements with
+**Media audio** enabled, per-element **Volume** (linear gain) and scene
+audio-input devices mix into one destination track. The silent preview/editor
+canvas never routes media audio. `sceneAudio.ts` publishes the track to both
+`StreamingModal`'s `AudioInputGraph` and `audioMonitor`, so meters reflect
+what is actually on air. If no scene source is audible the encoder returns to
+the selected microphone.
+
+Volume/enable updates only change gain nodes; they reuse the existing
+`MediaElementAudioSourceNode` because `createMediaElementSource` may only be
+called once per element. `AudioInputGraph` now tracks ownership of the
+streams it gets from `getUserMedia`: replacing an unowned scene stream with a
+new `MediaStream` wrapping the same destination track no longer stops that
+track (which previously silenced the stream until restart). Pending recovery
+timers are also cleared on a fresh source update. Tests: `scene-audio-mix.test.ts`
+(12), `audio-input-graph.test.ts` (15), including shared-track replacement,
+scene↔microphone fallback and meter wiring.
+
+The confidence **Monitor** (`audioMonitorOut.ts`) now receives the same scene
+stream. A saved monitor apply is re-run when the scene mix arrives, changes or
+disappears, and it falls back to the selected microphone. It only stops
+microphone streams it opened itself, never the shared scene track. Tests:
+`audio-output-monitor.test.ts` (4) cover device monitoring, scene takeover,
+live volume, fallback and disabled safety.
+
+### 3.18 Bible book tabs and passage presentations
+
+The Bible browser's testament tabs are Old Testament, New Testament and **All
+books** (66 unique books in canonical order). **Make presentation** is enabled
+for a selected chapter in Whole chapter mode or a selected verse in Verses
+mode. `handleCreatePresentationFromBible` loads the passage through the same
+storage/API path as normal Bible addition, creates a unique presentation
+library document, replaces its placeholder with one editable slide per verse
+using `presentation/biblePresentation.ts`, saves it and opens the standard
+Presentation Editor. Each slide has an editable reference heading and
+Scripture text object plus translation notes; the document round-trips through
+`normalisePresentation` and `presentationToPlaylistItem`. Tests:
+`bible-presentation.test.ts` (5).
+
+### 3.19 Versioning and release metadata
+
+The commit history sets the baseline at 1.0.0 (`31675a9`, 2026-10-16), raised
+the package to 1.1.0 at `0dd3834` (2026-12-06), and then added the December
+broadcast, scene, presentation, diagnostics and audio work. The existing
+`v1.1.0` tag points at the earlier 2026-11-17 baseline (its tree still says
+1.0.0), so it is left as historical rather than rewritten. The next semantic
+minor release is **1.2.0**.
+
+`package.json` remains the single source of truth. Version 1.2.0 is mirrored
+in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
+`scripts/version.cjs` exposes `show`, `tag`, `check` and `check-tag`;
+`npm run version:check` validates all metadata. The release workflow now runs
+packaging jobs only for `v*` tags (or manual dispatch), validates the pushed
+tag against the package version, and uploads assets for that tag. The local
+`release:all` upload uses the same computed tag through
+`scripts/release-upload.cjs`, removing the last hard-coded `v1.1.0`.
+`tests/versioning.test.ts` covers the metadata check and tag validation.
+
 ---
 
 ## 4. Tests and results
@@ -564,7 +624,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (28 files) | `npx vitest run` | **245 passed** (includes 16 new Phase 9 cases: diagnostics 6, renderer lifecycle 4, stream-status 2, sender latency 1, A/V clock 1, failed tests/session lifecycle 2) |
+| Unit (32 files) | `npx vitest run` | **271 passed** (includes 14 scene-audio cases, 4 confidence-monitor cases, 5 Bible-presentation cases and 3 versioning cases) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |

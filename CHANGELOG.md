@@ -1,0 +1,69 @@
+# Changelog
+
+Live Psalms follows [Semantic Versioning](https://semver.org/):
+`MAJOR.MINOR.PATCH`. The version in `package.json` (mirrored in `VERSION` and
+the root of `package-lock.json`) is the single source of truth; release tags
+are `v<version>` and must match that version.
+
+## [1.2.0] - 2026-12-17
+
+This is the first release after the broadcast, scenes, presentation and audio
+work completed in December 2026. It includes all commits after the historical
+`v1.1.0` tag.
+
+### Added
+
+- Broadcast diagnostics: per-session/process IDs, startup/readiness timings,
+  encoder queues, dropped frames/packets/bytes, transport latency, audio clock
+  drift, A/V offset, FFmpeg errors, codec/MediaRecorder metadata and recording
+  finalization status, wired into the active monitoring path.
+- Presentation Editor with editable text/image/video/shape objects and
+  independent presentation documents; Bible passages can now be turned into
+  normal editable presentations (`Make presentation`), one slide per verse.
+- **All books** tab in the Bible browser (66 books), alongside the Old and New
+  Testament tabs.
+- Broadcast scenes: scene compositor/editor, camera, display, window, video,
+  audio-input, media, NDI, browser and nested-scene sources; shared program
+  composite for Audience/LED outputs and the local program feed.
+- Native C broadcast engine with FFmpeg supervision, encoder probing/hardware
+  fallback, LUT support and real stream/recording regression and soak tests.
+- Resilient WebCodecs and FFmpeg streaming paths with timestamped A/V sync,
+  delay, drift correction, backpressure and reconnect handling.
+- Scene audio routing: media elements and scene audio inputs mix to the main
+  broadcast track, meters and confidence Monitor; live volume updates and
+  microphone fallback do not stop the shared scene track.
+- NDI receiver manager (shared per-source lifecycle, recovery, quality/fps
+  settings) and OBS reconnect/re-provision/lifecycle improvements.
+
+### Changed
+
+- Introduced explicit versioning: `VERSION`, this changelog,
+  `scripts/version.cjs`, `npm run version:check`, and tag-driven GitHub
+  releases. Release tags must match the package version.
+- Recording-end events and stop results now report failure explicitly when an
+  encoder error exists.
+
+### Fixed
+
+- Scene media audio no longer disappears after changing its volume or showing
+  the livestream on the audience output; scene tracks are not stopped when a
+  new MediaStream wrapper references the same destination track.
+- Scene audio is now present on broadcast meters and the confidence Monitor.
+- Scene editor NDI/OBS settings, presentation backgrounds after restart,
+  numbered Bible book names, and native engine shutdown/orphan handling.
+
+## [1.1.0] - 2026-12-06
+
+- Package metadata raised from 1.0.0 to 1.1.0 at commit `0dd3834` after the
+  broadcast pipeline, OBS/NDI integration, Bible browser and presentation
+  features. (The historical `v1.1.0` Git tag points at the earlier interface
+  baseline from 2026-11-17; it was left in place rather than rewritten.)
+
+## [1.0.0] - 2026-10-16
+
+- Initial Live Psalms release: offline songs, Bible and media library, stage
+  and audience displays, and the first OBS/streaming workflow.
+
+[1.2.0]: https://github.com/vista-chris/live-psalm/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.1.0
+[1.0.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.0.0

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Slide, Theme } from '../types/presentation';
 import { drawScene } from './render';
-import { SceneDocument } from './types';
+import { MediaElement, SceneDocument } from './types';
 import type { MediaAsset } from '../types/presentation';
 import { captureDesktop } from './sources';
 import { acquireStream, releaseStream } from './sourceStreams';
@@ -9,6 +9,7 @@ import { acquireMjpegStream, resolveDirectMjpegUrls } from './mjpegStreams';
 import { getElectronIpc } from '../services/electronBridge';
 import { useSceneLibrary } from './store';
 import { setSceneAudioTracks } from './sceneAudio';
+import { SceneAudioMixer } from './sceneAudioMix';
 import { rawAudioConstraints } from '../services/audioConstraints';
 import { loadAssetUrls, resolveSource } from './assetUrls';
 
@@ -42,6 +43,11 @@ interface WebviewElement extends HTMLElement {
   capturePage?: () => Promise<WebviewImage>;
 }
 
+function publishSceneAudio(mixer: SceneAudioMixer | null) {
+  const track = mixer?.hasSources() ? mixer.track : null;
+  setSceneAudioTracks(track ? [track] : []);
+}
+
 /** Renders a scene document to a canvas and exposes it for streaming. */
 export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
   scene,
@@ -73,8 +79,14 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     return map;
   }, [vaultAssets, mediaList]);
   const audioStreamsRef = React.useRef<Record<string, MediaStream>>({});
+  const audioMixerRef = React.useRef<SceneAudioMixer | null>(null);
+  const syncMediaAudioRef = React.useRef<() => void>(() => {});
   const audioElements = React.useMemo(() => scene.elements.filter(element => element.type === 'audioInput'), [scene]);
   const audioKey = audioElements.map(element => (element.type === 'audioInput' ? element.id + ':' + element.deviceId : '')).join('|');
+  const mediaAudioKey = scene.elements
+    .filter((element): element is MediaElement => element.type === 'media')
+    .map(element => `${element.id}:${element.audioEnabled ? 1 : 0}:${element.volume}`)
+    .join('|');
 
   const library = useSceneLibrary();
   const scenesById = React.useMemo(() => {
@@ -132,6 +144,21 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     )
     .join('|');
 
+  syncMediaAudioRef.current = () => {
+    const mixer = audioMixerRef.current;
+    if (!mixer) return;
+    const sources = scene.elements
+      .filter((element): element is MediaElement => element.type === 'media')
+      .map(element => ({
+        id: element.id,
+        video: mediaRef.current[element.id] || null,
+        audioEnabled: element.audioEnabled === true,
+        volume: element.volume
+      }));
+    mixer.syncMedia(sources);
+    publishSceneAudio(mixer);
+  };
+
   React.useEffect(() => {
     let active = true;
     void loadAssetUrls().then(map => {
@@ -146,6 +173,46 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     onCanvasReady?.(canvasRef.current);
     return () => onCanvasReady?.(null);
   }, [onCanvasReady]);
+
+  // The broadcast surface owns one audio context. Input devices and enabled
+  // media elements are mixed into this single destination track.
+  React.useEffect(() => {
+    if (!enableAudio) return;
+    let context: AudioContext;
+    try {
+      context = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+    } catch {
+      try {
+        context = new AudioContext();
+      } catch {
+        return;
+      }
+    }
+    const mixer = new SceneAudioMixer(context);
+    audioMixerRef.current = mixer;
+    const resume = () => {
+      if (context.state === 'suspended') void context.resume().catch(() => {});
+      syncMediaAudioRef.current();
+    };
+    document.addEventListener('pointerdown', resume, { capture: true });
+    document.addEventListener('keydown', resume, { capture: true });
+    void context.resume().catch(() => {});
+    syncMediaAudioRef.current();
+
+    return () => {
+      document.removeEventListener('pointerdown', resume, { capture: true });
+      document.removeEventListener('keydown', resume, { capture: true });
+      if (audioMixerRef.current === mixer) audioMixerRef.current = null;
+      mixer.dispose();
+      setSceneAudioTracks([]);
+    };
+  }, [enableAudio]);
+
+  // Volume and enable changes update the existing gain nodes; they do not
+  // recreate the videos or their MediaElementAudioSourceNodes.
+  React.useEffect(() => {
+    syncMediaAudioRef.current();
+  }, [mediaAudioKey]);
 
   // Cameras, capture devices and media files.
   React.useEffect(() => {
@@ -212,11 +279,13 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
             const video = document.createElement('video');
             video.src = resolved;
             video.loop = element.loop;
-            video.muted = element.muted;
+            // Only the broadcast mixer un-mutes an enabled media element.
+            video.muted = true;
             video.playsInline = true;
             video.preload = 'auto';
-            void video.play().catch(() => {});
             mediaRef.current[element.id] = video;
+            syncMediaAudioRef.current();
+            void video.play().catch(() => {});
           }
           setSourceError(null);
         } catch (error) {
@@ -238,18 +307,20 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
       streamsRef.current = {};
       mediaRef.current = {};
       videosRef.current = {};
+      syncMediaAudioRef.current();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceKey, enableCamera, assets]);
 
 
-  // Scene audio inputs contribute tracks to the stream.
+  // Audio-input devices join the same mix as enabled media elements.
   React.useEffect(() => {
     if (!enableAudio) return;
     let cancelled = false;
 
     const start = async () => {
-      const tracks: MediaStreamTrack[] = [];
+      const mixer = audioMixerRef.current;
+      if (!mixer) return;
       for (const element of audioElements) {
         if (element.type !== 'audioInput') continue;
         try {
@@ -270,21 +341,26 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
             continue;
           }
           audioStreamsRef.current[element.id] = stream;
-          tracks.push(...stream.getAudioTracks());
+          mixer.addInput(element.id, stream);
+          publishSceneAudio(mixer);
         } catch (error) {
           setSourceError(error instanceof Error ? error.message : 'Audio input unavailable');
         }
       }
-      if (!cancelled) setSceneAudioTracks(tracks);
     };
 
     void start();
 
     return () => {
       cancelled = true;
+      const mixer = audioMixerRef.current;
+      for (const element of audioElements) {
+        if (element.type === 'audioInput') mixer?.removeInput(element.id);
+      }
       Object.values(audioStreamsRef.current).forEach(stream => stream.getTracks().forEach(track => track.stop()));
       audioStreamsRef.current = {};
-      setSceneAudioTracks([]);
+      if (mixer) publishSceneAudio(mixer);
+      else setSceneAudioTracks([]);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [audioKey, enableAudio]);
