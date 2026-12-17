@@ -87,6 +87,36 @@ describe('MediaTransportSender', () => {
     await audio.sender.flush();
   });
 
+  it('reports end-to-end transport acknowledgement latency', async () => {
+    vi.useFakeTimers();
+    try {
+      const { sender, pending } = makeSender({ mode: 'audio', channel: 'stream-audio-chunk' });
+      sender.enqueue(bytes('one'));
+      vi.advanceTimersByTime(20);
+      pending[0].resolve({ accepted: true });
+      await Promise.resolve();
+      expect(sender.getStats()).toMatchObject({
+        latencySamples: 1,
+        lastLatencyMs: 20,
+        averageLatencyMs: 20,
+        maxLatencyMs: 20
+      });
+
+      sender.enqueue(bytes('two'));
+      vi.advanceTimersByTime(30);
+      pending[1].resolve({ accepted: true });
+      await Promise.resolve();
+      expect(sender.getStats()).toMatchObject({
+        latencySamples: 2,
+        lastLatencyMs: 30,
+        averageLatencyMs: 25,
+        maxLatencyMs: 30
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('fails explicitly instead of dropping arbitrary WebM packets on overflow', async () => {
     const { sender, calls, pending, onError } = makeSender({
       mode: 'bytes',

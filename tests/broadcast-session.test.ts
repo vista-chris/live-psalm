@@ -66,6 +66,23 @@ class FakeProcess extends EventEmitter {
   }
 }
 
+class SpawnFailedProcess extends EventEmitter {
+  pid = undefined;
+  signals: string[] = [];
+  stdin = {
+    destroyed: false,
+    writableEnded: false,
+    end: () => {
+      this.stdin.writableEnded = true;
+    }
+  };
+
+  kill(signal: string) {
+    this.signals.push(signal);
+    return true;
+  }
+}
+
 function setup(overrides: Record<string, unknown> = {}) {
   const events: Array<{ sessionId: string; kind: string; channel: string; payload: any }> = [];
   const activeChanges: boolean[] = [];
@@ -145,6 +162,22 @@ describe('BroadcastSessionRegistry', () => {
     const firstResult = await first;
     expect(firstResult.success).toBe(true);
     expect(registry.getActiveSession('stream').id).toBe(firstResult.sessionId);
+  });
+
+  it('turns an FFmpeg spawn error during startup into a failed start with no active session', async () => {
+    const { registry, events } = setup();
+    const proc = new SpawnFailedProcess();
+    const result = await registry.startSession('stream', 1, async (session: any) => {
+      expect(session.attachProcess(proc)).toBe(true);
+      proc.emit('error', new Error('spawn ffmpeg ENOENT'));
+      return { success: true, engine: 'ffmpeg' };
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/spawn ffmpeg ENOENT/);
+    expect(registry.getActiveSession('stream')).toBeNull();
+    expect(registry.hasActiveSessions()).toBe(false);
+    expect(events).toEqual([]);
   });
 
   it('rejects a start while a stream is running and after an owner-scoped stop is ignored', async () => {
@@ -419,6 +452,7 @@ describe('BroadcastSessionRegistry', () => {
     expect(ended[0].payload).toMatchObject({
       filePath: 'C:/videos/service.mp4',
       code: 0,
+      success: true,
       sessionId: started.sessionId
     });
     expect(registry.getActiveSession('recording')).toBeNull();
@@ -440,9 +474,43 @@ describe('BroadcastSessionRegistry', () => {
     expect(ended[0].payload).toMatchObject({
       filePath: 'out.mp4',
       error: 'encoder failed',
+      success: false,
       sessionId: started.sessionId
     });
     expect(registry.getActiveSession('recording')).toBeNull();
+  });
+
+  it('reports a failed finalization when the encoder exits with an error during stop', async () => {
+    const { registry, events } = setup({ eofGraceMs: 100 });
+    const proc = new FakeProcess({ closeOnStdinEndMs: 10, closeCode: 1 });
+    const started = await startFake(
+      registry,
+      'recording',
+      proc,
+      1,
+      { filePath: 'C:/videos/failed.mp4' },
+      (code) => ({
+        filePath: 'C:/videos/failed.mp4',
+        code,
+        error: 'encoder failed while flushing the recording'
+      })
+    );
+
+    const result = await registry.stopSession('recording', {
+      ownerId: 1,
+      reason: 'operator-stop'
+    });
+    const ended = events.filter((event) => event.channel === 'recording-ended');
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/encoder failed while flushing/);
+    expect(ended).toHaveLength(1);
+    expect(ended[0].payload).toMatchObject({
+      filePath: 'C:/videos/failed.mp4',
+      code: 1,
+      success: false,
+      error: 'encoder failed while flushing the recording',
+      sessionId: started.sessionId
+    });
   });
 
   it('does not announce terminal events for a failed initializer and allows retry', async () => {

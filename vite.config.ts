@@ -121,15 +121,16 @@ export default defineConfig({
             let body = '';
             req.on('data', chunk => { body += chunk; });
             req.on('end', async () => {
-              let targetUrl = 'ws://127.0.0.1:4455';
+              const service = getObsService();
+              let targetUrl = service.url;
               let password = '';
               try {
                 const parsed = JSON.parse(body || '{}');
-                if (parsed.url) targetUrl = String(parsed.url).replace(/192\.168\.\d+\.\d+/, '127.0.0.1');
+                if (parsed.url) targetUrl = String(parsed.url);
                 if (typeof parsed.password === 'string') password = parsed.password;
               } catch (e) {}
               try {
-                const result = await getObsService().connect({ url: targetUrl, password, persist: true });
+                const result = await service.connect({ url: targetUrl, password, persist: true });
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify(result));
               } catch (error: any) {

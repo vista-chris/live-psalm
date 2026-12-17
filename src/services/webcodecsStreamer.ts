@@ -30,6 +30,7 @@ export interface WebCodecsStats {
   framesEncoded: number;
   framesDropped: number;
   queueSize: number;
+  audioQueueSize: number;
   audioDropped: number;
   /** Smoothed audio-clock drift in milliseconds (negative = audio behind). */
   audioDriftMs: number;
@@ -39,9 +40,17 @@ export interface WebCodecsStats {
   audioRate: number;
   /** Timestamp discontinuities that started a new audio segment. */
   audioDiscontinuities: number;
+  /** Latest audio PTS minus latest video PTS on the common session clock. */
+  avSyncOffsetMs: number;
+  avSyncPeakOffsetMs: number;
   /** Video/audio encoder recoveries in the current session. */
   videoRecoveries: number;
   audioRecoveries: number;
+  /** Encoder settings actually used for the current session. */
+  videoCodec: string | null;
+  audioCodec: string | null;
+  /** MediaRecorder reports its negotiated MIME type; WebCodecs has none. */
+  mimeType: string | null;
 }
 
 export type WebCodecsEncoderStage = 'video' | 'audio' | 'pipeline';
@@ -190,18 +199,25 @@ export class WebCodecsStreamer {
   }
 
   getStats(): WebCodecsStats {
+    const clock = this.mediaClock.getStats();
     return {
       fps: this.fps,
       framesEncoded: this.framesEncoded,
       framesDropped: this.framesDropped,
       queueSize: this.videoEncoder?.encodeQueueSize ?? 0,
+      audioQueueSize: this.audioEncoder?.encodeQueueSize ?? 0,
       audioDropped: this.audioDropped,
-      audioDriftMs: this.mediaClock.getStats().audioDriftMs,
-      audioPeakDriftMs: this.mediaClock.getStats().audioPeakDriftMs,
-      audioRate: this.mediaClock.getStats().audioRate,
-      audioDiscontinuities: this.mediaClock.getStats().audioDiscontinuities,
+      audioDriftMs: clock.audioDriftMs,
+      audioPeakDriftMs: clock.audioPeakDriftMs,
+      audioRate: clock.audioRate,
+      audioDiscontinuities: clock.audioDiscontinuities,
+      avSyncOffsetMs: clock.avSyncOffsetMs,
+      avSyncPeakOffsetMs: clock.avSyncPeakOffsetMs,
       videoRecoveries: this.videoRecoveries,
-      audioRecoveries: this.audioRecoveries
+      audioRecoveries: this.audioRecoveries,
+      videoCodec: this.videoConfig?.codec ?? null,
+      audioCodec: this.audioConfig?.codec ?? null,
+      mimeType: null
     };
   }
 

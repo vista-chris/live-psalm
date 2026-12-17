@@ -28,6 +28,28 @@ const SOURCE_SPECS = [
   { name: 'LivePsalms_Ticker', kind: 'text_gdiplus_v2', size: 30, initial: '' }
 ];
 
+/**
+ * The OBS startup probe must target the same WebSocket endpoint the operator
+ * configured, not a hard-coded loopback port.
+ */
+function parseObsEndpoint(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl));
+    if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') return null;
+    const host = parsed.hostname.replace(/^\[|\]$/g, '');
+    if (!host) return null;
+    const parsedPort = parsed.port ? Number(parsed.port) : NaN;
+    const port = Number.isInteger(parsedPort) && parsedPort > 0
+      ? parsedPort
+      : parsed.protocol === 'wss:'
+      ? 443
+      : 4455;
+    return { host, port, secure: parsed.protocol === 'wss:' };
+  } catch {
+    return null;
+  }
+}
+
 /** The text GDI+ source is Windows-only; FreeType is the Linux/macOS kind. */
 function textSourceKind() {
   return process.platform === 'win32' ? 'text_gdiplus_v2' : 'text_ft2_source_v2';
@@ -47,6 +69,10 @@ class ObsService {
     this.url = 'ws://127.0.0.1:4455';
     this.password = '';
     this.pendingConnect = null;
+    this._bridgeListeners = null;
+    this._connectingBridge = null;
+    this._connectAttempt = 0;
+    this._reprovisionPromise = null;
     this.knownInputs = new Set();
     this.provisioned = false;
     this.lastData = null;
@@ -112,6 +138,96 @@ class ObsService {
     return this.status();
   }
 
+  _detachBridgeListeners(bridge = null) {
+    const listeners = this._bridgeListeners;
+    if (!listeners || (bridge && listeners.bridge !== bridge)) return;
+    listeners.bridge.removeListener('state', listeners.onState);
+    listeners.bridge.removeListener('error', listeners.onError);
+    listeners.bridge.removeListener('log', listeners.onLog);
+    this._bridgeListeners = null;
+  }
+
+  _attachBridge(bridge) {
+    this._detachBridgeListeners();
+    const onState = (state) => this._handleBridgeState(bridge, state);
+    const onError = (error) => {
+      if (this.bridge !== bridge) return;
+      this.lastError = error instanceof Error ? error.message : String(error);
+    };
+    const onLog = (message) => console.log('[obs]', message);
+    bridge.on('state', onState);
+    bridge.on('error', onError);
+    bridge.on('log', onLog);
+    this._bridgeListeners = { bridge, onState, onError, onLog };
+  }
+
+  _handleBridgeState(bridge, state) {
+    if (this.bridge !== bridge) return;
+    this.state = state;
+    if (state === 'connected') {
+      this.lastError = '';
+      // The initial connect() path provisions in sequence after awaiting the
+      // bridge.  A later connected event is the bridge's own auto-reconnect.
+      if (this._connectingBridge === bridge) return;
+      if (this.enabled) this._refreshAfterReconnect(bridge);
+      return;
+    }
+    if (state === 'disconnected' || state === 'error') {
+      this.provisioned = false;
+      this.knownInputs.clear();
+    }
+  }
+
+  async _afterConnected(bridge) {
+    if (this.bridge !== bridge || !this.enabled || this.state !== 'connected') return false;
+    this.provisioned = false;
+    this.knownInputs.clear();
+    try {
+      await this.provision();
+    } catch (error) {
+      console.warn('[obs] source provisioning failed:', error.message);
+    }
+    if (this.bridge !== bridge || !this.enabled || this.state !== 'connected') return false;
+    if (this.lastData) {
+      try {
+        await this.push(this.lastData);
+      } catch (error) {
+        console.warn('[obs] replaying the latest program state failed:', error.message);
+      }
+    }
+    return true;
+  }
+
+  _refreshAfterReconnect(bridge) {
+    if (this._reprovisionPromise) return this._reprovisionPromise;
+    const promise = this._afterConnected(bridge)
+      .catch((error) => {
+        console.warn('[obs] re-provisioning after reconnection failed:', error.message);
+      })
+      .finally(() => {
+        if (this._reprovisionPromise === promise) this._reprovisionPromise = null;
+      });
+    this._reprovisionPromise = promise;
+    return promise;
+  }
+
+  async _disconnectBridge() {
+    const bridge = this.bridge;
+    this.bridge = null;
+    this.provisioned = false;
+    this.knownInputs.clear();
+    this._reprovisionPromise = null;
+    if (this._connectingBridge === bridge) this._connectingBridge = null;
+    this._detachBridgeListeners(bridge);
+    if (bridge) {
+      try {
+        await bridge.disconnect();
+      } catch {
+        /* already closed */
+      }
+    }
+  }
+
   /** Connects, authenticates and provisions sources. Idempotent. */
   connect({ url, password, persist = true } = {}) {
     if (!this.enabled) {
@@ -128,77 +244,99 @@ class ObsService {
     if (this.state === 'connected' && this.bridge) return Promise.resolve({ connected: true });
     if (this.pendingConnect) return this.pendingConnect;
 
-    this.pendingConnect = (async () => {
-      await this.disconnect();
-      const bridge = this.bridgeFactory({
-        url: this.url,
-        password: this.password,
-        autoReconnect: true,
-        retryBaseMs: 1000,
-        retryMaxMs: 15000
-      });
-      this.bridge = bridge;
-      bridge.on('state', (state) => {
-        this.state = state;
-      });
-      bridge.on('error', (error) => {
-        this.lastError = error instanceof Error ? error.message : String(error);
-      });
-      bridge.on('log', (message) => console.log('[obs]', message));
+    const attempt = ++this._connectAttempt;
+    let promise;
+    promise = (async () => {
+      let bridge = null;
+      try {
+        await this._disconnectBridge();
+        if (attempt !== this._connectAttempt || !this.enabled) {
+          if (!this.enabled) {
+            this.state = 'disconnected';
+            return {
+              connected: false,
+              enabled: false,
+              error: 'The OBS integration is disabled in Settings.'
+            };
+          }
+          return { connected: false, error: 'The connection attempt was superseded.' };
+        }
 
-      const result = await bridge.connect();
-      // The switch (or a manual disconnect) may have changed while the TCP and
-      // authentication handshake was in flight; never resurrect a connection
-      // the operator turned off.
-      if (this.bridge !== bridge || !this.enabled) {
+        bridge = this.bridgeFactory({
+          url: this.url,
+          password: this.password,
+          autoReconnect: true,
+          retryBaseMs: 1000,
+          retryMaxMs: 15000
+        });
+        this.bridge = bridge;
+        this._connectingBridge = bridge;
+        this.state = 'connecting';
+        this._attachBridge(bridge);
+
+        let result;
         try {
-          await bridge.disconnect();
-        } catch {
-          /* already closed */
-        }
-        this.pendingConnect = null;
-        if (!this.enabled) {
-          this.state = 'disconnected';
-          return { connected: false, enabled: false, error: 'The OBS integration is disabled in Settings.' };
-        }
-        return { connected: false, error: 'The connection attempt was superseded.' };
-      }
-      if (!result.ok) {
-        this.state = 'error';
-        this.lastError = result.error || 'Could not connect to OBS.';
-      } else {
-        this.state = 'connected';
-        this.lastError = '';
-        this.provisioned = false;
-        try {
-          await this.provision();
+          result = await bridge.connect();
         } catch (error) {
-          console.warn('[obs] source provisioning failed:', error.message);
+          result = {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error)
+          };
         }
-        if (this.lastData) {
-          await this.push(this.lastData).catch(() => {});
+
+        // The switch (or a manual disconnect) may have changed while the TCP
+        // and authentication handshake was in flight; never resurrect a
+        // connection the operator turned off or superseded.
+        if (attempt !== this._connectAttempt || this.bridge !== bridge || !this.enabled) {
+          if (this.bridge === bridge) {
+            this._detachBridgeListeners(bridge);
+            this.bridge = null;
+          }
+          try {
+            await bridge.disconnect();
+          } catch {
+            /* already closed */
+          }
+          if (!this.enabled) {
+            this.state = 'disconnected';
+            return {
+              connected: false,
+              enabled: false,
+              error: 'The OBS integration is disabled in Settings.'
+            };
+          }
+          return { connected: false, error: 'The connection attempt was superseded.' };
         }
+
+        if (!result || !result.ok) {
+          this.state = 'error';
+          this.lastError = (result && result.error) || 'Could not connect to OBS.';
+        } else {
+          this.state = 'connected';
+          this.lastError = '';
+          await this._afterConnected(bridge);
+        }
+        return { connected: this.state === 'connected', error: this.lastError || undefined };
+      } catch (error) {
+        this.lastError = error instanceof Error ? error.message : String(error);
+        if (this.state !== 'connected') this.state = this.enabled ? 'error' : 'disconnected';
+        return { connected: this.state === 'connected', error: this.lastError };
+      } finally {
+        if (this._connectingBridge === bridge) this._connectingBridge = null;
+        if (this.pendingConnect === promise) this.pendingConnect = null;
       }
-      this.pendingConnect = null;
-      return { connected: this.state === 'connected', error: this.lastError || undefined };
     })();
 
-    return this.pendingConnect;
+    this.pendingConnect = promise;
+    return promise;
   }
 
   async disconnect() {
-    const bridge = this.bridge;
-    this.bridge = null;
-    this.provisioned = false;
-    this.knownInputs.clear();
+    this._connectAttempt += 1;
+    this.pendingConnect = null;
+    this._connectingBridge = null;
     this.state = 'disconnected';
-    if (bridge) {
-      try {
-        await bridge.disconnect();
-      } catch {
-        /* already closed */
-      }
-    }
+    await this._disconnectBridge();
     return { connected: false };
   }
 
@@ -331,4 +469,4 @@ class ObsService {
   }
 }
 
-module.exports = { ObsService };
+module.exports = { ObsService, parseObsEndpoint };

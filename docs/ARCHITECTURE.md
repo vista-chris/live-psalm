@@ -196,6 +196,19 @@ publishes into a `frame_hub`. The renderer reads it like any MJPEG source
 (`<img crossOrigin=anonymous>`), so preview, program and audience share one
 decoded stream.
 
+`electron/ndi-receiver-manager.cjs` owns each receiver child process. It
+shares one process per `ndi://` source key, counts references per owning
+Electron `webContents`, and releases them on `mjpeg-stop`, renderer crash,
+navigation or app quit. A stop before the receiver's `ready` event clears the
+startup timer and terminates the child. The NDI settings (`ndiQuality`,
+`ndiFps`, `ndiMaxWidth`) are passed to `--quality`, `--fps` and `--max-width`
+when a source starts. After a crash or native source-disconnected error the
+manager restarts it with exponential backoff (three attempts per 30-second
+stability window), notifies renderer windows over `ndi-receiver-state`, and
+publishes the new loopback URL when recovery succeeds. The native receiver
+still polls NDI with no viewers but skips RGB conversion, downscaling and JPEG
+encoding until a frame-hub client connects.
+
 ### 4.5 Compositor
 
 `composite_rgba_over()` is the CPU alpha-over path used by the `--benchmark`
@@ -266,6 +279,21 @@ broadcast. Cameras are acquired only for the PGM/PVW tiles so a wall of scenes
 does not open duplicate device streams; the other tiles render the rest of the
 scene. Escape closes the full-screen surface.
 
+### 4.11 Broadcast diagnostics
+
+`electron/broadcast-diagnostics.cjs` keeps one JSON record per broadcast
+session and is driven by `BroadcastSessionRegistry` callbacks plus the registry's
+emit wrapper in `main.cjs`. The record joins session/owner/encoder process IDs,
+startup and readiness timestamps, actual encoder codec, negotiated MediaRecorder
+MIME type, encoder queues, dropped frames/packets/bytes, transport queue/latency
+figures, audio clock drift, A/V timestamp offset, bounded FFmpeg errors and
+recording finalization status. `stream-stats` events carry a `diagnostics`
+snapshot; `get-broadcast-diagnostics` returns recent records. The renderer's
+`WebCodecsStats` is reported through `broadcast-diagnostics-report` and also
+merged into `src/services/streamStatus.ts`, the shared monitoring store.
+`electron/renderer-lifecycle.cjs` owns the actual main-process crash/reload
+guards and releases a document's broadcast sessions and NDI receivers.
+
 ## 5. Bounded queues and backpressure
 
 | Queue | Bound | Policy when full |
@@ -299,7 +327,11 @@ scene. Escape closes the full-screen surface.
   stops only when the explicit stop path runs or the app quits (the close guard
   warns while live).
 - **OBS** reconnects with exponential backoff in the main process; provisioning
-  is idempotent and never creates duplicate inputs.
+  is idempotent and never creates duplicate inputs. Every successful reconnect
+  clears the input cache, re-provisions and replays the last program state.
+  Bridge listeners are removed on disconnect, pending connects are invalidated
+  by a generation token, and the startup probe plus main/Vite defaults use the
+  operator's configured WebSocket URL.
 - **LAN clients** are independent: one stalled display cannot block others or
   the producer.
 - **App restart** rotates LAN tokens, so a leaked link expires with the session.

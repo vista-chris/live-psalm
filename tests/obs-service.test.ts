@@ -1,9 +1,9 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { ObsService } from '../electron/obs-service.cjs';
+import { describe, expect, it, vi } from 'vitest';
+import { ObsService, parseObsEndpoint } from '../electron/obs-service.cjs';
 
 /**
  * A stand-in for electron/obs-bridge.cjs that keeps an OBS-like input list.
@@ -297,6 +297,190 @@ describe('ObsService master switch', () => {
 
       const reloaded = new ObsService({ configPath, bridgeFactory: () => new FakeBridge() });
       expect(reloaded.status().enabled).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('ObsService reconnect lifecycle', () => {
+  it('clears pending state after a failed handshake and accepts a retry', async () => {
+    class FlakyBridge extends FakeBridge {
+      failConnect = true;
+      async connect() {
+        if (this.failConnect) throw new Error('handshake blew up');
+        return super.connect();
+      }
+    }
+    const bridge = new FlakyBridge();
+    const service = makeService(bridge);
+
+    const failed = await service.connect({ persist: false });
+    expect(failed.connected).toBe(false);
+    expect(failed.error).toContain('handshake blew up');
+    expect(service.pendingConnect).toBeNull();
+
+    bridge.failConnect = false;
+    const retried = await service.connect({ persist: false });
+    expect(retried.connected).toBe(true);
+    expect(service.pendingConnect).toBeNull();
+    expect(bridge.count('CreateInput')).toBe(3);
+  });
+
+  it('clears pending state on disconnect and ignores a stale connection result', async () => {
+    let release: (() => void) | null = null;
+    class HoldBridge extends FakeBridge {
+      async connect() {
+        await new Promise<void>(resolve => {
+          release = resolve;
+        });
+        return super.connect();
+      }
+    }
+    const bridge = new HoldBridge();
+    const service = makeService(bridge);
+    const pending = service.connect({ persist: false });
+    while (!release) await new Promise(resolve => setTimeout(resolve, 0));
+
+    const disconnecting = service.disconnect();
+    expect(service.pendingConnect).toBeNull();
+    (release as () => void)();
+    await disconnecting;
+    const result = await pending;
+    expect(result.connected).toBe(false);
+    expect(service.status().connected).toBe(false);
+    expect(service.pendingConnect).toBeNull();
+    expect(bridge.listenerCount('state')).toBe(0);
+  });
+
+  it('removes bridge listeners on disconnect and does not duplicate them on reconnect', async () => {
+    const bridge = new FakeBridge();
+    const service = makeService(bridge);
+
+    await service.connect({ persist: false });
+    expect(bridge.listenerCount('state')).toBe(1);
+    expect(bridge.listenerCount('error')).toBe(1);
+    expect(bridge.listenerCount('log')).toBe(1);
+
+    await service.disconnect();
+    expect(bridge.listenerCount('state')).toBe(0);
+    expect(bridge.listenerCount('error')).toBe(0);
+    expect(bridge.listenerCount('log')).toBe(0);
+
+    await service.connect({ persist: false });
+    expect(bridge.listenerCount('state')).toBe(1);
+    expect(bridge.listenerCount('error')).toBe(1);
+    expect(bridge.listenerCount('log')).toBe(1);
+  });
+
+  it('stops reconnect handling and ignores bridge events during application shutdown', async () => {
+    const bridge = new FakeBridge();
+    const service = makeService(bridge);
+    await service.connect({ persist: false });
+    bridge.requests.length = 0;
+
+    bridge.state = 'error';
+    bridge.emit('state', 'error');
+    await service.disconnect();
+    expect(service.pendingConnect).toBeNull();
+    expect(service.status().connected).toBe(false);
+    expect(bridge.listenerCount('state')).toBe(0);
+
+    // A late event from the bridge's own reconnect loop must not resurrect the
+    // service or provision sources after shutdown began.
+    bridge.state = 'connected';
+    bridge.emit('state', 'connected');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(service.status().connected).toBe(false);
+    expect(bridge.count('GetInputList')).toBe(0);
+  });
+
+  it('re-provisions and replays the latest program state after an automatic reconnect', async () => {
+    const bridge = new FakeBridge();
+    const service = makeService(bridge);
+    await service.connect({ persist: false });
+    await service.push({
+      title: 'Latest title',
+      content: 'Latest scripture',
+      ticker: 'Latest ticker'
+    });
+    bridge.requests.length = 0;
+
+    bridge.state = 'error';
+    bridge.emit('state', 'error');
+    expect(service.status().connected).toBe(false);
+    bridge.state = 'connected';
+    bridge.emit('state', 'connected');
+
+    await vi.waitFor(() => expect(bridge.count('GetInputList')).toBe(1));
+    await vi.waitFor(() =>
+      expect(
+        bridge.requests.some(
+          request =>
+            request.type === 'SetInputSettings' &&
+            request.data.inputName === 'LivePsalms_Title' &&
+            request.data.inputSettings.text === 'Latest title'
+        )
+      ).toBe(true)
+    );
+    const updates = bridge.requests.filter(request => request.type === 'SetInputSettings');
+    expect(updates).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          data: expect.objectContaining({
+            inputName: 'LivePsalms_Slide',
+            inputSettings: { text: 'Latest scripture' }
+          })
+        })
+      ])
+    );
+    expect(bridge.count('CreateInput')).toBe(0);
+    expect(service.status().connected).toBe(true);
+    expect(bridge.listenerCount('state')).toBe(1);
+  });
+});
+
+describe('ObsService configured endpoint', () => {
+  it('parses ws/wss endpoints for the startup probe', () => {
+    expect(parseObsEndpoint('ws://192.168.1.50:4456')).toEqual({
+      host: '192.168.1.50',
+      port: 4456,
+      secure: false
+    });
+    expect(parseObsEndpoint('wss://obs.example.com/ws')).toEqual({
+      host: 'obs.example.com',
+      port: 443,
+      secure: true
+    });
+    expect(parseObsEndpoint('ws://127.0.0.1')).toEqual({
+      host: '127.0.0.1',
+      port: 4455,
+      secure: false
+    });
+    expect(parseObsEndpoint('http://127.0.0.1:4455')).toBeNull();
+    expect(parseObsEndpoint('not a url')).toBeNull();
+  });
+
+  it('loads and uses the configured endpoint when no URL is supplied to connect', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lp-obs-endpoint-'));
+    const configPath = join(dir, 'obs-connection.json');
+    try {
+      writeFileSync(
+        configPath,
+        JSON.stringify({ url: 'ws://10.0.0.25:4460', password: '', enabled: true })
+      );
+      let seen: any = null;
+      const service = new ObsService({
+        configPath,
+        bridgeFactory: (options: any) => {
+          seen = options;
+          return new FakeBridge();
+        }
+      });
+      const result = await service.connect({ persist: false });
+      expect(result.connected).toBe(true);
+      expect(seen.url).toBe('ws://10.0.0.25:4460');
+      expect(service.status().url).toBe('ws://10.0.0.25:4460');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

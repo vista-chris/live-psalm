@@ -442,6 +442,118 @@ Phase 7 replaces that input path and closes the timing/recovery loop:
   unit tests cover PTS/PCR/PMT structure, timing forwarding, retry and bitrate
   validation.
 
+### 3.15 NDI and OBS reliability
+
+The Phase 1 follow-up fixes secondary broadcast lifecycle gaps without touching
+the RTMP encode/supervisor path.
+
+- **NDI receiver ownership** (`electron/ndi-receiver-manager.cjs`,
+  `electron/main.cjs`): every `ndi://` source key maps to one managed child.
+  Each acquire records the owning Electron `webContents`; `mjpeg-stop`, window
+  destruction, main-frame navigation and renderer-process loss release those
+  references, and the last reference terminates the process. A receiver stopped
+  before its 12 s startup timeout resolves its waiting `mjpeg-start` call with
+  an error, clears all timers and sends SIGTERM. The previous implementation
+  only inserted the child in the map after `ready`, so a concurrent start
+  spawned a second process and a stop before readiness had no entry to clean up.
+- **NDI crash detection and bounded recovery**: the manager treats a nonzero
+  child close, spawn error, startup timeout and the native
+  `{"ok":false,"error":"The NDI source disconnected."}` line as failures. After
+  a receiver that had been ready fails, it emits
+  `ndi-receiver-state {state:'recovering',attempt,maxAttempts}` and retries
+  at 500 ms, 1 s and 2 s (three attempts; a 30 s stable-ready period resets
+  the budget). A failed startup or exhausted recovery emits `state:'error'`.
+  A recovered receiver emits `state:'ready',streamUrl,...` with its new
+  loopback port. `electron/preload.cjs` exposes that receive-only channel and
+  `src/scene/mjpegStreams.ts` replaces the `<img>` source on recovery, marks
+  the source error while retrying and clears it when a frame arrives.
+- **NDI output quality and idle work**: `mjpeg-start` now carries
+  `{quality,fps,maxWidth}` from the new NDI settings
+  (`AppSettings.ndiQuality`, `ndiFps`, `ndiMaxWidth`, defaults 80, 30, 1280)
+  into `--quality`, `--fps` and `--max-width`. `native/ndi_receiver.c` still
+  polls NDI with no frame-hub viewers, so source disconnects are detected, but
+  it skips `frame_to_rgb`, resizing and JPEG encoding while
+  `frame_hub_client_count()` is zero; the first viewer resets the publish
+  deadline and gets a frame immediately. Stats include `idle:true`.
+- **OBS connection ownership** (`electron/obs-service.cjs`): `connect()` now
+  owns a generation token and a promise cleared in `finally`; a thrown or
+  superseded handshake cannot leave `pendingConnect` stuck. `disconnect()`
+  invalidates the pending attempt, clears the reference and detaches all
+  bridge `state`/`error`/`log` listeners before creating the next bridge, so
+  duplicate listeners cannot accumulate. A late connected event from a
+  disabled/disconnected attempt is ignored.
+- **OBS re-provision and replay**: the bridge continues its own exponential
+  reconnect; its next `state:'connected'` (outside the initial awaited
+  connect) sets the service connected, clears `provisioned`/`knownInputs`,
+  runs `provision()` again, then replays the last `push()` payload. Inputs are
+  still de-duplicated with `GetInputList`; a brief disconnect no longer leaves
+  stale text or missing sources in OBS.
+- **OBS configured endpoint and shutdown**: `parseObsEndpoint()` makes the
+  startup probe use the host/port from the saved `ObsService.url`; main's
+  `obs-connect` and HTTP `/api/obs/connect` defaults and the Vite dev
+  middleware use that configured URL instead of forcing localhost:4455 (and
+  no longer rewrite a LAN address). `before-quit` now holds the first quit
+  until `obsService.disconnect()` has detached listeners and closed cleanly;
+  NDI's `shutdownAll()` kills both starting and ready receivers without
+  scheduling recovery. Renderer-side OBS dev code returns after handing the
+  connection to the Vite service, avoiding the duplicate renderer WebSocket;
+  the legacy request listener also removes itself on timeout.
+
+### 3.16 Broadcast diagnostics and Phase 9 test coverage
+
+`electron/broadcast-diagnostics.cjs` is a plain-JSON record per broadcast
+session, wired into the live `BroadcastSessionRegistry` callbacks and event
+emit path in `electron/main.cjs` (not a parallel test-only path):
+
+- Session `id`, kind, owner/renderer OS pid and every encoder/supervisor pid
+  tracked by `knownProcessIds` (attachProcess plus native child groups).
+- `createdAt`, `startedAt`, `stoppingAt`, `finalizedAt`, `startupMs`,
+  `readinessMs` (first `live`/first stats) and recording `finalizationMs`.
+- `codec`, `audioCodec`, `mimeType`: main records the encoder actually chosen
+  for native/FFmpeg/WebCodecs; `StreamingModal` reports the negotiated
+  `MediaRecorder.mimeType` for the active WebM and local-recording paths.
+- WebCodecs `queueSize`, `audioQueueSize`, `framesDropped`/`audioDropped`,
+  audio clock drift (current/peak/rate/discontinuities), recoveries and
+  `avSyncOffsetMs`/`avSyncPeakOffsetMs`. `MediaClock` now computes the offset
+  from the latest video and mapped audio PTS on the shared session clock.
+  `WebCodecsStats` is also passed into `streamStatus.applyStats({webcodecs})`,
+  the same store read by the footer/monitoring surfaces.
+- Main transport queue/outstanding bytes plus renderer `MediaTransportSender`
+  sender queues, `droppedPackets`, `droppedBytes` and end-to-end acknowledgement
+  latency (`last`/average/max/samples), aggregated with main transport drops.
+- Bounded `ffmpegErrors` (native/FFmpeg stream logs and terminal errors), and
+  `recordingFinalization` with status, success, file path, code, error,
+  duration and finalization time.
+
+`stream-stats` payloads are enriched with a `diagnostics` snapshot by the
+registry emit wrapper; `get-broadcast-diagnostics` returns recent records;
+`broadcast-diagnostics-report` is the renderer-to-main WebCodecs/sender report
+channel. `recording-ended` now carries `success: !error`, `_shutdownSession`
+returns `success:false` when the encoder already recorded an error, and the
+active `StreamingModal` treats a false stop result as a finalization error
+instead of reporting a successful save.
+
+Renderer crash/reload handling was moved into `electron/renderer-lifecycle.cjs`
+and is still attached by `main.cjs`; tests drive that exact helper and registry.
+The native soak remains the long-duration real-encoder test and is now part of
+`test:all` and the Ubuntu CI job (short 2×15 s cycles in CI; default 3×60 s
+locally).
+
+**Phase 9 coverage matrix (all tests use the active implementation classes):**
+
+| Requirement | Test(s) |
+| --- | --- |
+| Concurrent start/stop | `broadcast-session.test.ts`: rejects a second concurrent start, makes concurrent stops single-flight, serializes a new start after an in-flight stop |
+| Renderer crash/reload | `renderer-lifecycle.test.ts` (destroyed/navigation/crash reload budget) plus `broadcast-session.test.ts` `stops stream and recording on renderer crash/reload` |
+| Recording finalization | `broadcast-session.test.ts` waits for finalization, successful event `success:true`, unexpected-exit `success:false`, failed finalization during stop; `broadcast-diagnostics.test.ts` records the same |
+| Media transport ordering | `media-transport.test.ts` slow-consumer drain/ordering; `media-transport-sender.test.ts` one-in-flight order |
+| Backpressure | `media-transport.test.ts` overflow/drain; `media-transport-sender.test.ts` bounded queue, drop/IDR resume and explicit overflow |
+| WebCodecs failure/recovery | `webcodecs-streamer-recovery.test.ts` all four recovery/bitrate cases; `media-clock.test.ts` and `webcodecs-ffmpeg-sync.test.ts` |
+| A/V synchronization | real FFmpeg `webcodecs-ffmpeg-sync.test.ts` markers for normal, delay, drift and discontinuity; `media-clock.test.ts` timestamp-offset diagnostic |
+| FFmpeg startup failure | `broadcast-session.test.ts` spawn error during startup (`spawn ffmpeg ENOENT`); `native-supervisor.test.sh` fake encoder exiting at startup; `broadcast-diagnostics.test.ts` silent startup failure |
+| Native engine shutdown | `native-supervisor.test.sh` and `native-engine.test.sh` graceful drain/EOF/SIGTERM/KILL/no-orphan paths |
+| Long-duration streaming | `native-soak.test.sh` real 1280×720 4 Mbps stream cycles with RSS/fd/orphan/duration checks; wired into `test:all` and `.github/workflows/release.yml` |
+
 ---
 
 ## 4. Tests and results
@@ -452,7 +564,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (24 files) | `npx vitest run` | **214 passed** (includes 26 new Phase 7 cases: media-clock 5, muxer/input/args 8, manager 3, recovery/bitrate 4, real FFmpeg A/V sync 4, drift-rate 1, timing forwarding 1) |
+| Unit (28 files) | `npx vitest run` | **245 passed** (includes 16 new Phase 9 cases: diagnostics 6, renderer lifecycle 4, stream-status 2, sender latency 1, A/V clock 1, failed tests/session lifecycle 2) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |

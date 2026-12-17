@@ -35,6 +35,10 @@ export interface MediaTransportSenderStats {
   maxQueuedPackets: number;
   awaitingKeyframe: boolean;
   failed: string | null;
+  lastLatencyMs: number;
+  averageLatencyMs: number;
+  maxLatencyMs: number;
+  latencySamples: number;
 }
 
 /** Presentation timing carried alongside a timestamped WebCodecs packet. */
@@ -60,6 +64,7 @@ interface QueuedPacket {
   size: number;
   key: boolean;
   timing?: MediaPacketTiming;
+  queuedAt: number;
 }
 
 interface FlushWaiter {
@@ -87,7 +92,11 @@ export class MediaTransportSender {
     keyframes: 0,
     recoveries: 0,
     maxQueuedBytes: 0,
-    maxQueuedPackets: 0
+    maxQueuedPackets: 0,
+    lastLatencyMs: 0,
+    maxLatencyMs: 0,
+    latencySamples: 0,
+    latencyTotalMs: 0
   };
 
   constructor(options: MediaTransportSenderOptions) {
@@ -142,7 +151,13 @@ export class MediaTransportSender {
       }
     }
 
-    this.queue.push({ bytes, size, key: isKey, timing: normalizedTiming });
+    this.queue.push({
+      bytes,
+      size,
+      key: isKey,
+      timing: normalizedTiming,
+      queuedAt: Date.now()
+    });
     this.queuedBytes += size;
     this.stats.maxQueuedBytes = Math.max(this.stats.maxQueuedBytes, this.queuedBytes);
     this.stats.maxQueuedPackets = Math.max(this.stats.maxQueuedPackets, this.queue.length);
@@ -232,6 +247,11 @@ export class MediaTransportSender {
     this.stats.packetsSent += 1;
     this.stats.bytesSent += packet.size;
     if (packet.key) this.stats.keyframes += 1;
+    const latency = Math.max(0, Date.now() - packet.queuedAt);
+    this.stats.lastLatencyMs = latency;
+    this.stats.maxLatencyMs = Math.max(this.stats.maxLatencyMs, latency);
+    this.stats.latencySamples += 1;
+    this.stats.latencyTotalMs += latency;
     this.pump();
     this.maybeResolveIdle();
   }
@@ -302,12 +322,15 @@ export class MediaTransportSender {
   }
 
   getStats(): MediaTransportSenderStats {
+    const { latencyTotalMs, ...stats } = this.stats;
     return {
-      ...this.stats,
+      ...stats,
       queuedPackets: this.queue.length,
       queuedBytes: this.queuedBytes,
       awaitingKeyframe: this.awaitingKeyframe,
-      failed: this.failed
+      failed: this.failed,
+      averageLatencyMs:
+        stats.latencySamples > 0 ? latencyTotalMs / stats.latencySamples : 0
     };
   }
 }

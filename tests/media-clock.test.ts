@@ -90,4 +90,19 @@ describe('MediaClock', () => {
     const first = clock.mapAudioTimestampUs(5_000_000, 2_000_000, 20_000);
     expect(first.timestampUs).toBe(2_000_000);
   });
+
+  it('reports the latest and peak audio-minus-video presentation offset', () => {
+    const clock = new MediaClock(1_000_000);
+    clock.mapVideoTimestampUs(1_033_333); // 33.333 ms
+    clock.mapAudioTimestampUs(5_000_000, 1_050_000, 20_000); // 50 ms
+    expect(clock.getStats().avSyncOffsetMs).toBeCloseTo(16.667, 2);
+    expect(clock.getStats().avSyncPeakOffsetMs).toBeCloseTo(16.667, 2);
+
+    clock.mapVideoTimestampUs(1_050_000); // now both streams are at 50 ms
+    expect(clock.getStats().avSyncOffsetMs).toBe(0);
+    expect(clock.getStats().avSyncPeakOffsetMs).toBeCloseTo(16.667, 2);
+    clock.reset();
+    expect(clock.getStats().avSyncOffsetMs).toBe(0);
+    expect(clock.getStats().avSyncPeakOffsetMs).toBe(0);
+  });
 });

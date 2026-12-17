@@ -716,76 +716,88 @@ static int cmd_serve(const char* wanted_source, int quality, int target_fps, int
   double last_stats = now_ms();
   double last_publish = 0;
   double min_publish_interval_ms = 1000.0 / (double)(target_fps > 0 ? target_fps : 30);
+  int had_clients = 0;
 
   while (!g_stop) {
     NDIlib_video_frame_v2_t video;
     memset(&video, 0, sizeof(video));
     NDIlib_frame_type_e frame_type = g_ndi->recv_capture_v2(receiver, &video, NULL, NULL, 200);
+    int clients_now = frame_hub_client_count(hub);
+    if (clients_now > 0 && had_clients == 0) {
+      /* A new viewer must not wait for the next fps interval. */
+      last_publish = 0;
+    }
+    had_clients = clients_now;
 
     if (frame_type == NDIlib_frame_type_video) {
       int width = video.xres;
       int height = video.yres;
       if (width > 0 && height > 0) {
-        size_t needed = (size_t)width * (size_t)height * 3;
-        if (needed > rgb_capacity) {
-          uint8_t* next = (uint8_t*)realloc(rgb, needed);
-          if (next) {
-            rgb = next;
-            rgb_capacity = needed;
+        /* The receiver itself must keep polling so disconnects stay visible,
+         * but a source with no MJPEG viewers needs no RGB conversion, resize,
+         * JPEG encoding or fan-out work.  The latest frame is simply freed. */
+        if (clients_now > 0) {
+          size_t needed = (size_t)width * (size_t)height * 3;
+          if (needed > rgb_capacity) {
+            uint8_t* next = (uint8_t*)realloc(rgb, needed);
+            if (next) {
+              rgb = next;
+              rgb_capacity = needed;
+            }
           }
-        }
-        if (rgb && needed <= rgb_capacity) {
-          frame_to_rgb(&video, rgb);
+          if (rgb && needed <= rgb_capacity) {
+            frame_to_rgb(&video, rgb);
 
-          double now = now_ms();
-          if (last_publish > 0 && now - last_publish < min_publish_interval_ms) {
-            frames_dropped += 1;
-          } else {
-            last_publish = now;
-            /* Downscale before JPEG: the renderer shows NDI in a tile or a
-             * 1080p scene, so encoding the camera's full 4K raster would burn
-             * CPU for pixels that are never displayed. */
-            const uint8_t* jpeg_source = rgb;
-            int jpeg_width = width;
-            int jpeg_height = height;
-            if (max_width > 0 && width > max_width) {
-              int dst_width = max_width & ~1;
-              int dst_height = (int)((double)height * (double)dst_width / (double)width) & ~1;
-              if (dst_height < 2) dst_height = 2;
-              size_t dst_bytes = (size_t)dst_width * (size_t)dst_height * 3;
-              if (dst_bytes > scaled_capacity) {
-                uint8_t* next = (uint8_t*)realloc(scaled, dst_bytes);
-                if (next) {
-                  scaled = next;
-                  scaled_capacity = dst_bytes;
+            double now = now_ms();
+            if (last_publish > 0 && now - last_publish < min_publish_interval_ms) {
+              frames_dropped += 1;
+            } else {
+              last_publish = now;
+              /* Downscale before JPEG: the renderer shows NDI in a tile or a
+               * 1080p scene, so encoding the camera's full 4K raster would burn
+               * CPU for pixels that are never displayed. */
+              const uint8_t* jpeg_source = rgb;
+              int jpeg_width = width;
+              int jpeg_height = height;
+              if (max_width > 0 && width > max_width) {
+                int dst_width = max_width & ~1;
+                int dst_height = (int)((double)height * (double)dst_width / (double)width) & ~1;
+                if (dst_height < 2) dst_height = 2;
+                size_t dst_bytes = (size_t)dst_width * (size_t)dst_height * 3;
+                if (dst_bytes > scaled_capacity) {
+                  uint8_t* next = (uint8_t*)realloc(scaled, dst_bytes);
+                  if (next) {
+                    scaled = next;
+                    scaled_capacity = dst_bytes;
+                  }
+                }
+                if (scaled && dst_bytes <= scaled_capacity) {
+                  resize_rgb_bilinear(rgb, width, height, scaled, dst_width, dst_height);
+                  jpeg_source = scaled;
+                  jpeg_width = dst_width;
+                  jpeg_height = dst_height;
                 }
               }
-              if (scaled && dst_bytes <= scaled_capacity) {
-                resize_rgb_bilinear(rgb, width, height, scaled, dst_width, dst_height);
-                jpeg_source = scaled;
-                jpeg_width = dst_width;
-                jpeg_height = dst_height;
+              if (encode_jpeg(jpeg_source, jpeg_width, jpeg_height, quality, &jpeg) && jpeg.length > 0) {
+                frame_hub_publish(hub, jpeg.data, jpeg.length);
+                last_jpeg_width = jpeg_width;
+                last_jpeg_height = jpeg_height;
+                frames += 1;
+                frames_since_stats += 1;
               }
             }
-            if (encode_jpeg(jpeg_source, jpeg_width, jpeg_height, quality, &jpeg) && jpeg.length > 0) {
-              frame_hub_publish(hub, jpeg.data, jpeg.length);
-              last_jpeg_width = jpeg_width;
-              last_jpeg_height = jpeg_height;
-              frames += 1;
-              frames_since_stats += 1;
-            }
           }
-          if (width != last_width || height != last_height) {
-            printf(
-              "{\"event\":\"video\",\"width\":%d,\"height\":%d,\"fourcc\":%u}\n",
-              width,
-              height,
-              (unsigned)video.FourCC
-            );
-            fflush(stdout);
-            last_width = width;
-            last_height = height;
-          }
+        }
+        if (width != last_width || height != last_height) {
+          printf(
+            "{\"event\":\"video\",\"width\":%d,\"height\":%d,\"fourcc\":%u}\n",
+            width,
+            height,
+            (unsigned)video.FourCC
+          );
+          fflush(stdout);
+          last_width = width;
+          last_height = height;
         }
       }
       g_ndi->recv_free_video_v2(receiver, &video);
@@ -799,7 +811,7 @@ static int cmd_serve(const char* wanted_source, int quality, int target_fps, int
       double elapsed = (current - last_stats) / 1000.0;
       printf(
         "{\"event\":\"stats\",\"fps\":%.1f,\"frames\":%llu,\"width\":%d,\"height\":%d,"
-        "\"jpegWidth\":%d,\"jpegHeight\":%d,\"clients\":%d,\"fpsCapped\":%llu}\n",
+        "\"jpegWidth\":%d,\"jpegHeight\":%d,\"clients\":%d,\"fpsCapped\":%llu,\"idle\":%s}\n",
         elapsed > 0 ? (double)frames_since_stats / elapsed : 0.0,
         frames,
         last_width,
@@ -807,7 +819,8 @@ static int cmd_serve(const char* wanted_source, int quality, int target_fps, int
         last_jpeg_width,
         last_jpeg_height,
         frame_hub_client_count(hub),
-        frames_dropped
+        frames_dropped,
+        frame_hub_client_count(hub) == 0 ? "true" : "false"
       );
       fflush(stdout);
       last_stats = current;

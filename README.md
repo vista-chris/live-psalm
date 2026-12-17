@@ -90,6 +90,13 @@ broadcast reconnect loop can restart it. The real FFmpeg sync tests measure
 the decoded position of a video flash and audio beep under normal timing,
 audio delay, 1 % clock drift and a timestamp discontinuity.
 
+Broadcast diagnostics expose one record per session with unique session and
+process IDs, startup/readiness timing, actual codec and MediaRecorder MIME
+type, encoder queues, dropped frames/packets/bytes, transport latency,
+audio drift, A/V timestamp offset, FFmpeg errors and recording finalization.
+Main enriches `stream-stats` with a diagnostics snapshot and WebCodecs
+`onStats` is merged into the shared stream-status store.
+
 The native FFmpeg supervisor drains queued relay data, closes FFmpeg stdin
 gracefully and waits for exit before escalating SIGINT → SIGKILL against the
 whole child process group. Expected stops are distinguished from crashes and
@@ -183,12 +190,17 @@ setup) for streaming and recording.
 ### Tests
 
 ```bash
-npm run test:all     # typecheck + unit + OBS protocol + native regression
+npm run test:all     # typecheck + unit + OBS protocol + native regression + soak
 npm test             # vitest: renderer and Electron modules
 npm run test:node    # OBS WebSocket v5 protocol (node:test)
 npm run test:native  # builds the engine and exercises the real ffmpeg
 npm run test:soak    # repeated start/encode/stop cycles, leak checks
 ```
+
+The Ubuntu CI job runs a short 2×15 s native soak after the native regression
+suite; local `test:all` uses the full default soak (3×60 s). The long soak is a
+real FFmpeg stream/encode/stop cycle that checks RSS, file descriptors,
+orphaned processes and final recording duration.
 
 The native suite includes a deliberate deadlock regression: a fake encoder that
 never reads stdin while flooding stderr must be detected, killed and reaped.
@@ -223,6 +235,18 @@ pipeline. NDI audio is not routed yet. NDI input is currently enabled on Linux;
 other platforms report it as unavailable. If the runtime is somewhere else,
 start the app with `NDI_RUNTIME_DIR=/path/to/ndi/lib`; `~/.local/lib/ndi` and
 `~/.local/opt/ndi-sdk/lib` are checked automatically.
+
+NDI receiver quality, frame-rate cap and maximum width are configured in
+**Settings → OBS and network → NDI input**; values apply the next time a source
+opens. Receivers are shared per source and owned per window, terminated if the
+window or last viewer goes away before startup completes, and restarted with a
+new loopback URL after a crash (three attempts within the stability window).
+The renderer receives `ndi-receiver-state` updates and reattaches its image when
+the receiver recovers. The native receiver does no RGB conversion, scaling or
+JPEG encoding while its frame hub has no viewers. OBS connections also
+re-provision and replay the latest slide after an automatic reconnect, and the
+startup probe uses the configured OBS WebSocket endpoint rather than a fixed
+localhost port.
 
 ## Project layout
 

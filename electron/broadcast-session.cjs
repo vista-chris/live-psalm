@@ -123,6 +123,8 @@ class BroadcastSession {
     this.initToken = new CancellationToken();
     this.shutdownToken = new CancellationToken();
     this.process = null;
+    this.knownProcessIds = new Set();
+    this.stoppingAt = null;
     this.resources = new Map();
     this.resourceSeq = 0;
     this.webcodecs = {
@@ -176,6 +178,7 @@ class BroadcastSession {
     }
 
     this.process = proc;
+    if (Number.isInteger(proc.pid) && proc.pid > 0) this.knownProcessIds.add(proc.pid);
     const onClose = typeof options.onClose === 'function' ? options.onClose : null;
 
     const finish = (code, signal, spawnError) => {
@@ -318,6 +321,7 @@ class BroadcastSession {
   trackChildGroup(pid) {
     const value = Number(pid);
     if (!Number.isInteger(value) || value <= 0 || value === process.pid) return;
+    this.knownProcessIds.add(value);
     if (this.finalized) {
       try {
         this.registry.killProcessGroup(value, 'SIGKILL');
@@ -423,6 +427,10 @@ class BroadcastSessionRegistry {
     this.now = typeof options.now === 'function' ? options.now : Date.now;
     this.idFactory = typeof options.idFactory === 'function' ? options.idFactory : null;
     this.logger = options.logger || console;
+    this.onSessionCreated =
+      typeof options.onSessionCreated === 'function' ? options.onSessionCreated : () => {};
+    this.onSessionFinalized =
+      typeof options.onSessionFinalized === 'function' ? options.onSessionFinalized : () => {};
 
     this.flushDelayMs = options.flushDelayMs !== undefined ? Math.max(0, Number(options.flushDelayMs) || 0) : 250;
     this.eofGraceMs = options.eofGraceMs !== undefined ? Math.max(0, Number(options.eofGraceMs) || 0) : 2000;
@@ -624,7 +632,8 @@ class BroadcastSessionRegistry {
         if (!session.endEventEmitted) {
           const ended = {
             filePath: info.filePath || session.meta.filePath || '',
-            code: info.code !== undefined ? info.code : null
+            code: info.code !== undefined ? info.code : null,
+            success: !info.error
           };
           if (info.error) ended.error = info.error;
           this._emitFromSession(session, 'recording-ended', ended);
@@ -634,6 +643,15 @@ class BroadcastSessionRegistry {
 
     session.finalized = true;
     session.finalizing = false;
+    try {
+      this.onSessionFinalized(session, info || {});
+    } catch (error) {
+      this.logger?.warn?.(
+        `[broadcast] diagnostics session-finalized hook failed: ${
+          error && error.message ? error.message : String(error)
+        }`
+      );
+    }
     this.sessions.delete(session.id);
     this._notifyActivityChange();
   }
@@ -750,6 +768,15 @@ class BroadcastSessionRegistry {
     const starting = { session, promise: null };
     slot.starting = starting;
     this.sessions.set(session.id, session);
+    try {
+      this.onSessionCreated(session);
+    } catch (error) {
+      this.logger?.warn?.(
+        `[broadcast] diagnostics session-created hook failed: ${
+          error && error.message ? error.message : String(error)
+        }`
+      );
+    }
     this._notifyActivityChange();
     const promise = this._runStart(slot, session, initialize);
     starting.promise = promise;
@@ -809,6 +836,7 @@ class BroadcastSessionRegistry {
     session.silent = session.silent || Boolean(options.silent);
     session.stopReason = options.reason || 'stop-requested';
     session.state = 'stopping';
+    if (session.stoppingAt === null) session.stoppingAt = this.now();
     session.shutdownToken.cancel(session.stopReason);
     if (options.error) {
       session.pendingStopError = String(options.error);
@@ -872,7 +900,7 @@ class BroadcastSessionRegistry {
         }
         if (!session.finalized) this._finalizeSession(session, {});
         return {
-          success: !session.forceKillTimedOut && !session.pendingStopError,
+          success: !session.forceKillTimedOut && !session.pendingStopError && !session.error,
           sessionId: session.id,
           ...(session.error ? { error: session.error } : {}),
           ...(session.mediaFinalization ? { media: session.mediaFinalization } : {})

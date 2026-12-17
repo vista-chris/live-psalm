@@ -2003,7 +2003,10 @@ export class StorageService {
       apiBibleEnabled: false, // OFF by default as requested by user
       networkServerPort: 3000,
       churchProfile: profile,
-      obsAlphaBackground: false
+      obsAlphaBackground: false,
+      ndiQuality: 80,
+      ndiFps: 30,
+      ndiMaxWidth: 1280
     };
   }
 
@@ -2028,5 +2031,4 @@ export class StorageService {
     } catch (e) {}
   }
 }
-
 

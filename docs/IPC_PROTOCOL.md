@@ -54,7 +54,8 @@ Rules:
 | `stream-video-chunk` | `Uint8Array`, `boolean` (keyframe), optional timing | legacy compatibility; active path uses invoke with timing |
 | `stream-audio-chunk` | `Uint8Array`, optional timing | legacy compatibility; active path uses invoke with timing |
 | `recording-data` | `Uint8Array` (WebM chunk) | legacy compatibility; active path uses invoke |
-| `mjpeg-stop` | `{ key: string }` | stops a native MJPEG bridge |
+| `broadcast-diagnostics-report` | `{ kind: 'stream'\|'recording', webcodecs?: WebCodecsStats, transports?: Record<string, MediaTransportSenderStats>, mimeType?, codec?, audioCodec?, engine? }` | renderer-side telemetry for the active owner's session |
+| `mjpeg-stop` | `{ key: string }` | releases this renderer's reference; the last owner stops the native MJPEG bridge or NDI receiver |
 
 ### 1.3 Request/response (renderer → main → renderer)
 
@@ -68,7 +69,7 @@ Rules:
 | `get-window-status` | — | `{ audience: boolean, stage: boolean, led: boolean }` |
 | `get-obs-output-dir` | — | `string` |
 | `get-obs-status` | — | `{ connected, state, error?, url }` |
-| `obs-connect` | `{ url, password }` | `{ connected, error? }` |
+| `obs-connect` | `{ url?, password? }` | `{ connected, error? }`; omitted URL uses the configured endpoint |
 | `obs-disconnect` | — | `{ connected: false }` |
 | `obs-set-enabled` | `boolean` | `{ connected, enabled, state, error?, url }` |
 | `obs-sync` | `{ title, content, subtitle, ticker, isBlack, isClear }` | `{ ok, obsConnected, error? }` |
@@ -92,8 +93,9 @@ Rules:
 | `stop-recording` | `{ error?: string }` | `{ success, error?, media? }` (awaits transport flush and finalisation) |
 | `get-default-recording-dir` | — | `string` |
 | `get-system-stats` | — | `{ rssMb, usedMemPct, load1m, cpuCount }` |
+| `get-broadcast-diagnostics` | — | recent diagnostics records (bounded, newest first) |
 | `ndi-list-sources` | — | `{ ok, available, sources: [{name,url}], error? }` |
-| `mjpeg-start` | `{ urls, key }` | `{ ok, url, port, engine }` |
+| `mjpeg-start` | `{ urls, key, options?: { quality, fps, maxWidth } }` | `{ native, engine, streamUrl, error? }`; NDI options map to `--quality`, `--fps` and `--max-width` |
 
 `start-stream` payload:
 
@@ -139,10 +141,28 @@ delay to avoid doubling it.
 | `broadcast-payload` | `BroadcastPayload` (slide, theme, countdown, lower third, media, stage, alerts) |
 | `displays-changed` | `DisplayInfo[]` |
 | `stream-state` | `{ state: 'connecting'\|'live'\|'ended'\|'error', error?, engine?, code? }` |
-| `stream-stats` | `{ frames, fps, bitrateKbps, dropped, speed, timeSeconds }` |
+| `stream-stats` | `{ frames, fps, bitrateKbps, dropped, speed, timeSeconds, diagnostics?: BroadcastDiagnosticsSnapshot }` (renderer also stores `webcodecs?: WebCodecsStats` from `onStats`) |
 | `stream-log` | `string` |
 | `stream-ended` | — |
-| `recording-ended` | `{ filePath, code?, error? }` |
+| `recording-ended` | `{ filePath, code?, error?, success: boolean }`; `success` is false whenever `error` is present |
+| `ndi-receiver-state` | `{ key, source, state: 'recovering'\|'error'\|'ready', error?, attempt?, maxAttempts?, streamUrl?, recovered? }` |
+
+`ndi-receiver-state` is sent to renderer windows for NDI lifecycle changes.
+`recovering` carries the failed attempt and budget; `error` means the budget was
+exhausted; `ready` with `recovered:true` carries the new loopback stream URL.
+The `mjpeg-start` success response is the initial ready notification.
+
+`BroadcastDiagnosticsSnapshot` includes `sessionId`, `kind`, owner/renderer and
+encoder `processIds`, `createdAt`/`startedAt`/`firstLiveAt` with `startupMs` and
+`readinessMs`, `codec`/`audioCodec`/`mimeType`, encoder queue sizes
+(video + audio), `droppedFrames`/`droppedAudioFrames`/`droppedPackets`/
+`droppedBytes`, transport queue/outstanding bytes and acknowledgement latency
+(last/average/max/samples), audio drift (`audioDriftMs`, peak, rate,
+discontinuities), `avSyncOffsetMs`/`avSyncPeakOffsetMs`, bounded
+`ffmpegErrors`, and `recordingFinalization` (`status`, `success`, `filePath`,
+`error`, `code`, times). `stream-stats` is enriched on every emit by the main
+registry wrapper; `broadcast-diagnostics-report` updates it from the renderer
+and triggers a fresh enriched `stream-stats` snapshot for streams.
 
 ---
 
@@ -275,6 +295,13 @@ WebSocket).
   disconnect. Missing-password and invalid-URL errors do not retry.
 - Provisioning uses `GetInputList` before `CreateInput` (no duplicates) and
   reuses an existing browser source for the overlay.
+- `ObsService` removes the previous bridge's `state`/`error`/`log` listeners
+  before attaching a new bridge; `disconnect()` also invalidates a pending
+  connect and clears its promise.  A bridge auto-reconnect (`state: connected`)
+  re-runs provisioning and replays the last `push()` payload.
+- The startup probe, main IPC defaults and Vite dev middleware use
+  `ObsService.url` (the saved configured `ws://` or `wss://` endpoint), not a
+  hard-coded loopback address.
 - Connection settings are stored in `<userData>/obs-connection.json` with mode
   `0600`; the dev server uses `~/.live-psalms/obs-connection-dev.json`.
 

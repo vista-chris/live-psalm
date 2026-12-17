@@ -20,7 +20,7 @@
     "test:watch": "vitest",
     "test:node": "node --test tests/obs-bridge.test.cjs",
     "test:native": "bash tests/native-engine.test.sh && bash tests/native-supervisor.test.sh",
-    "test:all": "npm run typecheck && npm run test && npm run test:node && npm run test:native",
+    "test:all": "npm run typecheck && npm run test && npm run test:node && npm run test:native && npm run test:soak",
     "start": "node scripts/start-electron.cjs",
     "start:sandboxed": "electron .",
     "test:soak": "bash tests/native-soak.test.sh"

@@ -12,7 +12,10 @@ const {
   extractToken,
   BROADCAST_MESSAGE_ROLES
 } = require('./local-auth.cjs');
-const { ObsService } = require('./obs-service.cjs');
+const { ObsService, parseObsEndpoint } = require('./obs-service.cjs');
+const { NdiReceiverManager } = require('./ndi-receiver-manager.cjs');
+const { BroadcastDiagnostics } = require('./broadcast-diagnostics.cjs');
+const { attachRendererLifecycle } = require('./renderer-lifecycle.cjs');
 const { SseHub } = require('./sse-hub.cjs');
 const {
   BroadcastSessionRegistry,
@@ -97,6 +100,7 @@ if (!linuxSandbox.available) {
 const localAuth = new LocalAuth();
 /** One OBS Studio bridge for the whole app (see electron/obs-service.cjs). */
 let obsService = null;
+let ndiReceivers = null;
 const lanRateLimiter = new RateLimiter({ limit: 120, windowMs: 60_000 });
 const broadcastRateLimiter = new RateLimiter({ limit: 60, windowMs: 60_000 });
 const MAX_BROADCAST_BODY_BYTES = 512 * 1024;
@@ -171,9 +175,23 @@ let allowWindowClose = false;
  * never mutate a newer session, and renderer crash/reload, window destruction
  * and app quit all route through the same shutdown paths.
  */
+const broadcastDiagnostics = new BroadcastDiagnostics();
 const broadcastSessions = new BroadcastSessionRegistry({
-  emit: (_session, channel, payload) => sendStreamEvent(channel, payload),
-  onActiveChange: (active) => updateStreamPowerSave(active)
+  emit: (session, channel, payload) => {
+    const enriched = broadcastDiagnostics.observeEvent(session, channel, payload);
+    sendStreamEvent(channel, enriched);
+  },
+  onActiveChange: (active) => updateStreamPowerSave(active),
+  onSessionCreated: (session) => {
+    let rendererPid = null;
+    try {
+      rendererPid = webContents.fromId(session.ownerId)?.getOSProcessId?.() ?? null;
+    } catch {
+      /* a renderer may already be gone while its session is being finalized */
+    }
+    broadcastDiagnostics.registerSession(session, { rendererPid });
+  },
+  onSessionFinalized: (session, info) => broadcastDiagnostics.observeFinalized(session, info)
 });
 
 // Default directory for Direct OBS File Output (Text GDI+ Read-from-file integration)
@@ -599,7 +617,7 @@ function startLocalNetworkServer() {
             sendJson(res, 503, { connected: false, error: 'OBS bridge is not available.' });
             return;
           }
-          const url = typeof data.url === 'string' && data.url ? data.url : 'ws://127.0.0.1:4455';
+          const url = typeof data.url === 'string' && data.url ? data.url : obsService.url;
           const password = typeof data.password === 'string' ? data.password : '';
           try {
             const result = await obsService.connect({ url, password, persist: true });
@@ -784,46 +802,15 @@ function guardWebviewAttach(win) {
   });
 }
 
-/**
- * A renderer crash used to take the whole UI down with it.  Reload it instead,
- * but only a couple of times in a minute, so a deterministic crash cannot spin
- * forever.  Scene sources are the usual culprit, and the scene is restored from
- * storage on reload, so the operator loses nothing but a moment.
- */
-const rendererCrashTimes = new Map();
-app.on('web-contents-created', (_event, contents) => {
-  const ownerId = contents.id;
-  const stopOwnedSessions = (reason) => {
-    void broadcastSessions.stopForOwner(ownerId, reason).catch((error) => {
-      console.warn(
-        `[broadcast] failed to stop sessions for renderer ${ownerId}: ${
-          error && error.message ? error.message : String(error)
-        }`
-      );
-    });
-  };
-  contents.on('destroyed', () => stopOwnedSessions('renderer-destroyed'));
-  contents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-    // A main-frame reload/navigation is a new renderer document.  Do not let
-    // the old document's encoder keep running or deliver events into it.
-    if (isMainFrame && !isInPlace) stopOwnedSessions('renderer-navigation');
-  });
-  contents.on('render-process-gone', (_e, details) => {
-    stopOwnedSessions('renderer-gone');
-    if (details?.reason === 'clean-exit') return;
-    const now = Date.now();
-    const recent = (rendererCrashTimes.get(contents.id) || []).filter(at => now - at < 60000);
-    recent.push(now);
-    rendererCrashTimes.set(contents.id, recent);
-    console.error(`[renderer] crashed (${details?.reason}); recovery attempt ${recent.length}`);
-    if (recent.length <= 2 && !contents.isDestroyed()) {
-      try {
-        contents.reload();
-      } catch (error) {
-        console.error(`[renderer] reload failed: ${error.message}`);
-      }
-    }
-  });
+// A renderer crash used to take the whole UI down with it.  The lifecycle
+// helper reloads it at most twice per minute and releases every broadcast and
+// NDI receiver owned by the old document on crash, reload or destruction.
+attachRendererLifecycle({
+  app,
+  broadcastSessions,
+  releaseNdiOwner: (ownerId) => {
+    if (ndiReceivers) ndiReceivers.releaseOwner(ownerId);
+  }
 });
 
 function createMainWindow() {
@@ -1110,7 +1097,7 @@ registerHandle('obs-set-enabled', async (_event, enabled) => {
 
 registerHandle('obs-connect', async (_event, options = {}) => {
   if (!obsService) return { connected: false, error: 'OBS bridge is not available.' };
-  const url = typeof options.url === 'string' && options.url ? options.url : 'ws://127.0.0.1:4455';
+  const url = typeof options.url === 'string' && options.url ? options.url : obsService.url;
   const password = typeof options.password === 'string' ? options.password : '';
   return obsService.connect({ url, password, persist: true });
 });
@@ -1683,7 +1670,12 @@ function attachNativeEngineLogging(session, proc) {
         if (!trimmed) continue;
         try {
           const evt = JSON.parse(trimmed);
-          if (evt.event === 'state') {
+          if (evt.event === 'config') {
+            broadcastDiagnostics.observeConfig(session, {
+              codec: evt.encoder,
+              engine: evt.engine
+            });
+          } else if (evt.event === 'state') {
             if (evt.pid) session.trackChildGroup(evt.pid);
             session.emit('stream-state', { state: evt.state, error: evt.error, engine: evt.engine });
           } else if (evt.event === 'stats') {
@@ -1965,6 +1957,7 @@ async function initializeStream(session, {
       if (!ffmpegPath) {
         return { success: false, error: 'ffmpeg was not found. Use Locate ffmpeg in stream setup.' };
       }
+      broadcastDiagnostics.observeConfig(session, { engine: 'webcodecs' });
       const hasAudio = Boolean(audio && audio.hasAudio);
       const audioDelayMs =
         audio && typeof audio.delayMs === 'number'
@@ -2063,6 +2056,11 @@ async function initializeStream(session, {
 
       // A LUT needs a filter pass, so it cannot ride on a copied stream.
       const copyVideo = String(codec).toLowerCase() === 'h264' && lutArgs.length === 0 && !reencode;
+      broadcastDiagnostics.observeConfig(session, {
+        codec: copyVideo ? 'h264' : effectiveEncoder,
+        audioCodec: 'aac',
+        engine: 'ffmpeg'
+      });
       const buildSceneArgs = (encoderName) => [
         '-f', 'webm',
         '-fflags', '+genpts',
@@ -2157,6 +2155,11 @@ async function initializeStream(session, {
       return { success: false, error: 'ffmpeg was not found. Use Locate ffmpeg in stream setup.' };
     }
     session.initToken.throwIfCancelled();
+    broadcastDiagnostics.observeConfig(session, {
+      codec: 'libx264',
+      audioCodec: 'aac',
+      engine: 'ffmpeg'
+    });
     const proc = spawn(ffmpegPath, args, { windowsHide: true });
     if (!adoptEncoderProcess(session, proc, attachStreamLogging)) {
       throw new CancellationError(session.initToken.reason || 'Stream start was cancelled.');
@@ -2204,6 +2207,17 @@ function getDefaultRecordingDir() {
 registerHandle('get-default-recording-dir', () => {
   return getDefaultRecordingDir();
 });
+
+registerOn('broadcast-diagnostics-report', (event, report) => {
+  if (!report || typeof report !== 'object') return;
+  const kind = report.kind === 'recording' ? 'recording' : 'stream';
+  const session = broadcastSessions.getActiveSession(kind, event.sender.id);
+  if (!session) return;
+  broadcastDiagnostics.observeRendererReport(session, report);
+  if (kind === 'stream') session.emit('stream-stats', {});
+});
+
+registerHandle('get-broadcast-diagnostics', () => broadcastDiagnostics.list());
 
 registerHandle('probe-encoder', async (_event, { encoder = 'libx264' } = {}) => {
   const ffmpegPath = resolveFfmpegBinary() || 'ffmpeg';
@@ -2372,6 +2386,11 @@ async function initializeRecording(session, {
 
       proc = spawn(ffmpegPath, args, { windowsHide: true });
     }
+    broadcastDiagnostics.observeConfig(session, {
+      codec: 'libx264',
+      audioCodec: 'aac',
+      engine: nativeBin ? 'live_psalms_engine.c' : 'ffmpeg'
+    });
     // The native recorder writes JSON telemetry to stdout.  Nobody consumed it
     // before, so the 64 KiB pipe eventually filled and the engine blocked on
     // its own logging — the recording appeared to freeze after a few minutes.
@@ -2516,89 +2535,22 @@ registerHandle('get-native-engine-status', async () => {
 });
 
 const activeMjpegProxies = new Map();
-const activeNdiReceivers = new Map();
 
-function startNdiReceiver(key, sourceName) {
-  return new Promise((resolve) => {
-    const existing = activeNdiReceivers.get(key);
-    if (existing) {
-      existing.refs += 1;
-      resolve({ native: true, engine: 'ndi', streamUrl: existing.streamUrl });
-      return;
-    }
-    const bin = getNdiReceiverPath();
-    if (!bin) {
-      resolve({ native: false, error: ndiReceiverMissingMessage() });
-      return;
-    }
-
-    const proc = spawn(bin, ['--serve', sourceName], { stdio: ['ignore', 'pipe', 'pipe'] });
-    let settled = false;
-    let outBuffer = '';
-    let errBuffer = '';
-
-    const finish = (result) => {
-      if (settled) return;
-      settled = true;
-      resolve(result);
-    };
-
-    const timer = setTimeout(() => {
-      try { proc.kill('SIGTERM'); } catch {}
-      finish({
-        native: false,
-        error: 'Timed out waiting for the NDI source. Make sure it is online and its name matches.'
-      });
-    }, 12000);
-
-    proc.stdout.on('data', (chunk) => {
-      outBuffer += chunk.toString('utf8');
-      let newline;
-      while ((newline = outBuffer.indexOf('\n')) >= 0) {
-        const line = outBuffer.slice(0, newline).trim();
-        outBuffer = outBuffer.slice(newline + 1);
-        if (!line) continue;
-        try {
-          const info = JSON.parse(line);
-          if (info?.ok && info?.event === 'ready' && info.url) {
-            clearTimeout(timer);
-            activeNdiReceivers.set(key, {
-              proc,
-              refs: 1,
-              streamUrl: info.url,
-              source: sourceName
-            });
-            finish({ native: true, engine: 'ndi', streamUrl: info.url });
-          } else if (info?.ok === false && info?.error) {
-            clearTimeout(timer);
-            finish({ native: false, error: info.error });
-            try { proc.kill('SIGTERM'); } catch {}
-          }
-        } catch {
-          /* stats/log lines are not fatal */
-        }
+ndiReceivers = new NdiReceiverManager({
+  spawn,
+  getBinary: getNdiReceiverPath,
+  missingMessage: ndiReceiverMissingMessage,
+  notify: (payload) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win || win.isDestroyed()) continue;
+      try {
+        win.webContents.send('ndi-receiver-state', payload);
+      } catch {
+        /* the window may be closing while the receiver is recovering */
       }
-    });
-
-    proc.stderr.on('data', (chunk) => {
-      errBuffer = (errBuffer + chunk.toString('utf8')).slice(-2000);
-    });
-
-    proc.on('error', (error) => {
-      clearTimeout(timer);
-      finish({ native: false, error: error.message });
-    });
-
-    proc.on('close', () => {
-      clearTimeout(timer);
-      const current = activeNdiReceivers.get(key);
-      if (current && current.proc === proc) activeNdiReceivers.delete(key);
-      if (!settled) {
-        finish({ native: false, error: errBuffer.trim() || 'The NDI receiver stopped before connecting.' });
-      }
-    });
-  });
-}
+    }
+  }
+});
 
 registerHandle('ndi-list-sources', async () => {
   const bin = getNdiReceiverPath();
@@ -2698,7 +2650,7 @@ registerHandle('resolve-browser-source', async (_event, rawUrl) => {
   return fallback;
 });
 
-registerHandle('mjpeg-start', async (_event, payload) => {
+registerHandle('mjpeg-start', async (event, payload) => {
   const key = payload?.key;
   const urls = Array.isArray(payload?.urls) ? payload.urls : [];
   if (!key || urls.length === 0) return { native: false };
@@ -2706,8 +2658,18 @@ registerHandle('mjpeg-start', async (_event, payload) => {
   // NDI sources use a synthetic ndi://<source-name> URL; the native receiver
   // converts the source to the local MJPEG URL returned here.
   if (urls[0].startsWith('ndi://')) {
-    const sourceName = decodeURIComponent(urls[0].slice('ndi://'.length));
-    return await startNdiReceiver(key, sourceName);
+    let sourceName;
+    try {
+      sourceName = decodeURIComponent(urls[0].slice('ndi://'.length));
+    } catch {
+      return { native: false, error: 'The NDI source name is not valid.' };
+    }
+    return await ndiReceivers.start({
+      key,
+      sourceName,
+      ownerId: event.sender.id,
+      options: payload?.options
+    });
   }
 
   const existing = activeMjpegProxies.get(key);
@@ -2767,18 +2729,10 @@ registerHandle('mjpeg-start', async (_event, payload) => {
   });
 });
 
-registerOn('mjpeg-stop', (_event, payload) => {
+registerOn('mjpeg-stop', (event, payload) => {
   const key = payload?.key;
   if (!key) return;
-  const ndi = activeNdiReceivers.get(key);
-  if (ndi) {
-    ndi.refs -= 1;
-    if (ndi.refs <= 0) {
-      activeNdiReceivers.delete(key);
-      try { ndi.proc.kill('SIGTERM'); } catch (e) {}
-    }
-    return;
-  }
+  if (ndiReceivers && ndiReceivers.stop(key, event.sender.id)) return;
   const current = activeMjpegProxies.get(key);
   if (!current) return;
   current.refs -= 1;
@@ -2793,10 +2747,7 @@ app.on('before-quit', () => {
     try { entry.proc.kill('SIGTERM'); } catch (e) {}
   }
   activeMjpegProxies.clear();
-  for (const [, entry] of activeNdiReceivers) {
-    try { entry.proc.kill('SIGTERM'); } catch (e) {}
-  }
-  activeNdiReceivers.clear();
+  if (ndiReceivers) ndiReceivers.shutdownAll();
 });
 
 // Do not let app shutdown leave an encoder/recorder running.  The first quit
@@ -2806,7 +2757,7 @@ let quitBroadcastCleanupDone = false;
 let quitBroadcastCleanupPromise = null;
 app.on('before-quit', (event) => {
   if (quitBroadcastCleanupDone) return;
-  if (!broadcastSessions.hasActiveSessions()) return;
+  if (!quitBroadcastCleanupPromise && !broadcastSessions.hasActiveSessions()) return;
   event.preventDefault();
   if (quitBroadcastCleanupPromise) return;
   quitBroadcastCleanupPromise = broadcastSessions
@@ -2821,6 +2772,31 @@ app.on('before-quit', (event) => {
     .finally(() => {
       quitBroadcastCleanupDone = true;
       quitBroadcastCleanupPromise = null;
+      app.quit();
+  });
+});
+
+// OBS owns a WebSocket plus reconnect timers.  Hold the first quit until the
+// service has detached its listeners and sent a clean WebSocket close so OBS
+// does not keep a dead client and the next launch starts from a known state.
+let quitObsCleanupDone = false;
+let quitObsCleanupPromise = null;
+app.on('before-quit', (event) => {
+  if (quitObsCleanupDone || !obsService) return;
+  event.preventDefault();
+  if (quitObsCleanupPromise) return;
+  quitObsCleanupPromise = Promise.resolve()
+    .then(() => obsService.disconnect())
+    .catch((error) => {
+      console.warn(
+        `[obs] shutdown during app quit failed: ${
+          error && error.message ? error.message : String(error)
+        }`
+      );
+    })
+    .finally(() => {
+      quitObsCleanupDone = true;
+      quitObsCleanupPromise = null;
       app.quit();
     });
 });
@@ -2897,7 +2873,8 @@ registerHandle('get-native-media-devices', async () => {
  */
 function probeObsAndConnect() {
   if (!obsService || obsService.enabled === false) return;
-  const socket = net.connect({ port: 4455, host: '127.0.0.1' });
+  const endpoint = parseObsEndpoint(obsService.url) || { host: '127.0.0.1', port: 4455 };
+  const socket = net.connect({ port: endpoint.port, host: endpoint.host });
   let settled = false;
   const finish = (open) => {
     if (settled) return;

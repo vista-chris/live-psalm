@@ -32,6 +32,11 @@ jobs:
         run: npm run test:node
       - name: Native engine regression tests
         run: npm run test:native
+      - name: Native soak (short stream cycles)
+        env:
+          LP_SOAK_SECONDS: 15
+          LP_SOAK_CYCLES: 2
+        run: npm run test:soak
 
   build-windows:
     runs-on: windows-latest

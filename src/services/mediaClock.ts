@@ -43,6 +43,8 @@ export class MediaClock {
   private lastAudioTimestampUs: number | null = null;
   private lastAudioDurationUs = 0;
   private lastMappedAudioUs: number | null = null;
+  private lastVideoTimestampUs: number | null = null;
+  private avSyncPeakOffsetUs = 0;
   private audioDiscontinuities = 0;
   private audioChunks = 0;
 
@@ -57,6 +59,8 @@ export class MediaClock {
     this.lastAudioTimestampUs = null;
     this.lastAudioDurationUs = 0;
     this.lastMappedAudioUs = null;
+    this.lastVideoTimestampUs = null;
+    this.avSyncPeakOffsetUs = 0;
     this.audioDiscontinuities = 0;
     this.audioChunks = 0;
   }
@@ -73,7 +77,10 @@ export class MediaClock {
    */
   mapVideoTimestampUs(encoderTimestampUs: number): number {
     if (!Number.isFinite(encoderTimestampUs)) return 0;
-    return Math.max(0, Math.round(encoderTimestampUs - this.originUs));
+    const mapped = Math.max(0, Math.round(encoderTimestampUs - this.originUs));
+    this.lastVideoTimestampUs = mapped;
+    this.updateAvSync();
+    return mapped;
   }
 
   /**
@@ -136,6 +143,7 @@ export class MediaClock {
     this.lastAudioTimestampUs = audioTimestampUs;
     this.lastAudioDurationUs = safeDuration;
     this.audioChunks += 1;
+    this.updateAvSync();
 
     return {
       timestampUs: mapped,
@@ -146,6 +154,12 @@ export class MediaClock {
     };
   }
 
+  private updateAvSync(): void {
+    if (this.lastVideoTimestampUs === null || this.lastMappedAudioUs === null) return;
+    const offset = this.lastMappedAudioUs - this.lastVideoTimestampUs;
+    this.avSyncPeakOffsetUs = Math.max(this.avSyncPeakOffsetUs, Math.abs(offset));
+  }
+
   /** Diagnostics for the WebCodecs stats object and logs. */
   getStats(): {
     audioDriftMs: number;
@@ -153,13 +167,21 @@ export class MediaClock {
     audioRate: number;
     audioDiscontinuities: number;
     audioChunks: number;
+    avSyncOffsetMs: number;
+    avSyncPeakOffsetMs: number;
   } {
+    const avSyncOffsetUs =
+      this.lastVideoTimestampUs === null || this.lastMappedAudioUs === null
+        ? 0
+        : this.lastMappedAudioUs - this.lastVideoTimestampUs;
     return {
       audioDriftMs: this.drift.stats.driftMs,
       audioPeakDriftMs: this.drift.stats.peakDriftMs,
       audioRate: this.drift.rate,
       audioDiscontinuities: this.audioDiscontinuities,
-      audioChunks: this.audioChunks
+      audioChunks: this.audioChunks,
+      avSyncOffsetMs: avSyncOffsetUs / 1000,
+      avSyncPeakOffsetMs: this.avSyncPeakOffsetUs / 1000
     };
   }
 }

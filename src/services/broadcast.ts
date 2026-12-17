@@ -663,6 +663,10 @@ export class BroadcastService {
           }
         })
         .catch(() => {});
+      // The Vite middleware owns the socket and source provisioning.  Opening
+      // a renderer-side WebSocket as well would duplicate the connection and
+      // its message listeners.
+      return;
     }
 
     try {
@@ -747,6 +751,12 @@ export class BroadcastService {
     if (!this.obsWs || this.obsWs.readyState !== WebSocket.OPEN) return;
     // Query current program scene so we can auto-create LivePsalms_Slide if needed
     const reqId = `scene-${Date.now()}`;
+    let timeout: ReturnType<typeof setTimeout> | null = null;
+    const cleanup = () => {
+      if (timeout !== null) clearTimeout(timeout);
+      timeout = null;
+      this.obsWs?.removeEventListener('message', listener);
+    };
     const listener = (evt: MessageEvent) => {
       try {
         const msg = JSON.parse(evt.data);
@@ -811,11 +821,13 @@ export class BroadcastService {
               this.syncObsDirectOutput(this.lastObsData);
             }, 300);
           }
-          this.obsWs?.removeEventListener('message', listener);
+          cleanup();
         }
       } catch (e) {}
     };
     this.obsWs.addEventListener('message', listener);
+    // Never leave a request listener behind when OBS does not answer.
+    timeout = setTimeout(cleanup, 3000);
     this.obsWs.send(JSON.stringify({
       op: 6,
       d: {
@@ -854,6 +866,7 @@ export class BroadcastService {
         headers: this.lanHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(data)
       }).catch(() => {});
+      return;
     }
 
     // Direct WebSocket (browser only), when the dev bridge is unavailable.

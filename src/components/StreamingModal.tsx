@@ -17,7 +17,7 @@ import { Slider } from './ui/slider';
 import { Label } from './ui/label';
 import { AudioMeterRow } from './AudioMeter';
 import { useAudioLevels, useAudioSettings } from '../hooks/useAudio';
-import { streamStatus } from '../services/streamStatus';
+import { streamStatus, type StreamStats } from '../services/streamStatus';
 import { notifyBroadcastResolutionChange } from '../services/broadcastOutput';
 import { audioMonitor, type AudioSource } from '../services/audioMonitor';
 import { getActiveScene, useSceneLibrary } from '../scene/store';
@@ -502,7 +502,7 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
         })();
       }
     };
-    const onStreamStats = (stats: Record<string, number>) => {
+    const onStreamStats = (stats: StreamStats) => {
       if (stats) streamStatus.applyStats(stats);
     };
     ipc.on('stream-log', onStreamLog);
@@ -707,7 +707,18 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
           sendVideo: (bytes, keyFrame, timing) => videoSender.enqueue(bytes, keyFrame, timing),
           sendAudio: (bytes, timing) => audioSender?.enqueue(bytes, false, timing),
           onError: error => manager.reportEncoderError(error),
-          onInfo: message => setStreamLog(prev => [...prev, message])
+          onInfo: message => setStreamLog(prev => [...prev, message]),
+          onStats: stats => {
+            streamStatus.applyStats({ webcodecs: stats });
+            ipc.send('broadcast-diagnostics-report', {
+              kind: 'stream',
+              webcodecs: stats,
+              transports: {
+                video: videoSender.getStats(),
+                ...(audioSender ? { audio: audioSender.getStats() } : {})
+              }
+            });
+          }
         });
         setIsStreaming(true);
         setStreamingPlatform(activePlatform);
@@ -854,6 +865,10 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
       };
       recorder.start(250);
       recorderRef.current = recorder;
+      ipc.send('broadcast-diagnostics-report', {
+        kind: 'stream',
+        mimeType: recorder.mimeType || mimeType
+      });
 
       const canvasTrack = combined.getVideoTracks()[0] as
         | (MediaStreamTrack & { requestFrame?: () => void })
@@ -935,6 +950,9 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
           setStreamLog(prev => [...prev, `Recording finalization error: ${result.error}`]);
         }
       }
+      if (result?.success === false && !finalError) {
+        finalError = result.error || 'recording finalization failed';
+      }
       if (result?.media?.flushed) {
         const bytes = (result.media.transports || []).reduce(
           (total: number, entry: { stats?: { bytesWritten?: number } }) =>
@@ -1012,6 +1030,10 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
       };
       rec.start(250);
       localRecRecorderRef.current = rec;
+      ipc.send('broadcast-diagnostics-report', {
+        kind: 'recording',
+        mimeType: rec.mimeType || mime
+      });
       setIsRecording(true);
       setLastRecordPath(res.filePath || '');
       setStreamLog(prev => [...prev, `▶ Recording scene via ${res.engine || 'Native C Engine'} → ${res.filePath}`]);

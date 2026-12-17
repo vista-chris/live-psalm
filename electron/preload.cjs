@@ -26,6 +26,7 @@ const SEND_CHANNELS = new Set([
   'stream-data',
   'stream-video-chunk',
   'stream-audio-chunk',
+  'broadcast-diagnostics-report',
   'recording-data',
   'mjpeg-stop',
   'program-frame',
@@ -68,6 +69,7 @@ const INVOKE_CHANNELS = new Set([
   'stop-recording',
   'get-default-recording-dir',
   'get-system-stats',
+  'get-broadcast-diagnostics',
   'ndi-list-sources',
   'mjpeg-start',
   'resolve-browser-source',
@@ -85,7 +87,8 @@ const RECEIVE_CHANNELS = new Set([
   'stream-ended',
   'recording-ended',
   'program-frame',
-  'program-feed-demand'
+  'program-feed-demand',
+  'ndi-receiver-state'
 ]);
 
 /** Listener identity map so removeListener() can find the wrapper. */

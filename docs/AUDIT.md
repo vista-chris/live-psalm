@@ -90,6 +90,8 @@ Severity is impact on a live service, not code aesthetics.
 | C15 | High | Native engine | Duplicate SIGINT delivery made FFmpeg hard-exit and truncated recordings | fixed |
 | C17 | High | Native engine | Supervisor conflated expected stops with crashes, shared one progress deadline, signalled before draining, and had a setpgid race | fixed |
 | C18 | High | WebCodecs | Timestamp-less H.264/AAC sockets forced wall-clock/arrival timing, FFmpeg re-encoded and masked encoder bitrate, and encoder failures did not recover or stop the session | fixed |
+| C19 | High | NDI / OBS | NDI receiver startup refs, crashes, idle encoding and quality settings were unmanaged; OBS pending connects/listeners, reconnects, replay and configured endpoint were unreliable | fixed |
+| C20 | Medium | Diagnostics / tests | Broadcast telemetry omitted process/session identities, queue/drop/latency/drift/AV-offset/error/finalization fields; recording failure could be reported as success; long-duration soak was outside the test workflow | fixed |
 | H12 | High | IPC | Preload forwards payloads without Electron's event, but renderer listeners expected `(event, payload)`, so output windows ignored IPC broadcast commands and stream telemetry | fixed |
 | M1 | Medium | Native engine | `libx264` claimed without checking ffmpeg; capability list lied | fixed |
 | M2 | Medium | Native engine | Recording input format not declared; weak validation | fixed |
@@ -516,6 +518,69 @@ plus `tests/webcodecs-ffmpeg-sync.test.ts`, which uses real FFmpeg-generated
 flash/beep markers and measures the decoded A/V offset for normal timing,
 500 ms delay, 1 % audio-clock drift and a 0.5 s timestamp discontinuity.
 
+### C19 — NDI receiver lifecycle and OBS reconnection reliability
+
+`ndi_receiver` children were only entered in the main map after `ready`: a
+second acquire during startup spawned a duplicate, a stop before readiness had
+nothing to clean up, a crash after readiness was silent, quality options were
+never passed, and the receiver converted/scaled/JPEG-encoded frames even with
+no viewers. OBS `pendingConnect` could remain assigned after a thrown
+handshake or outlive a manual disconnect; bridge event listeners were not
+removed deterministically; the bridge's automatic reconnect only updated the
+state string (no re-provision or program replay); and the startup probe and
+dev server forced localhost:4455 instead of `ObsService.url`. App quit did not
+wait for the OBS WebSocket to disconnect.
+
+**Fix:** added `electron/ndi-receiver-manager.cjs` with per-source manager
+entries, per-`webContents` ownership/refcounts, startup and recovery timers,
+crash detection (including the native source-disconnected line), bounded
+exponential recovery, renderer state notifications and configured quality/fps/
+max-width args. Main releases owners on window destruction/navigation/renderer
+loss and shuts down all NDI receivers on quit; the renderer remounts its image
+from the recovered URL. `ndi_receiver.c` skips RGB conversion, scaling and JPEG
+encoding while its hub has zero clients. `ObsService` now uses a connect
+generation, clears pending state in `finally`, detaches listeners before
+reattaching, re-provisions and replays the latest program payload on bridge
+auto-reconnect, and uses the saved endpoint in the main probe, IPC defaults
+and Vite middleware. The before-quit sequence disconnects OBS before exit.
+
+**Verification:** `tests/ndi-receiver-manager.test.ts` (8 cases: shared
+startup/refcounts, quality args, stop before ready, startup failure, owner
+release, crash detection/recovery, source-disconnected handling, bounded
+recovery and shutdown) and `tests/obs-service.test.ts` (22 cases including
+failed/thrown handshake, pending-state clearing, listener counts, automatic
+reconnect re-provision/replay, configured endpoint and shutdown). The existing
+OBS protocol tests still cover real socket failure, disconnect and reconnect.
+
+### C20 — Broadcast diagnostics and test workflow
+
+Broadcast telemetry was split between ffmpeg progress numbers in the renderer
+store and optional WebCodecs counters that were never connected to it. There
+was no per-session record of process IDs, startup/readiness timing, encoder
+queues, transport latency, dropped packets/bytes, audio drift, A/V offset,
+FFmpeg errors, codec/MIME or recording finalization; a non-zero encoder exit
+during stop could still return `success:true`; and the long native soak script
+was not part of `test:all` or CI.
+
+**Fix:** added `electron/broadcast-diagnostics.cjs` on the actual
+`BroadcastSessionRegistry` callbacks/emit wrapper in `main.cjs`. It records
+session/process IDs and timings, enriches `stream-stats` with snapshots, and
+exposes recent records via `get-broadcast-diagnostics`. Renderer reports over
+`broadcast-diagnostics-report` carry `WebCodecsStats` (including new audio
+queue/AV-sync fields from `MediaClock`), sender queue/drop/ack-latency stats,
+and negotiated MediaRecorder MIME. `WebCodecsStats` is also merged into the
+active `streamStatus` monitoring store. `recording-ended` and session stop
+results now report `success:false` with the error. Renderer crash/reload hooks
+live in `electron/renderer-lifecycle.cjs`, exercised by tests and still
+attached by main. The native soak is now in `test:all` and the Ubuntu CI job.
+
+**Verification:** `tests/broadcast-diagnostics.test.ts` (6), `tests/renderer-lifecycle.test.ts`
+(4), `tests/stream-status.test.ts` (2), plus expanded `broadcast-session`,
+`media-clock`, and `media-transport-sender` tests; full `vitest run`: 245 tests
+in 28 files passed. Native/soak commands require the Linux toolchain and were
+not run on this Windows host this phase; the existing native suites and new
+CI soak step run them on Ubuntu.
+
 ### H12 — IPC payloads were dropped by every output listener
 
 **Files:** `electron/preload.cjs`, `src/services/broadcast.ts`,
@@ -580,7 +645,7 @@ its view transition; the raw listener count and the rendered slide agree.
 | Check | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit tests | `npx vitest run` | 188 tests, 19 files, pass |
+| Unit tests | `npx vitest run` | 245 tests, 28 files, pass |
 | OBS protocol tests | `node --test tests/obs-bridge.test.cjs` | 8 tests pass (also under Electron's Node 20) |
 | Native build | `make -C native` | no warnings, both binaries |
 | Native regression | `bash tests/native-engine.test.sh` | all pass (build, probes, real encode + ffprobe, deadlock, SIGTERM/no orphan) |
@@ -589,7 +654,11 @@ its view transition; the raw listener count and the rendered slide agree.
 | Compositor benchmark | `--benchmark 1920 1080 120` | 3.2 → 62.7 fps at 1080p (SSE2), 26 → 496 MB/s |
 | Compositor self-test | `--selftest` | SSE2 vs scalar, 24 trials × 4099 px: max channel diff 0 |
 | SSE hub | `tests/sse-hub.test.ts` | 9 tests: fan-out, coalescing, byte cap, critical overflow, high-frequency drop, replay, stats |
-| OBS service | `tests/obs-service.test.ts` | 9 tests: create-once, no duplicates on reconnect, browser reuse, missing scene, auth failure, push/blackout |
+| OBS service | `tests/obs-service.test.ts` | 22 tests: create-once, no duplicates on reconnect, browser reuse, missing scene, auth failure, push/blackout, failed handshake, pending-state clearing, listener cleanup, reconnect re-provision/replay, configured endpoint, shutdown |
+| NDI receiver manager | `tests/ndi-receiver-manager.test.ts` | 8 tests: shared startup/refcounts, quality args, stop before ready, startup failure, owner release, crash recovery, source-disconnected handling, bounded recovery and shutdown |
+| Broadcast diagnostics | `tests/broadcast-diagnostics.test.ts` | 6 tests: session/process IDs, startup/readiness timings, WebCodecs/sender aggregation, drift/AV offset, codec/MIME, failed/successful finalization |
+| Renderer lifecycle | `tests/renderer-lifecycle.test.ts` | 4 tests: navigation/reload cleanup, renderer crash cleanup, crash reload budget, destroyed-document cleanup |
+| Monitoring store | `tests/stream-status.test.ts` | 2 tests: WebCodecsStats + diagnostics snapshot merge, reset on new broadcast |
 | VA-API probe evidence | `ffmpeg … h264_vaapi` old vs new | old exit 218, new exit 0 |
 | VA-API encode | native suite, conditional on the probe | h264, 1280×720 |
 | Deadlock evidence | wedged encoder + infinite producer | returns in 20 s, `stalled:true`, child reaped |
