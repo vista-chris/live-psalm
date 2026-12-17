@@ -5,6 +5,17 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.2.3] - 2026-12-17
+
+### Fixed
+
+- Persist theme/scope custom backgrounds across app restarts. MediaVault blob
+  URLs stored inside Bible/song slide overrides are now rebound to fresh
+  object URLs on launch; previously they became stale blobs and the Inspector
+  showed "Theme default" with a broken selector image. If a stale blob can no
+  longer be resolved, only the background override is removed so the theme's
+  default background returns while other typography/opacity overrides remain.
+
 ## [1.2.2] - 2026-12-17
 
 ### Fixed
@@ -91,7 +102,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.2.2]: https://github.com/vista-chris/live-psalm/compare/v1.2.1...v1.2.2
+[1.2.3]: https://github.com/vista-chris/live-psalm/compare/v1.2.2...v1.2.3
+[1.2.2]: https://github.com/vista-chris/live-psalm/releases/tag/v1.2.2
 [1.2.1]: https://github.com/vista-chris/live-psalm/releases/tag/v1.2.1
 [1.2.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.2.0
 [1.1.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.1.0

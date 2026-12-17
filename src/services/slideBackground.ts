@@ -1,4 +1,4 @@
-import type { Slide, Theme } from '../types/presentation';
+import type { Slide, Theme, ThemeScopeOverrides } from '../types/presentation';
 
 export type BackgroundKind = 'image' | 'video';
 export type BackgroundSource = 'slide' | 'item' | 'global' | 'theme';
@@ -66,4 +66,62 @@ export function resolveEffectiveBackground(args: {
     };
   }
   return null;
+}
+
+export interface BackgroundBinding {
+  url?: string;
+  type?: 'image' | 'video';
+}
+
+/**
+ * Rebind background URLs inside per-theme slide settings after a restart.
+ * Vault media is stored as a Blob and receives a new object URL each launch;
+ * an unresolvable stale Blob removes only the background override so the
+ * theme default returns while other typography/opacity overrides survive.
+ */
+export function rebindThemeSlideOverrides(
+  overrides: Record<string, ThemeScopeOverrides>,
+  getBinding: (
+    url?: string | null,
+    assetId?: string | null,
+    fallbackType?: 'image' | 'video'
+  ) => BackgroundBinding
+): Record<string, ThemeScopeOverrides> {
+  let anyChanged = false;
+  const next = { ...overrides };
+  for (const [themeId, entry] of Object.entries(overrides)) {
+    const nextEntry: ThemeScopeOverrides = { ...entry };
+    for (const scope of ['bible', 'songs'] as const) {
+      const override = entry[scope];
+      if (!override) continue;
+      const originalUrl = override.backgroundUrl;
+      const binding = getBinding(
+        originalUrl,
+        override.backgroundAssetId,
+        override.backgroundType === 'image' || override.backgroundType === 'video'
+          ? override.backgroundType
+          : undefined
+      );
+      if (binding.url === originalUrl && binding.type === override.backgroundType) continue;
+      anyChanged = true;
+      if (!binding.url && originalUrl?.startsWith('blob:')) {
+        const rest = { ...override };
+        delete rest.backgroundUrl;
+        delete rest.backgroundType;
+        delete rest.backgroundAssetId;
+        if (Object.keys(rest).length > 0) nextEntry[scope] = rest;
+        else delete nextEntry[scope];
+      } else {
+        nextEntry[scope] = {
+          ...override,
+          backgroundUrl: binding.url,
+          backgroundType: binding.type,
+          backgroundAssetId: binding.url ? override.backgroundAssetId : undefined
+        };
+      }
+    }
+    if (Object.keys(nextEntry).length > 0) next[themeId] = nextEntry;
+    else delete next[themeId];
+  }
+  return anyChanged ? next : overrides;
 }

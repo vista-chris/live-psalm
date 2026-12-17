@@ -605,7 +605,9 @@ broadcast, scene, presentation, diagnostics and audio work. The existing
 minor release is **1.2.0**.
 
 The theme/background corrections in 3.20 are released as the **1.2.1** patch;
-**1.2.2** restores effective backgrounds on the slide-selector cards too.
+**1.2.2** restores effective backgrounds on the slide-selector cards too, and
+**1.2.3** rebinds vault-backed background URLs in per-theme overrides after a
+restart so custom backgrounds are not lost.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -627,6 +629,10 @@ tag against the package version, and uploads assets for that tag. The local
 - The Inspector background picker edits the theme/override (with an explicit
   image/video kind) instead of only the selected slide. Theme backgrounds
   therefore apply to all slides of that scope and survive restarts.
+- On launch, vault-backed background URLs inside per-theme overrides are rebound
+  to the fresh object URL for that session (just like base theme backgrounds).
+  An unresolvable stale blob drops only the background override, preserving
+  typography/opacity overrides and restoring the theme default.
 - Backgrounds/media actions are service layers, independent of themes:
   every-slide, this-item and selected-slide. `resolveEffectiveBackground`
   uses selected slide > item > every-slide > theme, for both images and
@@ -648,7 +654,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (34 files) | `npx vitest run` | **286 passed** (includes theme-scope, background-resolution and saved-data migration regression cases) |
+| Unit (34 files) | `npx vitest run` | **289 passed** (includes theme-scope, background-resolution/rehydration and saved-data migration regression cases) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |

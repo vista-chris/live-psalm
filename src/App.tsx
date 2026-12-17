@@ -26,6 +26,7 @@ import {
   updateThemeScopeOverrides
 } from './services/themeScope';
 import type { ContentScope, ThemeSelection } from './services/themeScope';
+import { rebindThemeSlideOverrides } from './services/slideBackground';
 import {
   normaliseTickerTargets,
   tickerTargetsFromSettings
@@ -459,6 +460,27 @@ export const App: React.FC = () => {
               backgroundUrl: nextUrl,
               backgroundType: nextType,
               backgroundAssetId: nextUrl ? theme.backgroundAssetId : undefined
+            };
+          })
+        );
+
+        // Bible/song overrides can carry a background URL too. Rebind those
+        // vault blobs to this launch's fresh object URL just like base theme
+        // backgrounds; otherwise the saved image becomes a stale blob after a
+        // restart and the override looks like it silently reverted.
+        setThemeSlideOverrides(prev =>
+          rebindThemeSlideOverrides(prev, (overrideUrl, overrideAssetId, fallbackType) => {
+            const nextUrl = resolveUrl(overrideUrl, overrideAssetId);
+            const asset = overrideAssetId ? freshById.get(overrideAssetId) : undefined;
+            return {
+              url: nextUrl,
+              type: nextUrl
+                ? asset
+                  ? asset.type === 'video'
+                    ? 'video'
+                    : 'image'
+                  : fallbackType
+                : undefined
             };
           })
         );

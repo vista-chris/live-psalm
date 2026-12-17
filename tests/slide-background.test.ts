@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Slide, Theme } from '../src/types/presentation';
-import { isVideoBackground, resolveEffectiveBackground } from '../src/services/slideBackground';
+import {
+  isVideoBackground,
+  rebindThemeSlideOverrides,
+  resolveEffectiveBackground
+} from '../src/services/slideBackground';
 
 const theme: Pick<Theme, 'backgroundUrl' | 'backgroundType'> = {
   backgroundUrl: 'blob:theme-image',
@@ -85,5 +89,68 @@ describe('slide background resolution', () => {
   it('returns no background when neither the slide nor any layer has one', () => {
     expect(resolveEffectiveBackground({ slide: slide(), theme: {} })).toBeNull();
     expect(resolveEffectiveBackground({})).toBeNull();
+  });
+});
+
+describe('per-theme override background rehydration', () => {
+  const restored = {
+    'theme-modern-worship': {
+      bible: {
+        backgroundUrl: 'blob:fresh-bible-image',
+        backgroundType: 'image' as const,
+        backgroundAssetId: 'vault-image',
+        textColor: '#f0c040'
+      },
+      songs: { fontFamily: 'Cinzel' }
+    },
+    'theme-classic-church': {
+      bible: { backgroundUrl: 'https://cdn.example/classic.jpg' }
+    }
+  };
+
+  it('rebinds a saved vault background to the fresh object URL without dropping other settings', () => {
+    const result = rebindThemeSlideOverrides(restored, (url, assetId) =>
+      assetId === 'vault-image' ? { url: 'blob:fresh-bible-image', type: 'image' } : { url: url || undefined }
+    );
+    expect(result['theme-modern-worship'].bible).toEqual({
+      backgroundUrl: 'blob:fresh-bible-image',
+      backgroundType: 'image',
+      backgroundAssetId: 'vault-image',
+      textColor: '#f0c040'
+    });
+    expect(result['theme-modern-worship'].songs).toEqual({ fontFamily: 'Cinzel' });
+    expect(result['theme-classic-church'].bible?.backgroundUrl).toBe('https://cdn.example/classic.jpg');
+  });
+
+  it('drops only background fields from a stale blob override so the theme default returns', () => {
+    const stale = {
+      'theme-modern-worship': {
+        bible: {
+          backgroundUrl: 'blob:stale-after-restart',
+          backgroundType: 'image' as const,
+          backgroundAssetId: 'missing-vault-image',
+          scrimOpacity: 0.2,
+          italic: true
+        }
+      }
+    };
+    const result = rebindThemeSlideOverrides(stale, () => ({ url: undefined, type: undefined }));
+    expect(result['theme-modern-worship'].bible).toEqual({ scrimOpacity: 0.2, italic: true });
+  });
+
+  it('leaves the override object untouched when every binding is already current', () => {
+    const current = {
+      'theme-modern-worship': {
+        bible: {
+          backgroundUrl: 'https://cdn.example/current.jpg',
+          backgroundType: 'image' as const
+        }
+      }
+    };
+    const result = rebindThemeSlideOverrides(current, url => ({
+      url: url || undefined,
+      type: 'image'
+    }));
+    expect(result).toBe(current);
   });
 });
