@@ -855,6 +855,7 @@ export const SAMPLE_SERVICE_PLAYLIST: PlaylistItem[] = [
 export class StorageService {
   private static STORAGE_KEY = 'live_psalms_data_v1';
   private static BIBLES_KEY = 'live_psalms_custom_bibles_v1';
+  private static HIDDEN_BIBLES_KEY = 'live_psalms_hidden_bibles_v1';
 
   public static getLogoDisplayName(profile?: ChurchProfile): string {
     const p = profile || this.getChurchProfile();
@@ -1126,7 +1127,32 @@ export class StorageService {
 
   // --- CUSTOM & PRE-LOADED BIBLE TRANSLATIONS ---
   public static getPreloadedManifestList(): { id: string; name: string; abbreviation: string; fileName: string }[] {
-    return BIBLE_MANIFEST;
+    const hidden = this.getHiddenBuiltinBibleIds();
+    return BIBLE_MANIFEST.filter(item => !hidden.includes(item.id));
+  }
+
+  private static getHiddenBuiltinBibleIds(): string[] {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(this.HIDDEN_BIBLES_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private static setHiddenBuiltinBibleIds(ids: string[]) {
+    try {
+      localStorage.setItem(this.HIDDEN_BIBLES_KEY, JSON.stringify(Array.from(new Set(ids))));
+    } catch {}
+  }
+
+  /** A currently available Bible to use when a selected translation is removed. */
+  public static getFallbackTranslationId(): string {
+    return (
+      this.getPreloadedManifestList()[0]?.id ||
+      this.getUserSavedBibles()[0]?.id ||
+      'bible-eng-kjv'
+    );
   }
 
   public static resolveTranslationId(translationId: string): string {
@@ -1242,7 +1268,19 @@ export class StorageService {
   public static deleteImportedBible(id: string): boolean {
     const existing = this.getUserSavedBibles();
     const target = existing.find(bible => bible.id === id);
-    if (!target) return false;
+    if (!target) {
+      const manifestItem = BIBLE_MANIFEST.find(item => item.id === id);
+      if (!manifestItem) return false;
+      const hidden = this.getHiddenBuiltinBibleIds();
+      if (hidden.includes(id)) return false;
+      this.setHiddenBuiltinBibleIds([...hidden, id]);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('custom-bibles-updated', { detail: { deletedId: id } })
+        );
+      }
+      return true;
+    }
     const remaining = existing.filter(bible => bible.id !== id);
     try {
       localStorage.setItem(this.BIBLES_KEY, JSON.stringify(remaining));
@@ -1262,9 +1300,11 @@ export class StorageService {
 
   public static getCustomBibles(): CustomBibleTranslation[] {
     const list: CustomBibleTranslation[] = [];
+    const hiddenPreloaded = this.getHiddenBuiltinBibleIds();
     
     // Add all manifest preloaded bibles
     BIBLE_MANIFEST.forEach(m => {
+      if (hiddenPreloaded.includes(m.id)) return;
       list.push({
         id: m.id,
         name: m.name,

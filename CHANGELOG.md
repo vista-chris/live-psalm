@@ -5,6 +5,18 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.5] - 2026-12-18
+
+### Fixed
+
+- The Settings Bible library shows available translations again (preloaded and
+  imported). Removing a preloaded translation now hides it persistently from
+  both the Settings list and the Bible-tab selectors; imported Bibles still
+  delete properly and clear caches.
+- When **Show Livestream on Audience** is enabled, the Program monitor now
+  mirrors the shared broadcast canvas frame-for-frame, including scene
+  animations, and follows broadcast ticker visibility.
+
 ## [1.5.4] - 2026-12-18
 
 ### Fixed
@@ -197,7 +209,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.4]: https://github.com/vista-chris/live-psalm/compare/v1.5.3...v1.5.4
+[1.5.5]: https://github.com/vista-chris/live-psalm/compare/v1.5.4...v1.5.5
+[1.5.4]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.4
 [1.5.3]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.3
 [1.5.1]: https://github.com/vista-chris/live-psalm/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.0

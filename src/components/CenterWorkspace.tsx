@@ -542,6 +542,41 @@ const BroadcastMonitor: React.FC<{
     </section>
   );
 });
+
+/**
+ * Pixel-for-pixel copy of the shared broadcast canvas for the Program monitor
+ * when "Livestream on Audience" is enabled. It follows every scene frame,
+ * including animations, without creating a second scene renderer or another
+ * set of camera/media sources.
+ */
+const BroadcastCanvasMirror: React.FC<{ className?: string }> = ({ className }) => {
+  const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
+  React.useEffect(() => {
+    let frame = 0;
+    let stopped = false;
+    const paint = () => {
+      if (stopped) return;
+      const source = document.querySelector<HTMLCanvasElement>('canvas[data-scene-role="broadcast"]');
+      const destination = canvasRef.current;
+      if (source && destination) {
+        if (destination.width !== source.width || destination.height !== source.height) {
+          destination.width = source.width;
+          destination.height = source.height;
+        }
+        const context = destination.getContext('2d', { alpha: false });
+        if (context) context.drawImage(source, 0, 0);
+      }
+      frame = requestAnimationFrame(paint);
+    };
+    frame = requestAnimationFrame(paint);
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+  return <canvas ref={canvasRef} aria-label="Broadcast mirror" className={className} />;
+};
+
 export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
   activeItem,
   previewSlide,
@@ -1135,17 +1170,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
             title="Drop a background here to set the live layer background for every slide"
           >
             {audienceShowBroadcast && liveScene ? (
-              <SceneCanvas
-                scene={liveScene}
-                slide={liveSlide}
-                theme={liveTheme}
-                mediaList={mediaList}
-                itemVideoBgUrl={activeItem?.videoBackgroundUrl}
-                itemVideoBgType={activeItem?.videoBackgroundType}
-                globalVideoBgUrl={globalVideoBgUrl}
-                globalVideoBgType={globalVideoBgType}
-                className="absolute inset-0"
-              />
+              <BroadcastCanvasMirror className="absolute inset-0 h-full w-full bg-black object-contain" />
             ) : liveSlide ? (
               <SlideCanvas
                 slide={liveSlide}
@@ -1194,7 +1219,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
               </div>
             )}
 
-            {showProgramTicker && activeLowerThirdText && (
+            {(audienceShowBroadcast ? showBroadcastTicker : showProgramTicker) && activeLowerThirdText && (
               <div className="absolute inset-x-0 bottom-0 z-30 flex items-center gap-2 border-t border-white/10 bg-black/85 px-2 py-1">
                 <div
                   className="animate-crawl-line whitespace-nowrap text-2xs font-medium text-white"

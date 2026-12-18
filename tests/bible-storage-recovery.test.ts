@@ -107,4 +107,19 @@ describe('Bible custom storage recovery', () => {
     });
     expect(events).toContain('church-profile-updated');
   });
+
+  it('keeps preloaded translations visible in the library and can remove one', async () => {
+    const storage = storageMock();
+    Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true });
+    const { StorageService } = await import('../src/services/storage');
+    const before = StorageService.getCustomBibles();
+    const manifest = StorageService.getPreloadedManifestList();
+    expect(before.length).toBeGreaterThan(1);
+    const target = manifest[manifest.length - 1];
+
+    expect(StorageService.deleteImportedBible(target.id)).toBe(true);
+    expect(StorageService.getCustomBibles().some(bible => bible.id === target.id)).toBe(false);
+    expect(StorageService.getPreloadedManifestList().some(bible => bible.id === target.id)).toBe(false);
+    expect(StorageService.getCustomBibles().length).toBe(before.length - 1);
+  });
 });

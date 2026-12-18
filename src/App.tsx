@@ -1241,8 +1241,9 @@ export const App: React.FC = () => {
     const handleDeletedBible = (event: Event) => {
       const deletedId = (event as CustomEvent)?.detail?.deletedId;
       if (!deletedId) return;
-      setPrimaryBibleTranslation(prev => (prev === deletedId ? 'bible-eng-nkjv' : prev));
-      setActiveBibleTranslation(prev => (prev === deletedId ? 'bible-eng-nkjv' : prev));
+      const fallback = StorageService.getFallbackTranslationId();
+      setPrimaryBibleTranslation(prev => (prev === deletedId ? fallback : prev));
+      setActiveBibleTranslation(prev => (prev === deletedId ? fallback : prev));
       setParallelBibleTranslation(prev => (prev === deletedId ? null : prev));
       setTargetParallelVersionId(prev => (prev === deletedId ? null : prev));
     };

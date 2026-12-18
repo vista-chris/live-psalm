@@ -635,8 +635,9 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
       }
       if (evt?.detail?.deletedId) {
         const deletedId = evt.detail.deletedId;
-        setPrimaryTranslation(prev => (prev === deletedId ? 'bible-eng-nkjv' : prev));
-        setSelectedTranslation(prev => (prev === deletedId ? 'bible-eng-nkjv' : prev));
+        const fallback = StorageService.getFallbackTranslationId();
+        setPrimaryTranslation(prev => (prev === deletedId ? fallback : prev));
+        setSelectedTranslation(prev => (prev === deletedId ? fallback : prev));
         setParallelTranslation(prev => (prev === deletedId ? null : prev));
       }
     };

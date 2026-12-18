@@ -614,7 +614,8 @@ canvas interactions and stage redesign correction in 3.23. **1.5.1** corrects
 the stage design match, context menu pointer layer and crop colour in 3.24.
 **1.5.3** reverted the short-lived 1.5.2 feed-quality experiment, and
 **1.5.4** fixes custom Bible cleanup and settings-triggered media restarts in
-3.26.
+3.26. **1.5.5** restores the visible Bible library and makes the Program
+monitor mirror the broadcast canvas in 3.27.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -737,7 +738,20 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   every settings change re-created the media array (logo mapping), which
   invalidated SceneCanvas assets and restarted broadcast media/scene sources.
   Theme layout updates now also preserve object identity when unchanged.
-  Tests: `bible-storage-recovery.test.ts` (3).
+  Tests: `bible-storage-recovery.test.ts` (4).
+
+### 3.27 Bible library visibility and Program-monitor mirror
+
+- The Settings library lists the available translations again (preloaded plus
+  imported). Deleting a preloaded translation now hides it persistently in
+  both the Settings and Bible-tab selectors instead of being re-added by the
+  manifest. Imported Bibles still delete from the user list and clear caches.
+- When **Show Livestream on Audience** is active, the Studio Program monitor
+  now copies pixels from the shared broadcast canvas each frame. It mirrors
+  the broadcast scene picture (including scene animations and current scene
+  state) instead of running a second independent SceneCanvas, and it uses the
+  broadcast ticker visibility while mirroring.
+  Tests: `bible-storage-recovery.test.ts` (4).
 
 ---
 
@@ -749,7 +763,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (37 files) | `npx vitest run` | **300 passed** (includes band-placement, scene-effects, bible-storage recovery, theme-scope, background-resolution/rehydration and saved-data migration cases) |
+| Unit (37 files) | `npx vitest run` | **301 passed** (includes band-placement, scene-effects, bible-storage recovery, theme-scope, background-resolution/rehydration and saved-data migration cases) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |

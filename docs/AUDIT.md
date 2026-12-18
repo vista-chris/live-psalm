@@ -576,7 +576,7 @@ attached by main. The native soak is now in `test:all` and the Ubuntu CI job.
 
 **Verification:** `tests/broadcast-diagnostics.test.ts` (6), `tests/renderer-lifecycle.test.ts`
 (4), `tests/stream-status.test.ts` (2), plus expanded `broadcast-session`,
-`media-clock`, and `media-transport-sender` tests; full `vitest run`: 300 tests
+`media-clock`, and `media-transport-sender` tests; full `vitest run`: 301 tests
 in 37 files passed. Native/soak commands require the Linux toolchain and were
 not run on this Windows host this phase; the existing native suites and new
 CI soak step run them on Ubuntu.
@@ -645,7 +645,7 @@ its view transition; the raw listener count and the rendered slide agree.
 | Check | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit tests | `npx vitest run` | 300 tests, 37 files, pass |
+| Unit tests | `npx vitest run` | 301 tests, 37 files, pass |
 | OBS protocol tests | `node --test tests/obs-bridge.test.cjs` | 8 tests pass (also under Electron's Node 20) |
 | Native build | `make -C native` | no warnings, both binaries |
 | Native regression | `bash tests/native-engine.test.sh` | all pass (build, probes, real encode + ffprobe, deadlock, SIGTERM/no orphan) |
