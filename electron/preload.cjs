@@ -29,6 +29,7 @@ const SEND_CHANNELS = new Set([
   'broadcast-diagnostics-report',
   'recording-data',
   'mjpeg-stop',
+  'ndi-reconfigure',
   'program-frame',
   'program-feed-unsubscribe',
   'output-mirror-program'

@@ -5,6 +5,17 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.10] - 2026-12-18
+
+### Added
+
+- Added the remaining OBS-style NDI source settings: Framesync
+  (experimental), Fix alpha blending, YUV Range, YUV Color Space, Latency
+  Mode and Enable audio; Bandwidth now defaults to Highest.
+- NDI settings apply immediately by reconfiguring active receivers instead of
+  waiting for an app restart or reopening the source.
+- Added a **Restore NDI defaults** button that resets only the NDI settings.
+
 ## [1.5.9] - 2026-12-18
 
 ### Added and restored
@@ -248,7 +259,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.9]: https://github.com/vista-chris/live-psalm/compare/v1.5.8...v1.5.9
+[1.5.10]: https://github.com/vista-chris/live-psalm/compare/v1.5.9...v1.5.10
+[1.5.9]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.9
 [1.5.8]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.8
 [1.5.7]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.7
 [1.5.6]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.6

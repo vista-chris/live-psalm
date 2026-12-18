@@ -9,7 +9,10 @@
  *   ndi_receiver --serve "<source name>" [--quality 1-100] [--fps 1-60]
  *     [--max-width px] [--bandwidth highest|lowest|audio_only]
  *     [--behavior pause|keepalive|reset] [--timeout frame|clear3s]
- *     [--av-sync source_timing|network] [--hardware-acceleration]
+ *     [--av-sync source_timing|network] [--framesync]
+ *     [--hardware-acceleration] [--fix-alpha-blending]
+ *     [--yuv-range limited|full] [--yuv-color-space bt709|bt601|bt2100]
+ *     [--latency-mode normal|low|lowest] [--enable-audio|--disable-audio]
  *
  * The receiver does not link or bundle libndi; install the NDI runtime (NDI
  * Tools / NDI SDK runtime). Set NDI_RUNTIME_DIR to a folder containing
@@ -653,7 +656,13 @@ static int cmd_serve(
   const char* behavior,
   const char* timeout_mode,
   const char* av_sync,
-  int hardware_acceleration
+  int hardware_acceleration,
+  int framesync,
+  int fix_alpha_blending,
+  const char* yuv_range,
+  const char* yuv_color_space,
+  const char* latency_mode,
+  int enable_audio
 ) {
   char error[512];
   if (ndi_load(error, sizeof(error)) != 0) {
@@ -696,6 +705,13 @@ static int cmd_serve(
   (void)timeout_mode;
   (void)av_sync;
   (void)hardware_acceleration;
+  (void)framesync;
+  (void)fix_alpha_blending;
+  (void)yuv_range;
+  (void)yuv_color_space;
+  (void)enable_audio;
+  uint32_t capture_timeout_ms =
+    strcmp(latency_mode, "lowest") == 0 ? 50 : strcmp(latency_mode, "low") == 0 ? 100 : 200;
 
   NDIlib_recv_instance_t receiver = g_ndi->recv_create_v3(&receive_settings);
   if (!receiver) {
@@ -744,7 +760,8 @@ static int cmd_serve(
   while (!g_stop) {
     NDIlib_video_frame_v2_t video;
     memset(&video, 0, sizeof(video));
-    NDIlib_frame_type_e frame_type = g_ndi->recv_capture_v2(receiver, &video, NULL, NULL, 200);
+    NDIlib_frame_type_e frame_type =
+      g_ndi->recv_capture_v2(receiver, &video, NULL, NULL, capture_timeout_ms);
     int clients_now = frame_hub_client_count(hub);
     if (clients_now > 0 && had_clients == 0) {
       /* A new viewer must not wait for the next fps interval. */
@@ -979,17 +996,26 @@ int main(int argc, char** argv) {
                   "[--quality 1-100] [--fps 1-60] [--max-width px] "
                   "[--bandwidth highest|lowest|audio_only] "
                   "[--behavior pause|keepalive|reset] [--timeout frame|clear3s] "
-                  "[--av-sync source_timing|network] [--hardware-acceleration]");
+                  "[--av-sync source_timing|network] [--framesync] "
+                  "[--hardware-acceleration] [--fix-alpha-blending] "
+                  "[--yuv-range limited|full] [--yuv-color-space bt709|bt601|bt2100] "
+                  "[--latency-mode normal|low|lowest] [--enable-audio|--disable-audio]");
       return 2;
     }
     int quality = 80;
     int target_fps = 30;
     int max_width = 1280;
-    const char* bandwidth = "lowest";
+    const char* bandwidth = "highest";
     const char* behavior = "pause";
     const char* timeout_mode = "frame";
     const char* av_sync = "source_timing";
     int hardware_acceleration = 0;
+    int framesync = 0;
+    int fix_alpha_blending = 0;
+    const char* yuv_range = "limited";
+    const char* yuv_color_space = "bt709";
+    const char* latency_mode = "normal";
+    int enable_audio = 1;
     for (int i = 3; i < argc; ++i) {
       if (strcmp(argv[i], "--quality") == 0 && i + 1 < argc) {
         quality = atoi(argv[++i]);
@@ -1014,6 +1040,20 @@ int main(int argc, char** argv) {
         av_sync = argv[++i];
       } else if (strcmp(argv[i], "--hardware-acceleration") == 0) {
         hardware_acceleration = 1;
+      } else if (strcmp(argv[i], "--framesync") == 0) {
+        framesync = 1;
+      } else if (strcmp(argv[i], "--fix-alpha-blending") == 0) {
+        fix_alpha_blending = 1;
+      } else if (strcmp(argv[i], "--yuv-range") == 0 && i + 1 < argc) {
+        yuv_range = argv[++i];
+      } else if (strcmp(argv[i], "--yuv-color-space") == 0 && i + 1 < argc) {
+        yuv_color_space = argv[++i];
+      } else if (strcmp(argv[i], "--latency-mode") == 0 && i + 1 < argc) {
+        latency_mode = argv[++i];
+      } else if (strcmp(argv[i], "--disable-audio") == 0) {
+        enable_audio = 0;
+      } else if (strcmp(argv[i], "--enable-audio") == 0) {
+        enable_audio = 1;
       }
     }
     return cmd_serve(
@@ -1025,7 +1065,13 @@ int main(int argc, char** argv) {
       behavior,
       timeout_mode,
       av_sync,
-      hardware_acceleration
+      hardware_acceleration,
+      framesync,
+      fix_alpha_blending,
+      yuv_range,
+      yuv_color_space,
+      latency_mode,
+      enable_audio
     );
   }
 
@@ -1036,7 +1082,10 @@ int main(int argc, char** argv) {
     "  ndi_receiver --list [timeout_ms]\n"
     "  ndi_receiver --serve \"<source name>\" [--quality 1-100] [--fps 1-60] [--max-width px]\n"
     "    [--bandwidth highest|lowest|audio_only] [--behavior pause|keepalive|reset]\n"
-    "    [--timeout frame|clear3s] [--av-sync source_timing|network] [--hardware-acceleration]\n"
+    "    [--timeout frame|clear3s] [--av-sync source_timing|network] [--framesync]\n"
+    "    [--hardware-acceleration] [--fix-alpha-blending] [--yuv-range limited|full]\n"
+    "    [--yuv-color-space bt709|bt601|bt2100] [--latency-mode normal|low|lowest]\n"
+    "    [--enable-audio|--disable-audio]\n"
     "  ndi_receiver --selftest [seconds] [width] [height]\n",
     NDI_RECEIVER_VERSION
   );

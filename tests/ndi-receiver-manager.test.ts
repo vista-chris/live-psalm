@@ -78,7 +78,13 @@ describe('NdiReceiverManager ownership and startup', () => {
       timeout: 'clear3s',
       bandwidth: 'highest',
       avSync: 'network',
-      hardwareAcceleration: true
+      hardwareAcceleration: true,
+      framesync: true,
+      fixAlphaBlending: true,
+      yuvRange: 'full',
+      yuvColorSpace: 'bt2100',
+      latencyMode: 'lowest',
+      enableAudio: false
     };
 
     const first = manager.start({
@@ -111,7 +117,16 @@ describe('NdiReceiverManager ownership and startup', () => {
       'clear3s',
       '--av-sync',
       'network',
-      '--hardware-acceleration'
+      '--framesync',
+      '--hardware-acceleration',
+      '--fix-alpha-blending',
+      '--yuv-range',
+      'full',
+      '--yuv-color-space',
+      'bt2100',
+      '--latency-mode',
+      'lowest',
+      '--disable-audio'
     ]);
     expect(manager.get('ndi:A')).toMatchObject({ refs: 2, state: 'starting' });
 
@@ -204,9 +219,15 @@ describe('NdiReceiverManager source options', () => {
       maxWidth: 1280,
       behavior: 'reset',
       timeout: 'frame',
-      bandwidth: 'lowest',
+      bandwidth: 'highest',
       avSync: 'source_timing',
-      hardwareAcceleration: false
+      hardwareAcceleration: false,
+      framesync: false,
+      fixAlphaBlending: false,
+      yuvRange: 'limited',
+      yuvColorSpace: 'bt709',
+      latencyMode: 'normal',
+      enableAudio: true
     });
     expect(buildNdiReceiverArgs('Cam', { bandwidth: 'audio_only', behavior: 'keepalive' })).toEqual([
       '--serve',
@@ -224,7 +245,14 @@ describe('NdiReceiverManager source options', () => {
       '--timeout',
       'frame',
       '--av-sync',
-      'source_timing'
+      'source_timing',
+      '--yuv-range',
+      'limited',
+      '--yuv-color-space',
+      'bt709',
+      '--latency-mode',
+      'normal',
+      '--enable-audio'
     ]);
   });
 
@@ -250,6 +278,32 @@ describe('NdiReceiverManager source options', () => {
 
     manager.shutdownAll();
     expect(children[0].killed).toEqual(['SIGTERM']);
+  });
+
+  it('restarts an active receiver when settings change so new options apply immediately', async () => {
+    const { manager, children, spawn, notifications } = makeManager();
+    const first = manager.start({ key: 'ndi:live', sourceName: 'Live Cam', ownerId: 1 });
+    children[0].ready(52000);
+    await first;
+
+    manager.reconfigureAll({ quality: 50, bandwidth: 'highest', framesync: true });
+    expect(children[0].killed).toEqual(['SIGTERM']);
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(spawn.mock.calls[1][1]).toContain('--framesync');
+    expect(spawn.mock.calls[1][1]).toContain('highest');
+    expect(manager.get('ndi:live')).toMatchObject({ state: 'recovering', refs: 1 });
+    expect(notifications[0]).toMatchObject({ state: 'recovering' });
+
+    children[1].ready(52001);
+    expect(manager.get('ndi:live')).toMatchObject({
+      state: 'ready',
+      streamUrl: 'http://127.0.0.1:52001/videofeed'
+    });
+    expect(notifications.at(-1)).toMatchObject({
+      state: 'ready',
+      streamUrl: 'http://127.0.0.1:52001/videofeed',
+      recovered: true
+    });
   });
 });
 

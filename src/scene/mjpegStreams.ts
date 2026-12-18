@@ -84,12 +84,29 @@ function configuredNdiOptions() {
       maxWidth: settings.ndiMaxWidth ?? 1280,
       behavior: settings.ndiBehavior ?? 'pause',
       timeout: settings.ndiTimeout ?? 'frame',
-      bandwidth: settings.ndiBandwidth ?? 'lowest',
+      bandwidth: settings.ndiBandwidth ?? 'highest',
       avSync: settings.ndiAvSync ?? 'source_timing',
-      hardwareAcceleration: Boolean(settings.ndiHardwareAcceleration)
+      hardwareAcceleration: Boolean(settings.ndiHardwareAcceleration),
+      framesync: Boolean(settings.ndiFramesync),
+      fixAlphaBlending: Boolean(settings.ndiFixAlphaBlending),
+      yuvRange: settings.ndiYuvRange ?? 'limited',
+      yuvColorSpace: settings.ndiYuvColorSpace ?? 'bt709',
+      latencyMode: settings.ndiLatencyMode ?? 'normal',
+      enableAudio: settings.ndiEnableAudio !== false
     };
   } catch {
     return undefined;
+  }
+}
+
+/** Push the current NDI options to main so active receivers restart in place. */
+export function syncNdiSettingsToReceivers() {
+  const ipc = getElectronIpc();
+  if (!ipc) return;
+  try {
+    ipc.send('ndi-reconfigure', { options: configuredNdiOptions() });
+  } catch {
+    /* IPC unavailable while a window is closing */
   }
 }
 

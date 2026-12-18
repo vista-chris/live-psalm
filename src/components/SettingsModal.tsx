@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { MoreHorizontal } from 'lucide-react';
-import { StorageService, CustomBibleTranslation } from '../services/storage';
+import { StorageService, CustomBibleTranslation, DEFAULT_NDI_SETTINGS } from '../services/storage';
 import { BroadcastService } from '../services/broadcast';
 import { AppSettings, ChurchProfile, ProjectorLayout } from '../types/presentation';
 import { ImporterService } from '../services/importer';
@@ -1542,7 +1542,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <FieldGroup
                   title="NDI input"
-                  description="Receiver quality for NDI scene sources. Changes apply when an NDI source is next opened."
+                  description="Receiver settings for NDI scene sources. Changes apply immediately by restarting active receivers."
                 >
                   <div className="grid gap-3 sm:grid-cols-3">
                     <Field label="JPEG quality" htmlFor="settings-ndi-quality" hint="1–100 (default 80)">
@@ -1645,7 +1645,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       hint="Audio Only disables the NDI video picture."
                     >
                       <Select
-                        value={settings.ndiBandwidth ?? 'lowest'}
+                        value={settings.ndiBandwidth ?? 'highest'}
                         onValueChange={value =>
                           updateSettings({ ndiBandwidth: value as AppSettings['ndiBandwidth'] })
                         }
@@ -1680,17 +1680,114 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </Select>
                     </Field>
                   </div>
+                  <div className="grid gap-2">
+                    <label className="flex items-center gap-2 text-2xs">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(settings.ndiFramesync)}
+                        onChange={event => updateSettings({ ndiFramesync: event.target.checked })}
+                        className="h-3.5 w-3.5 accent-primary"
+                      />
+                      Framesync (experimental)
+                    </label>
+                    <label className="flex items-center gap-2 text-2xs">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(settings.ndiHardwareAcceleration)}
+                        onChange={event =>
+                          updateSettings({ ndiHardwareAcceleration: event.target.checked })
+                        }
+                        className="h-3.5 w-3.5 accent-primary"
+                      />
+                      Request hardware acceleration
+                    </label>
+                    <label className="flex items-center gap-2 text-2xs">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(settings.ndiFixAlphaBlending)}
+                        onChange={event =>
+                          updateSettings({ ndiFixAlphaBlending: event.target.checked })
+                        }
+                        className="h-3.5 w-3.5 accent-primary"
+                      />
+                      Fix alpha blending (adds a filter to this source)
+                    </label>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <Field label="YUV Range">
+                      <Select
+                        value={settings.ndiYuvRange ?? 'limited'}
+                        onValueChange={value =>
+                          updateSettings({ ndiYuvRange: value as AppSettings['ndiYuvRange'] })
+                        }
+                      >
+                        <SelectTrigger aria-label="NDI YUV range">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="limited">Limited</SelectItem>
+                          <SelectItem value="full">Full</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <Field label="YUV Color Space">
+                      <Select
+                        value={settings.ndiYuvColorSpace ?? 'bt709'}
+                        onValueChange={value =>
+                          updateSettings({
+                            ndiYuvColorSpace: value as AppSettings['ndiYuvColorSpace']
+                          })
+                        }
+                      >
+                        <SelectTrigger aria-label="NDI YUV color space">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="bt709">BT.709</SelectItem>
+                          <SelectItem value="bt601">BT.601</SelectItem>
+                          <SelectItem value="bt2100">BT.2100</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <Field label="Latency Mode">
+                      <Select
+                        value={settings.ndiLatencyMode ?? 'normal'}
+                        onValueChange={value =>
+                          updateSettings({
+                            ndiLatencyMode: value as AppSettings['ndiLatencyMode']
+                          })
+                        }
+                      >
+                        <SelectTrigger aria-label="NDI latency mode">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="normal">Normal (safe)</SelectItem>
+                          <SelectItem value="low">Low</SelectItem>
+                          <SelectItem value="lowest">Lowest (unbuffered)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                  </div>
                   <label className="flex items-center gap-2 text-2xs">
                     <input
                       type="checkbox"
-                      checked={Boolean(settings.ndiHardwareAcceleration)}
-                      onChange={event =>
-                        updateSettings({ ndiHardwareAcceleration: event.target.checked })
-                      }
+                      checked={settings.ndiEnableAudio !== false}
+                      onChange={event => updateSettings({ ndiEnableAudio: event.target.checked })}
                       className="h-3.5 w-3.5 accent-primary"
                     />
-                    Request hardware acceleration
+                    Enable audio
                   </label>
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => updateSettings({ ...DEFAULT_NDI_SETTINGS })}
+                    >
+                      Restore NDI defaults
+                    </Button>
+                  </div>
                 </FieldGroup>
 
                 <Separator />

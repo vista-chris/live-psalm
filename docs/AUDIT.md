@@ -576,7 +576,7 @@ attached by main. The native soak is now in `test:all` and the Ubuntu CI job.
 
 **Verification:** `tests/broadcast-diagnostics.test.ts` (6), `tests/renderer-lifecycle.test.ts`
 (4), `tests/stream-status.test.ts` (2), plus expanded `broadcast-session`,
-`media-clock`, and `media-transport-sender` tests; full `vitest run`: 303 tests
+`media-clock`, and `media-transport-sender` tests; full `vitest run`: 304 tests
 in 37 files passed. Native/soak commands require the Linux toolchain and were
 not run on this Windows host this phase; the existing native suites and new
 CI soak step run them on Ubuntu.
@@ -645,7 +645,7 @@ its view transition; the raw listener count and the rendered slide agree.
 | Check | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit tests | `npx vitest run` | 303 tests, 37 files, pass |
+| Unit tests | `npx vitest run` | 304 tests, 37 files, pass |
 | OBS protocol tests | `node --test tests/obs-bridge.test.cjs` | 8 tests pass (also under Electron's Node 20) |
 | Native build | `make -C native` | no warnings, both binaries |
 | Native regression | `bash tests/native-engine.test.sh` | all pass (build, probes, real encode + ffprobe, deadlock, SIGTERM/no orphan) |
@@ -655,7 +655,7 @@ its view transition; the raw listener count and the rendered slide agree.
 | Compositor self-test | `--selftest` | SSE2 vs scalar, 24 trials × 4099 px: max channel diff 0 |
 | SSE hub | `tests/sse-hub.test.ts` | 9 tests: fan-out, coalescing, byte cap, critical overflow, high-frequency drop, replay, stats |
 | OBS service | `tests/obs-service.test.ts` | 22 tests: create-once, no duplicates on reconnect, browser reuse, missing scene, auth failure, push/blackout, failed handshake, pending-state clearing, listener cleanup, reconnect re-provision/replay, configured endpoint, shutdown |
-| NDI receiver manager | `tests/ndi-receiver-manager.test.ts` | 10 tests: shared startup/refcounts, quality/source options, pause reuse, stop before ready, startup failure, owner release, crash recovery, source-disconnected handling, bounded recovery and shutdown |
+| NDI receiver manager | `tests/ndi-receiver-manager.test.ts` | 11 tests: shared startup/refcounts, quality/source options, pause reuse, live reconfiguration, stop before ready, startup failure, owner release, crash recovery, source-disconnected handling, bounded recovery and shutdown |
 | Broadcast diagnostics | `tests/broadcast-diagnostics.test.ts` | 6 tests: session/process IDs, startup/readiness timings, WebCodecs/sender aggregation, drift/AV offset, codec/MIME, failed/successful finalization |
 | Renderer lifecycle | `tests/renderer-lifecycle.test.ts` | 4 tests: navigation/reload cleanup, renderer crash cleanup, crash reload budget, destroyed-document cleanup |
 | Monitoring store | `tests/stream-status.test.ts` | 2 tests: WebCodecsStats + diagnostics snapshot merge, reset on new broadcast |

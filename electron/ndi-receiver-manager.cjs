@@ -34,10 +34,19 @@ function normalizeNdiOptions(options = {}) {
     : 'frame';
   const bandwidth = ['highest', 'lowest', 'audio_only'].includes(options.bandwidth)
     ? options.bandwidth
-    : 'lowest';
+    : 'highest';
   const avSync = ['source_timing', 'network'].includes(options.avSync)
     ? options.avSync
     : 'source_timing';
+  const yuvRange = ['limited', 'full'].includes(options.yuvRange)
+    ? options.yuvRange
+    : 'limited';
+  const yuvColorSpace = ['bt709', 'bt601', 'bt2100'].includes(options.yuvColorSpace)
+    ? options.yuvColorSpace
+    : 'bt709';
+  const latencyMode = ['normal', 'low', 'lowest'].includes(options.latencyMode)
+    ? options.latencyMode
+    : 'normal';
   return {
     quality: clampInt(options.quality, 1, 100, 80),
     fps: clampInt(options.fps, 1, 60, 30),
@@ -46,7 +55,13 @@ function normalizeNdiOptions(options = {}) {
     timeout,
     bandwidth,
     avSync,
-    hardwareAcceleration: Boolean(options.hardwareAcceleration)
+    hardwareAcceleration: Boolean(options.hardwareAcceleration),
+    framesync: Boolean(options.framesync),
+    fixAlphaBlending: Boolean(options.fixAlphaBlending),
+    yuvRange,
+    yuvColorSpace,
+    latencyMode,
+    enableAudio: options.enableAudio !== false
   };
 }
 
@@ -69,7 +84,16 @@ function buildNdiReceiverArgs(sourceName, options = {}) {
     normalized.timeout,
     '--av-sync',
     normalized.avSync,
-    ...(normalized.hardwareAcceleration ? ['--hardware-acceleration'] : [])
+    ...(normalized.framesync ? ['--framesync'] : []),
+    ...(normalized.hardwareAcceleration ? ['--hardware-acceleration'] : []),
+    ...(normalized.fixAlphaBlending ? ['--fix-alpha-blending'] : []),
+    '--yuv-range',
+    normalized.yuvRange,
+    '--yuv-color-space',
+    normalized.yuvColorSpace,
+    '--latency-mode',
+    normalized.latencyMode,
+    normalized.enableAudio ? '--enable-audio' : '--disable-audio'
   ];
 }
 
@@ -281,6 +305,57 @@ class NdiReceiverManager {
         this._releaseEntry(entry, 'NDI receiver owner was destroyed.');
       }
     }
+  }
+
+  reconfigureAll(options) {
+    const normalized = normalizeNdiOptions(options);
+    for (const entry of [...this.entries.values()]) {
+      if (entry.stopping) continue;
+      if (JSON.stringify(entry.options) === JSON.stringify(normalized)) continue;
+      if (entry.refs <= 0) {
+        // Paused sources have no live stream URL in use; the next acquire
+        // starts a fresh receiver with the new settings.
+        this._destroyEntry(entry, 'NDI receiver settings changed.');
+        continue;
+      }
+      if (entry.state === 'failed') {
+        entry.options = normalized;
+        continue;
+      }
+      if (
+        entry.state === 'ready' ||
+        entry.state === 'recovering' ||
+        entry.state === 'starting'
+      ) {
+        this._restartWithOptions(entry, normalized);
+      } else {
+        entry.options = normalized;
+      }
+    }
+  }
+
+  _restartWithOptions(entry, options) {
+    if (entry.stopping) return;
+    const oldProc = entry.proc;
+    entry.options = options;
+    if (oldProc) this._terminate(entry, oldProc);
+    entry.generation += 1;
+    entry.proc = null;
+    this._clear(entry, 'startupTimer');
+    this._clear(entry, 'recoveryTimer');
+    entry.state = 'recovering';
+    entry.streamUrl = null;
+    entry.lastError = '';
+    entry.recoveryAttempts = 0;
+    entry.readyAt = null;
+    this._notify({
+      key: entry.key,
+      source: entry.sourceName,
+      state: 'recovering',
+      attempt: 0,
+      maxAttempts: this.maxRecoveryAttempts
+    });
+    this._launch(entry, true);
   }
 
   shutdownAll() {

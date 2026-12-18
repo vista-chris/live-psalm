@@ -2560,6 +2560,10 @@ ndiReceivers = new NdiReceiverManager({
   }
 });
 
+registerOn('ndi-reconfigure', (_event, payload) => {
+  if (ndiReceivers) ndiReceivers.reconfigureAll(payload?.options);
+});
+
 registerHandle('ndi-list-sources', async () => {
   const bin = getNdiReceiverPath();
   if (!bin) {

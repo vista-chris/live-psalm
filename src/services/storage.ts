@@ -852,6 +852,23 @@ export const SAMPLE_SERVICE_PLAYLIST: PlaylistItem[] = [
 ];
 
 // Helper Storage Manager
+export const DEFAULT_NDI_SETTINGS: Partial<AppSettings> = {
+  ndiQuality: 80,
+  ndiFps: 30,
+  ndiMaxWidth: 1280,
+  ndiBehavior: 'pause',
+  ndiTimeout: 'frame',
+  ndiBandwidth: 'highest',
+  ndiAvSync: 'source_timing',
+  ndiHardwareAcceleration: false,
+  ndiFramesync: false,
+  ndiFixAlphaBlending: false,
+  ndiYuvRange: 'limited',
+  ndiYuvColorSpace: 'bt709',
+  ndiLatencyMode: 'normal',
+  ndiEnableAudio: true
+};
+
 export class StorageService {
   private static STORAGE_KEY = 'live_psalms_data_v1';
   private static BIBLES_KEY = 'live_psalms_custom_bibles_v1';
@@ -2212,14 +2229,7 @@ export class StorageService {
       networkServerPort: 3000,
       churchProfile: profile,
       obsAlphaBackground: false,
-      ndiQuality: 80,
-      ndiFps: 30,
-      ndiMaxWidth: 1280,
-      ndiBehavior: 'pause',
-      ndiTimeout: 'frame',
-      ndiBandwidth: 'lowest',
-      ndiAvSync: 'source_timing',
-      ndiHardwareAcceleration: false
+      ...DEFAULT_NDI_SETTINGS
     };
   }
 

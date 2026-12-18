@@ -205,7 +205,14 @@ the OBS-style source options are passed when a receiver starts:
 `--quality`, `--fps`, `--max-width`, `--bandwidth`
 (`highest`/`lowest`/`audio_only`), `--behavior`
 (`pause`/`keepalive`/`reset`), `--timeout` (`frame`/`clear3s`), `--av-sync`
-(`source_timing`/`network`) and `--hardware-acceleration`. Reset stops the
+(`source_timing`/`network`), optional `--framesync`,
+`--hardware-acceleration`, `--fix-alpha-blending`, `--yuv-range`
+(`limited`/`full`), `--yuv-color-space` (`bt709`/`bt601`/`bt2100`),
+`--latency-mode` (`normal`/`low`/`lowest`) and
+`--enable-audio`/`--disable-audio`. Changing an NDI setting sends
+`ndi-reconfigure` from the control window; the manager restarts active
+receivers with the new arguments and emits a new ready URL, while paused
+entries are dropped so the next acquire uses the new settings. Reset stops the
 receiver after the last viewer leaves; Pause/Keepalive keep it alive (paused
 state) for the next acquire. Keepalive keeps encoding even with no viewers,
 while Pause uses the native idle skip. Timeout retention is handled by the

@@ -620,6 +620,8 @@ fullscreen/reload flashes and scopes transitions to slide content in 3.28.
 **1.5.7** removes the scene-element crop-source fields in 3.29. **1.5.8**
 temporarily rolled back phase 8 NDI after field reliability issues;
 **1.5.9** restores it and adds the OBS-style NDI source settings in 3.30.
+**1.5.10** adds the remaining source options, live reconfiguration and the
+restore-defaults button.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -789,13 +791,24 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
     the last received content (3 seconds).
   - **Bandwidth:** Highest, Lowest (default), Audio Only (SDK bandwidth enum).
   - **Audio/Video Sync:** Network or Source Timing (default).
+  - **Framesync (experimental)**, **Fix alpha blending** and **Enable audio**
+    checkboxes (enable audio defaults on).
+  - **YUV Range:** Limited (default) / Full.
+  - **YUV Color Space:** BT.709 (default) / BT.601 / BT.2100.
+  - **Latency Mode:** Normal (safe, default) / Low / Lowest (unbuffered).
   - **Request hardware acceleration:** boolean preference passed to the
     native receiver.
 - `ndi_receiver` now accepts the bandwidth/behavior/timeout/av-sync/hardware
-  arguments; the manager forwards them. Defaults are Pause, frame retention,
-  Lowest bandwidth, Source Timing and hardware acceleration unchecked. Native
-  self-test and version were re-run; manager tests now cover option
-  normalization, serialization and Pause receiver reuse (10 cases total).
+  arguments plus framesync/alpha/YUV/latency/audio options; the manager
+  forwards them. Defaults are Pause, frame retention, **Highest** bandwidth,
+  Source Timing, limited YUV, BT.709, Normal latency, audio enabled and
+  hardware acceleration unchecked. Native self-test and version were re-run;
+  manager tests now cover option normalization, serialization, Pause receiver
+  reuse and immediate live reconfiguration (11 cases total).
+- Settings now apply immediately: changing an NDI option emits
+  `ndi-reconfigure`; the manager restarts active receivers with the new
+  arguments and publishes the new loopback URL. A **Restore NDI defaults**
+  button resets only the NDI settings group.
 
 ---
 
@@ -807,7 +820,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (37 files) | `npx vitest run` | **303 passed** (includes band-placement, scene-effects, bible-storage recovery, NDI manager options, theme-scope, background-resolution/rehydration and saved-data migration cases) |
+| Unit (37 files) | `npx vitest run` | **304 passed** (includes band-placement, scene-effects, bible-storage recovery, NDI manager options, theme-scope, background-resolution/rehydration and saved-data migration cases) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |

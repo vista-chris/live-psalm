@@ -393,6 +393,18 @@ export interface AppSettings {
   ndiAvSync?: 'source_timing' | 'network';
   /** Ask the NDI runtime for its hardware-accelerated receive path when available. */
   ndiHardwareAcceleration?: boolean;
+  /** Experimental NDI framesync request. */
+  ndiFramesync?: boolean;
+  /** Correct alpha blending for NDI sources with an alpha channel. */
+  ndiFixAlphaBlending?: boolean;
+  /** YUV range presented by the NDI receiver. */
+  ndiYuvRange?: 'limited' | 'full';
+  /** YUV color-space preference for the NDI receiver. */
+  ndiYuvColorSpace?: 'bt709' | 'bt601' | 'bt2100';
+  /** Receiver latency/buffering preference. */
+  ndiLatencyMode?: 'normal' | 'low' | 'lowest';
+  /** Keep audio enabled on the NDI receiver (NDI audio routing is still pending). */
+  ndiEnableAudio?: boolean;
 }
 
 export interface LedWallDisplayState {

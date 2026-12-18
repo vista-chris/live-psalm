@@ -40,6 +40,7 @@ import {
 } from './services/tickerTargets';
 import { streamStatus } from './services/streamStatus';
 import { runViewTransition } from './services/transitions';
+import { syncNdiSettingsToReceivers } from './scene/mjpegStreams';
 import { getElectronIpc } from './services/electronBridge';
 import { ImporterService } from './services/importer';
 import { MediaVaultService } from './services/mediaVault';
@@ -295,6 +296,7 @@ export const App: React.FC = () => {
           });
         }
         applyUiTheme(detail.uiTheme || 'system');
+        syncNdiSettingsToReceivers();
         const nextTickerTargets = normaliseTickerTargets(detail.tickerTargets);
         setTickerTargets(prev =>
           prev.length === nextTickerTargets.length &&
