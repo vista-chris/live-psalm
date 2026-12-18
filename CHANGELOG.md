@@ -5,6 +5,16 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.8] - 2026-12-18
+
+### Reverted
+
+- Reverted the phase 8 NDI receiver updates after lag and reconnect
+  regressions: removed the managed NDI receiver/recovery channel, NDI
+  quality/fps/max-width settings and renderer recovery hook, and restored the
+  pre-phase-8 native receiver and main-process `ndi_receiver --serve` flow.
+  Phase 9 broadcast diagnostics and OBS reliability remain.
+
 ## [1.5.7] - 2026-12-18
 
 ### Changed
@@ -228,7 +238,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.7]: https://github.com/vista-chris/live-psalm/compare/v1.5.6...v1.5.7
+[1.5.8]: https://github.com/vista-chris/live-psalm/compare/v1.5.7...v1.5.8
+[1.5.7]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.7
 [1.5.6]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.6
 [1.5.5]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.5
 [1.5.4]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.4

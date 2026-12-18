@@ -145,12 +145,6 @@ delay to avoid doubling it.
 | `stream-log` | `string` |
 | `stream-ended` | — |
 | `recording-ended` | `{ filePath, code?, error?, success: boolean }`; `success` is false whenever `error` is present |
-| `ndi-receiver-state` | `{ key, source, state: 'recovering'\|'error'\|'ready', error?, attempt?, maxAttempts?, streamUrl?, recovered? }` |
-
-`ndi-receiver-state` is sent to renderer windows for NDI lifecycle changes.
-`recovering` carries the failed attempt and budget; `error` means the budget was
-exhausted; `ready` with `recovered:true` carries the new loopback stream URL.
-The `mjpeg-start` success response is the initial ready notification.
 
 `BroadcastDiagnosticsSnapshot` includes `sessionId`, `kind`, owner/renderer and
 encoder `processIds`, `createdAt`/`startedAt`/`firstLiveAt` with `startupMs` and

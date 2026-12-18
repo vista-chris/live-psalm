@@ -196,18 +196,8 @@ publishes into a `frame_hub`. The renderer reads it like any MJPEG source
 (`<img crossOrigin=anonymous>`), so preview, program and audience share one
 decoded stream.
 
-`electron/ndi-receiver-manager.cjs` owns each receiver child process. It
-shares one process per `ndi://` source key, counts references per owning
-Electron `webContents`, and releases them on `mjpeg-stop`, renderer crash,
-navigation or app quit. A stop before the receiver's `ready` event clears the
-startup timer and terminates the child. The NDI settings (`ndiQuality`,
-`ndiFps`, `ndiMaxWidth`) are passed to `--quality`, `--fps` and `--max-width`
-when a source starts. After a crash or native source-disconnected error the
-manager restarts it with exponential backoff (three attempts per 30-second
-stability window), notifies renderer windows over `ndi-receiver-state`, and
-publishes the new loopback URL when recovery succeeds. The native receiver
-still polls NDI with no viewers but skips RGB conversion, downscaling and JPEG
-encoding until a frame-hub client connects.
+The NDI receiver is started by the main process on demand and shared per
+`ndi://` source key until the last viewer releases it with `mjpeg-stop`.
 
 ### 4.5 Compositor
 

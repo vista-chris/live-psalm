@@ -377,12 +377,6 @@ export interface AppSettings {
    * behaviour (audience + stream overlay); an empty list hides it everywhere.
    */
   tickerTargets?: TickerTarget[];
-  /** NDI receiver JPEG quality (1–100). Defaults to 80. */
-  ndiQuality?: number;
-  /** NDI receiver output frame-rate cap (1–60). Defaults to 30. */
-  ndiFps?: number;
-  /** NDI receiver maximum output width in pixels; 0 keeps the source width. */
-  ndiMaxWidth?: number;
 }
 
 export interface LedWallDisplayState {

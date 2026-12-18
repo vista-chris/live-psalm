@@ -13,7 +13,6 @@ const {
   BROADCAST_MESSAGE_ROLES
 } = require('./local-auth.cjs');
 const { ObsService, parseObsEndpoint } = require('./obs-service.cjs');
-const { NdiReceiverManager } = require('./ndi-receiver-manager.cjs');
 const { BroadcastDiagnostics } = require('./broadcast-diagnostics.cjs');
 const { attachRendererLifecycle } = require('./renderer-lifecycle.cjs');
 const { SseHub } = require('./sse-hub.cjs');
@@ -100,7 +99,6 @@ if (!linuxSandbox.available) {
 const localAuth = new LocalAuth();
 /** One OBS Studio bridge for the whole app (see electron/obs-service.cjs). */
 let obsService = null;
-let ndiReceivers = null;
 const lanRateLimiter = new RateLimiter({ limit: 120, windowMs: 60_000 });
 const broadcastRateLimiter = new RateLimiter({ limit: 60, windowMs: 60_000 });
 const MAX_BROADCAST_BODY_BYTES = 512 * 1024;
@@ -802,15 +800,12 @@ function guardWebviewAttach(win) {
   });
 }
 
-// A renderer crash used to take the whole UI down with it.  The lifecycle
-// helper reloads it at most twice per minute and releases every broadcast and
-// NDI receiver owned by the old document on crash, reload or destruction.
+// A renderer crash used to take the whole UI down with it. The lifecycle
+// helper reloads it at most twice per minute and releases every broadcast
+// session owned by the old document on crash, reload or destruction.
 attachRendererLifecycle({
   app,
-  broadcastSessions,
-  releaseNdiOwner: (ownerId) => {
-    if (ndiReceivers) ndiReceivers.releaseOwner(ownerId);
-  }
+  broadcastSessions
 });
 
 function createMainWindow() {
@@ -2543,22 +2538,89 @@ registerHandle('get-native-engine-status', async () => {
 });
 
 const activeMjpegProxies = new Map();
+const activeNdiReceivers = new Map();
 
-ndiReceivers = new NdiReceiverManager({
-  spawn,
-  getBinary: getNdiReceiverPath,
-  missingMessage: ndiReceiverMissingMessage,
-  notify: (payload) => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win || win.isDestroyed()) continue;
-      try {
-        win.webContents.send('ndi-receiver-state', payload);
-      } catch {
-        /* the window may be closing while the receiver is recovering */
-      }
+function startNdiReceiver(key, sourceName) {
+  return new Promise((resolve) => {
+    const existing = activeNdiReceivers.get(key);
+    if (existing) {
+      existing.refs += 1;
+      resolve({ native: true, engine: 'ndi', streamUrl: existing.streamUrl });
+      return;
     }
-  }
-});
+    const bin = getNdiReceiverPath();
+    if (!bin) {
+      resolve({ native: false, error: ndiReceiverMissingMessage() });
+      return;
+    }
+
+    const proc = spawn(bin, ['--serve', sourceName], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let settled = false;
+    let outBuffer = '';
+    let errBuffer = '';
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+
+    const timer = setTimeout(() => {
+      try { proc.kill('SIGTERM'); } catch {}
+      finish({
+        native: false,
+        error: 'Timed out waiting for the NDI source. Make sure it is online and its name matches.'
+      });
+    }, 12000);
+
+    proc.stdout.on('data', (chunk) => {
+      outBuffer += chunk.toString('utf8');
+      let newline;
+      while ((newline = outBuffer.indexOf('\n')) >= 0) {
+        const line = outBuffer.slice(0, newline).trim();
+        outBuffer = outBuffer.slice(newline + 1);
+        if (!line) continue;
+        try {
+          const info = JSON.parse(line);
+          if (info?.ok && info?.event === 'ready' && info.url) {
+            clearTimeout(timer);
+            activeNdiReceivers.set(key, {
+              proc,
+              refs: 1,
+              streamUrl: info.url,
+              source: sourceName
+            });
+            finish({ native: true, engine: 'ndi', streamUrl: info.url });
+          } else if (info?.ok === false && info?.error) {
+            clearTimeout(timer);
+            finish({ native: false, error: info.error });
+            try { proc.kill('SIGTERM'); } catch {}
+          }
+        } catch {
+          /* stats/log lines are not fatal */
+        }
+      }
+    });
+
+    proc.stderr.on('data', (chunk) => {
+      errBuffer = (errBuffer + chunk.toString('utf8')).slice(-2000);
+    });
+
+    proc.on('error', (error) => {
+      clearTimeout(timer);
+      finish({ native: false, error: error.message });
+    });
+
+    proc.on('close', () => {
+      clearTimeout(timer);
+      const current = activeNdiReceivers.get(key);
+      if (current && current.proc === proc) activeNdiReceivers.delete(key);
+      if (!settled) {
+        finish({ native: false, error: errBuffer.trim() || 'The NDI receiver stopped before connecting.' });
+      }
+    });
+  });
+}
 
 registerHandle('ndi-list-sources', async () => {
   const bin = getNdiReceiverPath();
@@ -2658,7 +2720,7 @@ registerHandle('resolve-browser-source', async (_event, rawUrl) => {
   return fallback;
 });
 
-registerHandle('mjpeg-start', async (event, payload) => {
+registerHandle('mjpeg-start', async (_event, payload) => {
   const key = payload?.key;
   const urls = Array.isArray(payload?.urls) ? payload.urls : [];
   if (!key || urls.length === 0) return { native: false };
@@ -2666,18 +2728,8 @@ registerHandle('mjpeg-start', async (event, payload) => {
   // NDI sources use a synthetic ndi://<source-name> URL; the native receiver
   // converts the source to the local MJPEG URL returned here.
   if (urls[0].startsWith('ndi://')) {
-    let sourceName;
-    try {
-      sourceName = decodeURIComponent(urls[0].slice('ndi://'.length));
-    } catch {
-      return { native: false, error: 'The NDI source name is not valid.' };
-    }
-    return await ndiReceivers.start({
-      key,
-      sourceName,
-      ownerId: event.sender.id,
-      options: payload?.options
-    });
+    const sourceName = decodeURIComponent(urls[0].slice('ndi://'.length));
+    return await startNdiReceiver(key, sourceName);
   }
 
   const existing = activeMjpegProxies.get(key);
@@ -2737,10 +2789,18 @@ registerHandle('mjpeg-start', async (event, payload) => {
   });
 });
 
-registerOn('mjpeg-stop', (event, payload) => {
+registerOn('mjpeg-stop', (_event, payload) => {
   const key = payload?.key;
   if (!key) return;
-  if (ndiReceivers && ndiReceivers.stop(key, event.sender.id)) return;
+  const ndi = activeNdiReceivers.get(key);
+  if (ndi) {
+    ndi.refs -= 1;
+    if (ndi.refs <= 0) {
+      activeNdiReceivers.delete(key);
+      try { ndi.proc.kill('SIGTERM'); } catch (e) {}
+    }
+    return;
+  }
   const current = activeMjpegProxies.get(key);
   if (!current) return;
   current.refs -= 1;
@@ -2755,7 +2815,10 @@ app.on('before-quit', () => {
     try { entry.proc.kill('SIGTERM'); } catch (e) {}
   }
   activeMjpegProxies.clear();
-  if (ndiReceivers) ndiReceivers.shutdownAll();
+  for (const [, entry] of activeNdiReceivers) {
+    try { entry.proc.kill('SIGTERM'); } catch (e) {}
+  }
+  activeNdiReceivers.clear();
 });
 
 // Do not let app shutdown leave an encoder/recorder running.  The first quit

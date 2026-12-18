@@ -8,7 +8,6 @@
  */
 
 import { getElectronIpc as getElectronIpcBridge } from '../services/electronBridge';
-import { StorageService } from '../services/storage';
 
 interface Subscriber {
   onFrame: (source: HTMLImageElement | ImageBitmap) => void;
@@ -33,74 +32,6 @@ function getElectronIpc(): any {
   return getElectronIpcBridge();
 }
 
-function clearStreamImage(entry: SharedMjpegStream) {
-  if (!entry.img) return;
-  entry.img.onload = null;
-  entry.img.onerror = null;
-  entry.img.src = '';
-  entry.img.remove();
-  entry.img = null;
-  entry.loaded = false;
-}
-
-function failNdiStream(current: SharedMjpegStream, message?: string) {
-  current.nativeActive = false;
-  current.errored = true;
-  current.errorMessage = message || 'NDI source unavailable.';
-  current.subscribers.forEach(sub => sub.onError(current.errorMessage));
-}
-
-function configuredNdiOptions() {
-  try {
-    const settings = StorageService.getSettings();
-    return {
-      quality: settings.ndiQuality ?? 80,
-      fps: settings.ndiFps ?? 30,
-      maxWidth: settings.ndiMaxWidth ?? 1280
-    };
-  } catch {
-    return undefined;
-  }
-}
-
-let ndiReceiverListenerBound = false;
-function bindNdiReceiverEvents(ipc: any) {
-  if (ndiReceiverListenerBound || !ipc || typeof ipc.on !== 'function') return;
-  ndiReceiverListenerBound = true;
-  ipc.on('ndi-receiver-state', (payload: any) => {
-    if (!payload || typeof payload.key !== 'string') return;
-    const entry = activeStreams.get(payload.key);
-    if (!entry || entry.disposed) return;
-
-    if (payload.state === 'ready' && typeof payload.streamUrl === 'string') {
-      // A recovered receiver gets a new loopback port.  Replace the <img>
-      // source rather than leaving the dead MJPEG connection in place.
-      entry.nativeActive = true;
-      entry.errored = false;
-      entry.errorMessage = undefined;
-      entry.loaded = false;
-      mountNativeMjpegImage(entry, [payload.streamUrl]);
-      return;
-    }
-
-    if (payload.state === 'recovering') {
-      clearStreamImage(entry);
-      entry.nativeActive = true;
-      entry.errored = true;
-      entry.errorMessage =
-        `NDI receiver recovering (attempt ${payload.attempt}/${payload.maxAttempts})` +
-        (payload.error ? `: ${payload.error}` : '');
-      entry.subscribers.forEach(sub => sub.onError(entry.errorMessage));
-      return;
-    }
-
-    if (payload.state === 'error') {
-      clearStreamImage(entry);
-      failNdiStream(entry, payload.error);
-    }
-  });
-}
-
 function mountNativeMjpegImage(entry: SharedMjpegStream, candidateUrls: string[], index = 0) {
   if (entry.disposed) return;
   if (index >= candidateUrls.length) {
@@ -110,7 +41,13 @@ function mountNativeMjpegImage(entry: SharedMjpegStream, candidateUrls: string[]
     return;
   }
 
-  clearStreamImage(entry);
+  if (entry.img) {
+    entry.img.onload = null;
+    entry.img.onerror = null;
+    entry.img.src = '';
+    entry.img.remove();
+    entry.img = null;
+  }
 
   const img = document.createElement('img');
   img.crossOrigin = 'anonymous';
@@ -190,7 +127,13 @@ export function acquireMjpegStream(
   const httpUrls = urls.filter(url => !/^ndi:\/\//i.test(url));
   let entry = activeStreams.get(key);
   const ipc = getElectronIpc();
-  if (ipc && isNdi) bindNdiReceiverEvents(ipc);
+
+  const failNdi = (current: SharedMjpegStream, message?: string) => {
+    current.nativeActive = false;
+    current.errored = true;
+    current.errorMessage = message || 'NDI source unavailable.';
+    current.subscribers.forEach(sub => sub.onError(current.errorMessage));
+  };
 
   if (!entry) {
     entry = {
@@ -208,18 +151,14 @@ export function acquireMjpegStream(
     if (ipc) {
       entry.nativeActive = true;
       void ipc
-        .invoke('mjpeg-start', {
-          key,
-          urls,
-          ...(isNdi ? { options: configuredNdiOptions() } : {})
-        })
+        .invoke('mjpeg-start', { key, urls })
         .then((res: { native?: boolean; streamUrl?: string; error?: string } | null) => {
           const current = activeStreams.get(key);
           if (!current || current.disposed) return;
           if (res?.native && res.streamUrl) {
             mountNativeMjpegImage(current, [res.streamUrl, ...httpUrls]);
           } else if (isNdi && httpUrls.length === 0) {
-            failNdiStream(current, res?.error);
+            failNdi(current, res?.error);
           } else {
             current.nativeActive = false;
             mountNativeMjpegImage(current, httpUrls.length ? httpUrls : urls);
@@ -229,7 +168,7 @@ export function acquireMjpegStream(
           const current = activeStreams.get(key);
           if (!current || current.disposed) return;
           if (isNdi && httpUrls.length === 0) {
-            failNdiStream(current, error instanceof Error ? error.message : undefined);
+            failNdi(current, error instanceof Error ? error.message : undefined);
           } else {
             current.nativeActive = false;
             mountNativeMjpegImage(current, httpUrls.length ? httpUrls : urls);
@@ -260,7 +199,13 @@ export function acquireMjpegStream(
     current.refCount -= 1;
     if (current.refCount <= 0) {
       current.disposed = true;
-      clearStreamImage(current);
+      if (current.img) {
+        current.img.onload = null;
+        current.img.onerror = null;
+        current.img.src = '';
+        current.img.remove();
+        current.img = null;
+      }
       if (current.nativeActive && ipc) {
         current.nativeActive = false;
         ipc.send('mjpeg-stop', { key });

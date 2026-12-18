@@ -444,6 +444,10 @@ Phase 7 replaces that input path and closes the timing/recovery loop:
 
 ### 3.15 NDI and OBS reliability
 
+> **Rolled back in 1.5.8:** the phase 8 NDI portions of this section
+> (managed receiver, quality settings, crash recovery and idle-skip) are
+> reverted; see 3.30. The phase 9 diagnostics and OBS reliability work remains.
+
 The Phase 1 follow-up fixes secondary broadcast lifecycle gaps without touching
 the RTMP encode/supervisor path.
 
@@ -617,7 +621,8 @@ the stage design match, context menu pointer layer and crop colour in 3.24.
 3.26. **1.5.5** restores the visible Bible library and makes the Program
 monitor mirror the broadcast canvas in 3.27. **1.5.6** removes audience
 fullscreen/reload flashes and scopes transitions to slide content in 3.28.
-**1.5.7** removes the scene-element crop-source fields in 3.29.
+**1.5.7** removes the scene-element crop-source fields in 3.29. **1.5.8**
+reverts the phase 8 NDI receiver changes in 3.30.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -774,6 +779,18 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   removed from the scene element inspector. Alt-drag handle cropping remains
   available in the canvas interaction as before.
 
+### 3.30 Revert phase 8 NDI updates
+
+- Restored the pre-phase-8 NDI receiver path: the main process again starts
+  one `ndi_receiver --serve <source>` child per `ndi://` key with the original
+  reference handling and `mjpeg-start`/`mjpeg-stop` flow.
+- Removed the phase 8 managed receiver (`electron/ndi-receiver-manager.cjs`),
+  `ndi-receiver-state` recovery channel, NDI quality/fps/max-width settings,
+  renderer-side recovery/remount logic and the associated 8 manager tests.
+- Restored `native/ndi_receiver.c` to its pre-phase-8 implementation. Phase 9
+  broadcast diagnostics, renderer lifecycle and OBS reliability changes remain
+  in place.
+
 ---
 
 ## 4. Tests and results
@@ -784,7 +801,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (37 files) | `npx vitest run` | **301 passed** (includes band-placement, scene-effects, bible-storage recovery, theme-scope, background-resolution/rehydration and saved-data migration cases) |
+| Unit (36 files) | `npx vitest run` | **293 passed** (includes band-placement, scene-effects, bible-storage recovery, theme-scope, background-resolution/rehydration and saved-data migration cases) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |
