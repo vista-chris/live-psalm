@@ -35,7 +35,7 @@ class FakeChild extends EventEmitter {
   }
 }
 
-function makeManager() {
+function makeManager(overrides: Record<string, unknown> = {}) {
   const children: FakeChild[] = [];
   const spawn = vi.fn((_bin: string, _args: string[], _options?: unknown) => {
     const child = new FakeChild();
@@ -51,7 +51,8 @@ function makeManager() {
     recoveryBaseDelayMs: 100,
     recoveryMaxDelayMs: 400,
     stableAfterMs: 10_000,
-    killGraceMs: 0
+    killGraceMs: 0,
+    ...overrides
   });
   return { manager, spawn, children, notifications };
 }
@@ -81,8 +82,6 @@ describe('NdiReceiverManager ownership and startup', () => {
       hardwareAcceleration: true,
       framesync: true,
       fixAlphaBlending: true,
-      yuvRange: 'full',
-      yuvColorSpace: 'bt2100',
       latencyMode: 'lowest',
       enableAudio: false
     };
@@ -120,10 +119,6 @@ describe('NdiReceiverManager ownership and startup', () => {
       '--framesync',
       '--hardware-acceleration',
       '--fix-alpha-blending',
-      '--yuv-range',
-      'full',
-      '--yuv-color-space',
-      'bt2100',
       '--latency-mode',
       'lowest',
       '--disable-audio'
@@ -135,7 +130,8 @@ describe('NdiReceiverManager ownership and startup', () => {
     expect(a).toEqual({
       native: true,
       engine: 'ndi',
-      streamUrl: 'http://127.0.0.1:50123/videofeed'
+      streamUrl: 'http://127.0.0.1:50123/videofeed',
+      audioUrl: null
     });
     expect(b).toEqual(a);
     expect(manager.get('ndi:A')).toMatchObject({ refs: 2, state: 'ready' });
@@ -224,8 +220,6 @@ describe('NdiReceiverManager source options', () => {
       hardwareAcceleration: false,
       framesync: false,
       fixAlphaBlending: false,
-      yuvRange: 'limited',
-      yuvColorSpace: 'bt709',
       latencyMode: 'normal',
       enableAudio: true
     });
@@ -246,10 +240,6 @@ describe('NdiReceiverManager source options', () => {
       'frame',
       '--av-sync',
       'source_timing',
-      '--yuv-range',
-      'limited',
-      '--yuv-color-space',
-      'bt709',
       '--latency-mode',
       'normal',
       '--enable-audio'
@@ -304,6 +294,71 @@ describe('NdiReceiverManager source options', () => {
       streamUrl: 'http://127.0.0.1:52001/videofeed',
       recovered: true
     });
+  });
+
+  it('reaps a paused receiver after the idle timeout', async () => {
+    const { manager, children } = makeManager({ idleTimeoutMs: 1000 });
+    const first = manager.start({
+      key: 'ndi:idle',
+      sourceName: 'Idle Cam',
+      ownerId: 1,
+      options: { behavior: 'pause' }
+    });
+    children[0].ready(53000);
+    await first;
+
+    manager.stop('ndi:idle', 1);
+    expect(manager.get('ndi:idle')).toMatchObject({ state: 'paused' });
+    expect(children[0].killed).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1001);
+    expect(children[0].killed).toEqual(['SIGTERM']);
+    expect(manager.get('ndi:idle')).toBeNull();
+  });
+
+  it('relays native audio packets and timeout/resume notifications', async () => {
+    const { manager, children, notifications } = makeManager();
+    const first = manager.start({
+      key: 'ndi:audio',
+      sourceName: 'Audio Cam',
+      ownerId: 23,
+      options: { enableAudio: true, timeout: 'clear3s' }
+    });
+    children[0].ready(54000);
+    await first;
+
+    children[0].line({
+      ok: true,
+      event: 'audio',
+      sampleRate: 48000,
+      channels: 2,
+      samples: 2,
+      timestamp: 12345,
+      timecode: 23456,
+      pcm: 'AAAAAA=='
+    });
+    expect(notifications.at(-1)).toMatchObject({
+      key: 'ndi:audio',
+      state: 'audio',
+      sampleRate: 48000,
+      channels: 2,
+      samples: 2,
+      timestamp: 12345,
+      timecode: 23456,
+      pcm: 'AAAAAA==',
+      ownerIds: ['23']
+    });
+
+    children[0].line({ ok: true, event: 'timeout' });
+    expect(notifications.at(-1)).toMatchObject({ key: 'ndi:audio', state: 'timeout' });
+    children[0].line({ ok: true, event: 'resumed' });
+    expect(notifications.at(-1)).toMatchObject({
+      key: 'ndi:audio',
+      state: 'ready',
+      streamUrl: 'http://127.0.0.1:54000/videofeed',
+      recovered: true,
+      timeoutResumed: true
+    });
+    expect(manager.get('ndi:audio')).toMatchObject({ state: 'ready', refs: 1 });
   });
 });
 

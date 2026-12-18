@@ -206,8 +206,7 @@ the OBS-style source options are passed when a receiver starts:
 (`highest`/`lowest`/`audio_only`), `--behavior`
 (`pause`/`keepalive`/`reset`), `--timeout` (`frame`/`clear3s`), `--av-sync`
 (`source_timing`/`network`), optional `--framesync`,
-`--hardware-acceleration`, `--fix-alpha-blending`, `--yuv-range`
-(`limited`/`full`), `--yuv-color-space` (`bt709`/`bt601`/`bt2100`),
+`--hardware-acceleration`, `--fix-alpha-blending`,
 `--latency-mode` (`normal`/`low`/`lowest`) and
 `--enable-audio`/`--disable-audio`. Changing an NDI setting sends
 `ndi-reconfigure` from the control window; the manager restarts active
@@ -217,7 +216,17 @@ receiver after the last viewer leaves; Pause/Keepalive keep it alive (paused
 state) for the next acquire. Keepalive keeps encoding even with no viewers,
 while Pause uses the native idle skip. Timeout retention is handled by the
 renderer's MJPEG stream registry; Bandwidth maps to the NDI SDK receive
-bandwidth enumeration. After a crash or native source-disconnected error the
+bandwidth enumeration. Hardware acceleration is requested by sending the NDI
+`<ndi_video_codec type="hardware"/>` metadata frame. Framesync uses
+`framesync_create` plus `framesync_capture_audio_v2`/`framesync_capture_video`.
+NDI audio is downmixed to stereo float PCM and relayed to the owning renderer
+through the existing main-process event channel; `src/scene/ndiAudio.ts`
+schedules it into the broadcast scene-audio mixer using the selected
+source-timing/network mode. The receiver reports `timeout`/`resumed` JSON lines
+when no video arrives for 3 seconds (and again when it resumes). Pause/Keepalive
+entries are reaped after 2 minutes without viewers, and receiver names include
+the source name. Discovery results are cached in main for 5 seconds. After a
+crash or native source-disconnected error the
 manager restarts it with exponential backoff (three attempts per 30-second
 stability window), notifies renderer windows over `ndi-receiver-state`, and
 publishes the new loopback URL when recovery succeeds. The native receiver

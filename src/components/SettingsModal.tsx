@@ -1714,41 +1714,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </label>
                   </div>
                   <div className="grid gap-3 sm:grid-cols-3">
-                    <Field label="YUV Range">
-                      <Select
-                        value={settings.ndiYuvRange ?? 'limited'}
-                        onValueChange={value =>
-                          updateSettings({ ndiYuvRange: value as AppSettings['ndiYuvRange'] })
-                        }
-                      >
-                        <SelectTrigger aria-label="NDI YUV range">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="limited">Limited</SelectItem>
-                          <SelectItem value="full">Full</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </Field>
-                    <Field label="YUV Color Space">
-                      <Select
-                        value={settings.ndiYuvColorSpace ?? 'bt709'}
-                        onValueChange={value =>
-                          updateSettings({
-                            ndiYuvColorSpace: value as AppSettings['ndiYuvColorSpace']
-                          })
-                        }
-                      >
-                        <SelectTrigger aria-label="NDI YUV color space">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="bt709">BT.709</SelectItem>
-                          <SelectItem value="bt601">BT.601</SelectItem>
-                          <SelectItem value="bt2100">BT.2100</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </Field>
                     <Field label="Latency Mode">
                       <Select
                         value={settings.ndiLatencyMode ?? 'normal'}

@@ -56,6 +56,7 @@ Rules:
 | `recording-data` | `Uint8Array` (WebM chunk) | legacy compatibility; active path uses invoke |
 | `broadcast-diagnostics-report` | `{ kind: 'stream'\|'recording', webcodecs?: WebCodecsStats, transports?: Record<string, MediaTransportSenderStats>, mimeType?, codec?, audioCodec?, engine? }` | renderer-side telemetry for the active owner's session |
 | `mjpeg-stop` | `{ key: string }` | releases this renderer's reference; the last owner stops the native MJPEG bridge or NDI receiver |
+| `ndi-reconfigure` | `{ options: NdiReceiverOptions }` | restarts active NDI receivers with new settings; unchanged receivers stay running |
 
 ### 1.3 Request/response (renderer → main → renderer)
 
@@ -95,7 +96,7 @@ Rules:
 | `get-system-stats` | — | `{ rssMb, usedMemPct, load1m, cpuCount }` |
 | `get-broadcast-diagnostics` | — | recent diagnostics records (bounded, newest first) |
 | `ndi-list-sources` | — | `{ ok, available, sources: [{name,url}], error? }` |
-| `mjpeg-start` | `{ urls, key, options?: { quality, fps, maxWidth } }` | `{ native, engine, streamUrl, error? }`; NDI options map to `--quality`, `--fps` and `--max-width` |
+| `mjpeg-start` | `{ urls, key, options?: { quality, fps, maxWidth, ...NDI settings } }` | `{ native, engine, streamUrl, error? }`; NDI options become native receiver arguments |
 
 `start-stream` payload:
 
@@ -145,12 +146,15 @@ delay to avoid doubling it.
 | `stream-log` | `string` |
 | `stream-ended` | — |
 | `recording-ended` | `{ filePath, code?, error?, success: boolean }`; `success` is false whenever `error` is present |
-| `ndi-receiver-state` | `{ key, source, state: 'recovering'\|'error'\|'ready', error?, attempt?, maxAttempts?, streamUrl?, recovered? }` |
+| `ndi-receiver-state` | `{ key, source, state: 'recovering'\|'error'\|'ready'\|'timeout'\|'audio', error?, attempt?, maxAttempts?, streamUrl?, recovered?, timeoutResumed?, sampleRate?, channels?, samples?, timestamp?, timecode?, pcm? }` |
 
 `ndi-receiver-state` is sent to renderer windows for NDI lifecycle changes.
 `recovering` carries the failed attempt and budget; `error` means the budget was
 exhausted; `ready` with `recovered:true` carries the new loopback stream URL.
-The `mjpeg-start` success response is the initial ready notification.
+The `mjpeg-start` success response is the initial ready notification. `timeout`
+means no video arrived for three seconds with clear-after-3s selected; a later
+`ready` event with `timeoutResumed:true` announces that video resumed. Audio
+events carry base64 stereo float32 PCM and are delivered only to owner windows.
 
 `BroadcastDiagnosticsSnapshot` includes `sessionId`, `kind`, owner/renderer and
 encoder `processIds`, `createdAt`/`startedAt`/`firstLiveAt` with `startupMs` and

@@ -11,7 +11,6 @@
  *     [--behavior pause|keepalive|reset] [--timeout frame|clear3s]
  *     [--av-sync source_timing|network] [--framesync]
  *     [--hardware-acceleration] [--fix-alpha-blending]
- *     [--yuv-range limited|full] [--yuv-color-space bt709|bt601|bt2100]
  *     [--latency-mode normal|low|lowest] [--enable-audio|--disable-audio]
  *
  * The receiver does not link or bundle libndi; install the NDI runtime (NDI
@@ -92,6 +91,74 @@ static void print_error(const char* message) {
   json_string(message);
   printf("}\n");
   fflush(stdout);
+}
+
+static char* base64_encode(const uint8_t* data, size_t len, size_t* out_len) {
+  static const char table[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  size_t encoded_len = ((len + 2) / 3) * 4;
+  char* out = (char*)malloc(encoded_len + 1);
+  if (!out) return NULL;
+  size_t i = 0;
+  size_t o = 0;
+  while (i + 2 < len) {
+    uint32_t v = ((uint32_t)data[i] << 16) | ((uint32_t)data[i + 1] << 8) | data[i + 2];
+    out[o++] = table[(v >> 18) & 63];
+    out[o++] = table[(v >> 12) & 63];
+    out[o++] = table[(v >> 6) & 63];
+    out[o++] = table[v & 63];
+    i += 3;
+  }
+  if (i < len) {
+    uint32_t v = (uint32_t)data[i] << 16;
+    if (i + 1 < len) v |= (uint32_t)data[i + 1] << 8;
+    out[o++] = table[(v >> 18) & 63];
+    out[o++] = table[(v >> 12) & 63];
+    out[o++] = i + 1 < len ? table[(v >> 6) & 63] : '=';
+    out[o++] = '=';
+  }
+  out[o] = '\0';
+  if (out_len) *out_len = o;
+  return out;
+}
+
+/*
+ * Audio is carried over the same JSON-lines stdout channel as receiver state.
+ * The renderer receives contiguous stereo float32 PCM through the existing
+ * main-process relay, so no additional loopback HTTP hub is required.
+ */
+static void publish_audio_event(const NDIlib_audio_frame_v3_t* frame) {
+  if (!frame || !frame->p_data || frame->no_samples <= 0 || frame->no_channels <= 0) return;
+  if (frame->FourCC != NDIlib_FourCC_audio_type_FLTP) return;
+  int samples = frame->no_samples;
+  int stride = frame->channel_stride_in_bytes;
+  if (stride <= 0) stride = samples * (int)sizeof(float);
+  const float* left = (const float*)frame->p_data;
+  const float* right = frame->no_channels > 1
+    ? (const float*)(frame->p_data + stride)
+    : left;
+  size_t interleaved_bytes = (size_t)samples * 2 * sizeof(float);
+  float* interleaved = (float*)malloc(interleaved_bytes);
+  if (!interleaved) return;
+  for (int i = 0; i < samples; ++i) {
+    interleaved[i * 2] = left[i];
+    interleaved[i * 2 + 1] = right[i];
+  }
+  size_t encoded_len = 0;
+  char* encoded = base64_encode((const uint8_t*)interleaved, interleaved_bytes, &encoded_len);
+  free(interleaved);
+  if (!encoded) return;
+  printf(
+    "{\"ok\":true,\"event\":\"audio\",\"sampleRate\":%d,\"channels\":2,\"samples\":%d,"
+    "\"timestamp\":%lld,\"timecode\":%lld,\"pcm\":\"%s\"}\n",
+    frame->sample_rate,
+    samples,
+    (long long)frame->timestamp,
+    (long long)frame->timecode,
+    encoded
+  );
+  fflush(stdout);
+  free(encoded);
 }
 
 /* ── NDI runtime (dynamic) ─────────────────────────────────────────────── */
@@ -505,7 +572,14 @@ static void yuv_to_rgb(int y, int u, int v, uint8_t* out) {
   out[2] = clamp_byte((298 * c + 516 * d + 128) >> 8);
 }
 
-static void frame_to_rgb(const NDIlib_video_frame_v2_t* frame, uint8_t* rgb) {
+static uint8_t unpremultiply_channel(uint8_t channel, uint8_t alpha) {
+  if (alpha == 0) return 0;
+  if (alpha == 255) return channel;
+  int value = ((int)channel * 255 + alpha / 2) / alpha;
+  return clamp_byte(value);
+}
+
+static void frame_to_rgb(const NDIlib_video_frame_v2_t* frame, uint8_t* rgb, int fix_alpha) {
   const int width = frame->xres;
   const int height = frame->yres;
   const uint8_t* source = frame->p_data;
@@ -520,9 +594,16 @@ static void frame_to_rgb(const NDIlib_video_frame_v2_t* frame, uint8_t* rgb) {
       const uint8_t* s = source + (size_t)y * (size_t)stride;
       uint8_t* d = rgb + (size_t)y * (size_t)width * 3;
       for (int x = 0; x < width; ++x, s += 4, d += 3) {
-        d[0] = s[2];
-        d[1] = s[1];
-        d[2] = s[0];
+        if (fix_alpha && frame->FourCC == NDIlib_FourCC_type_BGRA) {
+          uint8_t alpha = s[3];
+          d[0] = unpremultiply_channel(s[2], alpha);
+          d[1] = unpremultiply_channel(s[1], alpha);
+          d[2] = unpremultiply_channel(s[0], alpha);
+        } else {
+          d[0] = s[2];
+          d[1] = s[1];
+          d[2] = s[0];
+        }
       }
     }
     return;
@@ -534,9 +615,16 @@ static void frame_to_rgb(const NDIlib_video_frame_v2_t* frame, uint8_t* rgb) {
       const uint8_t* s = source + (size_t)y * (size_t)stride;
       uint8_t* d = rgb + (size_t)y * (size_t)width * 3;
       for (int x = 0; x < width; ++x, s += 4, d += 3) {
-        d[0] = s[0];
-        d[1] = s[1];
-        d[2] = s[2];
+        if (fix_alpha && frame->FourCC == NDIlib_FourCC_type_RGBA) {
+          uint8_t alpha = s[3];
+          d[0] = unpremultiply_channel(s[0], alpha);
+          d[1] = unpremultiply_channel(s[1], alpha);
+          d[2] = unpremultiply_channel(s[2], alpha);
+        } else {
+          d[0] = s[0];
+          d[1] = s[1];
+          d[2] = s[2];
+        }
       }
     }
     return;
@@ -659,8 +747,6 @@ static int cmd_serve(
   int hardware_acceleration,
   int framesync,
   int fix_alpha_blending,
-  const char* yuv_range,
-  const char* yuv_color_space,
   const char* latency_mode,
   int enable_audio
 ) {
@@ -700,16 +786,11 @@ static int cmd_serve(
     receive_settings.bandwidth = NDIlib_recv_bandwidth_lowest;
   }
   receive_settings.allow_video_fields = false;
-  receive_settings.p_ndi_recv_name = "Live Psalms NDI Input";
+  char receiver_name[600];
+  snprintf(receiver_name, sizeof(receiver_name), "Live Psalms NDI Input - %s", source_name);
+  receive_settings.p_ndi_recv_name = receiver_name;
   int keepalive = strcmp(behavior, "keepalive") == 0;
-  (void)timeout_mode;
   (void)av_sync;
-  (void)hardware_acceleration;
-  (void)framesync;
-  (void)fix_alpha_blending;
-  (void)yuv_range;
-  (void)yuv_color_space;
-  (void)enable_audio;
   uint32_t capture_timeout_ms =
     strcmp(latency_mode, "lowest") == 0 ? 50 : strcmp(latency_mode, "low") == 0 ? 100 : 200;
 
@@ -720,6 +801,24 @@ static int cmd_serve(
     return 2;
   }
 
+  if (hardware_acceleration && g_ndi->recv_send_metadata) {
+    NDIlib_metadata_frame_t metadata;
+    memset(&metadata, 0, sizeof(metadata));
+    metadata.p_data = (char*)"<ndi_video_codec type=\"hardware\"/>";
+    g_ndi->recv_send_metadata(receiver, &metadata);
+  }
+
+  NDIlib_framesync_instance_t framesync_instance = NULL;
+  if (framesync) {
+    framesync_instance = g_ndi->framesync_create(receiver);
+    if (!framesync_instance) {
+      print_error("Could not create the NDI Frame Sync.");
+      g_ndi->recv_destroy(receiver);
+      ndi_unload();
+      return 2;
+    }
+  }
+
   frame_hub_config_t hub_config;
   memset(&hub_config, 0, sizeof(hub_config));
   hub_config.boundary = "lpframe";
@@ -727,6 +826,7 @@ static int cmd_serve(
   int port = 0;
   if (frame_hub_start(&hub, &port, &hub_config) != 0) {
     print_error("Could not start the local MJPEG server.");
+    if (framesync_instance) g_ndi->framesync_destroy(framesync_instance);
     g_ndi->recv_destroy(receiver);
     ndi_unload();
     return 2;
@@ -756,12 +856,55 @@ static int cmd_serve(
   double last_publish = 0;
   double min_publish_interval_ms = 1000.0 / (double)(target_fps > 0 ? target_fps : 30);
   int had_clients = 0;
+  double last_video_at_ms = now_ms();
+  int idle_timeout_sent = 0;
+  int64_t last_fs_video_timestamp = 0;
+  int64_t last_fs_audio_timestamp = 0;
 
   while (!g_stop) {
     NDIlib_video_frame_v2_t video;
     memset(&video, 0, sizeof(video));
-    NDIlib_frame_type_e frame_type =
-      g_ndi->recv_capture_v2(receiver, &video, NULL, NULL, capture_timeout_ms);
+    NDIlib_frame_type_e frame_type = NDIlib_frame_type_none;
+    int from_framesync = 0;
+    if (framesync_instance) {
+      if (enable_audio) {
+        NDIlib_audio_frame_v3_t fs_audio;
+        memset(&fs_audio, 0, sizeof(fs_audio));
+        g_ndi->framesync_capture_audio_v2(framesync_instance, &fs_audio, 48000, 2, 1024);
+        if (fs_audio.p_data &&
+            (last_fs_audio_timestamp == 0 || fs_audio.timestamp > last_fs_audio_timestamp)) {
+          last_fs_audio_timestamp = fs_audio.timestamp;
+          publish_audio_event(&fs_audio);
+        }
+        g_ndi->framesync_free_audio_v2(framesync_instance, &fs_audio);
+      }
+      NDIlib_video_frame_v2_t fs_video;
+      memset(&fs_video, 0, sizeof(fs_video));
+      g_ndi->framesync_capture_video(
+        framesync_instance,
+        &fs_video,
+        NDIlib_frame_format_type_progressive
+      );
+      if (fs_video.p_data &&
+          (last_fs_video_timestamp == 0 || fs_video.timestamp > last_fs_video_timestamp)) {
+        last_fs_video_timestamp = fs_video.timestamp;
+        video = fs_video;
+        frame_type = NDIlib_frame_type_video;
+        from_framesync = 1;
+      } else {
+        g_ndi->framesync_free_video(framesync_instance, &fs_video);
+      }
+    } else {
+      NDIlib_audio_frame_v3_t audio;
+      memset(&audio, 0, sizeof(audio));
+      frame_type =
+        g_ndi->recv_capture_v3(receiver, &video, &audio, NULL, capture_timeout_ms);
+      if (frame_type == NDIlib_frame_type_audio) {
+        if (enable_audio) publish_audio_event(&audio);
+        g_ndi->recv_free_audio_v3(receiver, &audio);
+        frame_type = NDIlib_frame_type_none;
+      }
+    }
     int clients_now = frame_hub_client_count(hub);
     if (clients_now > 0 && had_clients == 0) {
       /* A new viewer must not wait for the next fps interval. */
@@ -770,6 +913,12 @@ static int cmd_serve(
     had_clients = clients_now;
 
     if (frame_type == NDIlib_frame_type_video) {
+      last_video_at_ms = now_ms();
+      if (idle_timeout_sent) {
+        idle_timeout_sent = 0;
+        printf("{\"ok\":true,\"event\":\"resumed\"}\n");
+        fflush(stdout);
+      }
       int width = video.xres;
       int height = video.yres;
       if (width > 0 && height > 0) {
@@ -786,7 +935,7 @@ static int cmd_serve(
             }
           }
           if (rgb && needed <= rgb_capacity) {
-            frame_to_rgb(&video, rgb);
+            frame_to_rgb(&video, rgb, fix_alpha_blending);
 
             double now = now_ms();
             if (last_publish > 0 && now - last_publish < min_publish_interval_ms) {
@@ -840,11 +989,22 @@ static int cmd_serve(
           last_height = height;
         }
       }
-      g_ndi->recv_free_video_v2(receiver, &video);
+      if (from_framesync) g_ndi->framesync_free_video(framesync_instance, &video);
+      else g_ndi->recv_free_video_v2(receiver, &video);
     } else if (frame_type == NDIlib_frame_type_error) {
       print_error("The NDI source disconnected.");
       break;
     }
+
+    if (strcmp(timeout_mode, "clear3s") == 0 && !idle_timeout_sent) {
+      double current_for_timeout = now_ms();
+      if (current_for_timeout - last_video_at_ms >= 3000.0) {
+        idle_timeout_sent = 1;
+        printf("{\"ok\":true,\"event\":\"timeout\"}\n");
+        fflush(stdout);
+      }
+    }
+    if (framesync_instance) lp_sleep_ms(5);
 
     double current = now_ms();
     if (current - last_stats >= 2000.0) {
@@ -872,6 +1032,7 @@ static int cmd_serve(
   free(scaled);
   free(jpeg.data);
   frame_hub_stop(hub);
+  if (framesync_instance) g_ndi->framesync_destroy(framesync_instance);
   g_ndi->recv_destroy(receiver);
   ndi_unload();
   return 0;
@@ -998,7 +1159,6 @@ int main(int argc, char** argv) {
                   "[--behavior pause|keepalive|reset] [--timeout frame|clear3s] "
                   "[--av-sync source_timing|network] [--framesync] "
                   "[--hardware-acceleration] [--fix-alpha-blending] "
-                  "[--yuv-range limited|full] [--yuv-color-space bt709|bt601|bt2100] "
                   "[--latency-mode normal|low|lowest] [--enable-audio|--disable-audio]");
       return 2;
     }
@@ -1012,8 +1172,6 @@ int main(int argc, char** argv) {
     int hardware_acceleration = 0;
     int framesync = 0;
     int fix_alpha_blending = 0;
-    const char* yuv_range = "limited";
-    const char* yuv_color_space = "bt709";
     const char* latency_mode = "normal";
     int enable_audio = 1;
     for (int i = 3; i < argc; ++i) {
@@ -1044,10 +1202,6 @@ int main(int argc, char** argv) {
         framesync = 1;
       } else if (strcmp(argv[i], "--fix-alpha-blending") == 0) {
         fix_alpha_blending = 1;
-      } else if (strcmp(argv[i], "--yuv-range") == 0 && i + 1 < argc) {
-        yuv_range = argv[++i];
-      } else if (strcmp(argv[i], "--yuv-color-space") == 0 && i + 1 < argc) {
-        yuv_color_space = argv[++i];
       } else if (strcmp(argv[i], "--latency-mode") == 0 && i + 1 < argc) {
         latency_mode = argv[++i];
       } else if (strcmp(argv[i], "--disable-audio") == 0) {
@@ -1068,8 +1222,6 @@ int main(int argc, char** argv) {
       hardware_acceleration,
       framesync,
       fix_alpha_blending,
-      yuv_range,
-      yuv_color_space,
       latency_mode,
       enable_audio
     );
@@ -1083,8 +1235,8 @@ int main(int argc, char** argv) {
     "  ndi_receiver --serve \"<source name>\" [--quality 1-100] [--fps 1-60] [--max-width px]\n"
     "    [--bandwidth highest|lowest|audio_only] [--behavior pause|keepalive|reset]\n"
     "    [--timeout frame|clear3s] [--av-sync source_timing|network] [--framesync]\n"
-    "    [--hardware-acceleration] [--fix-alpha-blending] [--yuv-range limited|full]\n"
-    "    [--yuv-color-space bt709|bt601|bt2100] [--latency-mode normal|low|lowest]\n"
+    "    [--hardware-acceleration] [--fix-alpha-blending]\n"
+    "    [--latency-mode normal|low|lowest]\n"
     "    [--enable-audio|--disable-audio]\n"
     "  ndi_receiver --selftest [seconds] [width] [height]\n",
     NDI_RECEIVER_VERSION

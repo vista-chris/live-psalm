@@ -863,8 +863,6 @@ export const DEFAULT_NDI_SETTINGS: Partial<AppSettings> = {
   ndiHardwareAcceleration: false,
   ndiFramesync: false,
   ndiFixAlphaBlending: false,
-  ndiYuvRange: 'limited',
-  ndiYuvColorSpace: 'bt709',
   ndiLatencyMode: 'normal',
   ndiEnableAudio: true
 };

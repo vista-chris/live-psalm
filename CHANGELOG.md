@@ -5,6 +5,22 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.11] - 2026-12-18
+
+### Fixed
+
+- Made NDI settings effective: hardware acceleration now sends the NDI codec
+  metadata request; framesync uses the NDI framesync API; NDI audio is routed
+  into the broadcast audio mixer with source-timing/network scheduling; the
+  3-second timeout also detects silent video stalls; alpha blending is applied
+  in the native converter.
+- Removed the inaccurate YUV Range and YUV Color Space controls (NDI runtime
+  now handles the BGRX conversion).
+- Added visibility-aware cleanup: paused receivers are reaped after two
+  minutes without viewers, alongside existing quit/window-loss cleanup.
+- Cached NDI discovery results for five seconds, coalesced concurrent
+  lookups, and gave each receiver a unique name including its source name.
+
 ## [1.5.10] - 2026-12-18
 
 ### Added
@@ -259,7 +275,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.10]: https://github.com/vista-chris/live-psalm/compare/v1.5.9...v1.5.10
+[1.5.11]: https://github.com/vista-chris/live-psalm/compare/v1.5.10...v1.5.11
+[1.5.10]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.10
 [1.5.9]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.9
 [1.5.8]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.8
 [1.5.7]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.7

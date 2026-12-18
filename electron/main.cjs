@@ -2549,8 +2549,10 @@ ndiReceivers = new NdiReceiverManager({
   getBinary: getNdiReceiverPath,
   missingMessage: ndiReceiverMissingMessage,
   notify: (payload) => {
+    const owners = Array.isArray(payload?.ownerIds) ? new Set(payload.ownerIds.map(String)) : null;
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win || win.isDestroyed()) continue;
+      if (owners && !owners.has(String(win.webContents.id))) continue;
       try {
         win.webContents.send('ndi-receiver-state', payload);
       } catch {
@@ -2564,32 +2566,53 @@ registerOn('ndi-reconfigure', (_event, payload) => {
   if (ndiReceivers) ndiReceivers.reconfigureAll(payload?.options);
 });
 
-registerHandle('ndi-list-sources', async () => {
+const NDI_SOURCE_CACHE_MS = 5000;
+let ndiSourceCache = null;
+let ndiSourceLookup = null;
+
+function lookupNdiSources() {
   const bin = getNdiReceiverPath();
   if (!bin) {
-    return { ok: false, available: false, error: ndiReceiverMissingMessage() };
+    return Promise.resolve({ ok: false, available: false, error: ndiReceiverMissingMessage() });
   }
-  return await new Promise((resolve) => {
-    execFile(bin, ['--list'], { timeout: 15000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout = '', stderr = '') => {
-      const lines = String(stdout || '').trim().split(/\r?\n/).filter(Boolean);
-      for (let i = lines.length - 1; i >= 0; i -= 1) {
-        try {
-          const result = JSON.parse(lines[i]);
-          if (result && typeof result === 'object') {
-            resolve(result);
-            return;
+  if (ndiSourceLookup) return ndiSourceLookup;
+  ndiSourceLookup = new Promise((resolve) => {
+    execFile(
+      bin,
+      ['--list'],
+      { timeout: 15000, maxBuffer: 4 * 1024 * 1024 },
+      (error, stdout = '', stderr = '') => {
+        const lines = String(stdout || '').trim().split(/\r?\n/).filter(Boolean);
+        for (let i = lines.length - 1; i >= 0; i -= 1) {
+          try {
+            const result = JSON.parse(lines[i]);
+            if (result && typeof result === 'object') {
+              ndiSourceCache = { at: Date.now(), result };
+              resolve(result);
+              return;
+            }
+          } catch {
+            /* try the previous line */
           }
-        } catch {
-          /* try the previous line */
         }
+        resolve({
+          ok: false,
+          available: false,
+          error: String(stderr || error?.message || 'NDI discovery failed.').trim()
+        });
       }
-      resolve({
-        ok: false,
-        available: false,
-        error: String(stderr || error?.message || 'NDI discovery failed.').trim()
-      });
-    });
+    );
+  }).finally(() => {
+    ndiSourceLookup = null;
   });
+  return ndiSourceLookup;
+}
+
+registerHandle('ndi-list-sources', async () => {
+  if (ndiSourceCache && Date.now() - ndiSourceCache.at < NDI_SOURCE_CACHE_MS) {
+    return ndiSourceCache.result;
+  }
+  return lookupNdiSources();
 });
 
 // Browser sources are normally rendered in a <webview> and screenshotted.  A

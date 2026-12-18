@@ -7,6 +7,8 @@ import type { MediaAsset } from '../types/presentation';
 import { captureDesktop } from './sources';
 import { acquireStream, releaseStream } from './sourceStreams';
 import { acquireMjpegStream, resolveDirectMjpegUrls } from './mjpegStreams';
+import { createNdiAudioStream } from './ndiAudio';
+import { StorageService } from '../services/storage';
 import { getElectronIpc } from '../services/electronBridge';
 import { useSceneLibrary } from './store';
 import { setSceneAudioTracks } from './sceneAudio';
@@ -89,6 +91,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     return map;
   }, [vaultAssets, mediaList]);
   const audioStreamsRef = React.useRef<Record<string, MediaStream>>({});
+  const ndiAudioHandlesRef = React.useRef<Record<string, { stream: MediaStream; dispose: () => void }>>({});
   const audioMixerRef = React.useRef<SceneAudioMixer | null>(null);
   const syncMediaAudioRef = React.useRef<() => void>(() => {});
   const audioElements = React.useMemo(() => scene.elements.filter(element => element.type === 'audioInput'), [scene]);
@@ -152,6 +155,16 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     .map(element =>
       element.type === 'browser' ? `${element.id}:${element.url}:${element.frameRate || 30}` : ''
     )
+    .join('|');
+  const ndiAudioElements = React.useMemo(
+    () =>
+      browserElements.filter(
+        element => element.type === 'browser' && /^ndi:\/\//i.test(element.url)
+      ),
+    [browserElements]
+  );
+  const ndiAudioKey = ndiAudioElements
+    .map(element => (element.type === 'browser' ? `${element.id}:${element.url}` : ''))
     .join('|');
 
   syncMediaAudioRef.current = () => {
@@ -374,6 +387,59 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [audioKey, enableAudio]);
+
+  // NDI audio joins the same broadcast mix. Each route is its own tiny Web
+  // Audio destination, fed by PCM packets relayed from the native receiver.
+  React.useEffect(() => {
+    if (!enableAudio) return;
+    const mixer = audioMixerRef.current;
+    if (!mixer) return;
+    const handles = ndiAudioHandlesRef.current;
+
+    const detach = (elementId: string) => {
+      const handle = handles[elementId];
+      if (!handle) return;
+      mixer.removeInput(`ndi-audio:${elementId}`);
+      handle.dispose();
+      delete handles[elementId];
+    };
+
+    const sync = () => {
+      let enabled = true;
+      try {
+        enabled = StorageService.getSettings().ndiEnableAudio !== false;
+      } catch {}
+      for (const element of ndiAudioElements) {
+        if (element.type !== 'browser') continue;
+        if (!enabled) {
+          detach(element.id);
+          continue;
+        }
+        if (handles[element.id]) continue;
+        try {
+          const handle = createNdiAudioStream(element.url);
+          handles[element.id] = handle;
+          mixer.addInput(`ndi-audio:${element.id}`, handle.stream);
+        } catch {
+          setSourceError('NDI audio unavailable');
+        }
+      }
+      for (const id of Object.keys(handles)) {
+        if (!ndiAudioElements.some(element => element.id === id)) detach(id);
+      }
+      publishSceneAudio(mixer);
+    };
+
+    sync();
+    window.addEventListener('app-settings-updated', sync);
+    return () => {
+      window.removeEventListener('app-settings-updated', sync);
+      for (const id of Object.keys(handles)) detach(id);
+      publishSceneAudio(mixer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enableAudio, ndiAudioKey]);
+
   // Browser sources: stream MJPEG feeds via native C proxy when possible, or capture offscreen webviews cleanly.
   React.useEffect(() => {
     if (!enableCamera || browserElements.length === 0) return;

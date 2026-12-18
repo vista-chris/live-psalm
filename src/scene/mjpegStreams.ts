@@ -30,6 +30,34 @@ interface SharedMjpegStream {
 
 const activeStreams = new Map<string, SharedMjpegStream>();
 
+export interface NdiAudioPacket {
+  key: string;
+  sampleRate: number;
+  channels: number;
+  samples: number;
+  timestamp?: number;
+  timecode?: number;
+  pcm: string;
+}
+
+const ndiAudioListeners = new Map<string, Set<(packet: NdiAudioPacket) => void>>();
+
+export function subscribeNdiAudio(
+  key: string,
+  listener: (packet: NdiAudioPacket) => void
+): () => void {
+  let listeners = ndiAudioListeners.get(key);
+  if (!listeners) {
+    listeners = new Set();
+    ndiAudioListeners.set(key, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners!.delete(listener);
+    if (listeners!.size === 0) ndiAudioListeners.delete(key);
+  };
+}
+
 function getElectronIpc(): any {
   return getElectronIpcBridge();
 }
@@ -89,8 +117,6 @@ function configuredNdiOptions() {
       hardwareAcceleration: Boolean(settings.ndiHardwareAcceleration),
       framesync: Boolean(settings.ndiFramesync),
       fixAlphaBlending: Boolean(settings.ndiFixAlphaBlending),
-      yuvRange: settings.ndiYuvRange ?? 'limited',
-      yuvColorSpace: settings.ndiYuvColorSpace ?? 'bt709',
       latencyMode: settings.ndiLatencyMode ?? 'normal',
       enableAudio: settings.ndiEnableAudio !== false
     };
@@ -116,6 +142,27 @@ function bindNdiReceiverEvents(ipc: any) {
   ndiReceiverListenerBound = true;
   ipc.on('ndi-receiver-state', (payload: any) => {
     if (!payload || typeof payload.key !== 'string') return;
+    if (payload.state === 'audio' && typeof payload.pcm === 'string') {
+      const listeners = ndiAudioListeners.get(payload.key);
+      if (listeners) {
+        for (const listener of listeners) {
+          try {
+            listener({
+              key: payload.key,
+              sampleRate: Number(payload.sampleRate) || 48000,
+              channels: Number(payload.channels) || 2,
+              samples: Number(payload.samples) || 0,
+              timestamp: typeof payload.timestamp === 'number' ? payload.timestamp : undefined,
+              timecode: typeof payload.timecode === 'number' ? payload.timecode : undefined,
+              pcm: payload.pcm
+            });
+          } catch {
+            /* one audio consumer must not break the receiver state stream */
+          }
+        }
+      }
+      return;
+    }
     const entry = activeStreams.get(payload.key);
     if (!entry || entry.disposed) return;
 
@@ -136,6 +183,13 @@ function bindNdiReceiverEvents(ipc: any) {
       entry.errored = false;
       entry.errorMessage = undefined;
       scheduleNdiClear(entry);
+      return;
+    }
+
+    if (payload.state === 'timeout') {
+      cancelNdiClearTimer(entry);
+      clearStreamImage(entry);
+      failNdiStream(entry, payload.error || 'NDI source timed out.');
       return;
     }
 

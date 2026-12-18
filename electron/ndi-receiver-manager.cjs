@@ -38,12 +38,6 @@ function normalizeNdiOptions(options = {}) {
   const avSync = ['source_timing', 'network'].includes(options.avSync)
     ? options.avSync
     : 'source_timing';
-  const yuvRange = ['limited', 'full'].includes(options.yuvRange)
-    ? options.yuvRange
-    : 'limited';
-  const yuvColorSpace = ['bt709', 'bt601', 'bt2100'].includes(options.yuvColorSpace)
-    ? options.yuvColorSpace
-    : 'bt709';
   const latencyMode = ['normal', 'low', 'lowest'].includes(options.latencyMode)
     ? options.latencyMode
     : 'normal';
@@ -58,8 +52,6 @@ function normalizeNdiOptions(options = {}) {
     hardwareAcceleration: Boolean(options.hardwareAcceleration),
     framesync: Boolean(options.framesync),
     fixAlphaBlending: Boolean(options.fixAlphaBlending),
-    yuvRange,
-    yuvColorSpace,
     latencyMode,
     enableAudio: options.enableAudio !== false
   };
@@ -87,10 +79,6 @@ function buildNdiReceiverArgs(sourceName, options = {}) {
     ...(normalized.framesync ? ['--framesync'] : []),
     ...(normalized.hardwareAcceleration ? ['--hardware-acceleration'] : []),
     ...(normalized.fixAlphaBlending ? ['--fix-alpha-blending'] : []),
-    '--yuv-range',
-    normalized.yuvRange,
-    '--yuv-color-space',
-    normalized.yuvColorSpace,
     '--latency-mode',
     normalized.latencyMode,
     normalized.enableAudio ? '--enable-audio' : '--disable-audio'
@@ -109,6 +97,7 @@ class NdiReceiverManager {
     recoveryMaxDelayMs = 5_000,
     stableAfterMs = 30_000,
     killGraceMs = 2_000,
+    idleTimeoutMs = 120_000,
     now = () => Date.now(),
     setTimeout: setTimeoutFn = (fn, ms) => setTimeout(fn, ms),
     clearTimeout: clearTimeoutFn = (timer) => clearTimeout(timer)
@@ -125,6 +114,7 @@ class NdiReceiverManager {
     this.recoveryMaxDelayMs = recoveryMaxDelayMs;
     this.stableAfterMs = stableAfterMs;
     this.killGraceMs = killGraceMs;
+    this.idleTimeoutMs = idleTimeoutMs;
     this.now = now;
     this._setTimeout = setTimeoutFn;
     this._clearTimeout = clearTimeoutFn;
@@ -149,6 +139,7 @@ class NdiReceiverManager {
     this._clear(entry, 'startupTimer');
     this._clear(entry, 'recoveryTimer');
     this._clear(entry, 'killTimer');
+    this._clear(entry, 'idleTimer');
   }
 
   _notify(payload) {
@@ -168,6 +159,7 @@ class NdiReceiverManager {
       owners: [...entry.owners.entries()].map(([ownerId, count]) => ({ ownerId, count })),
       recoveryAttempts: entry.recoveryAttempts,
       streamUrl: entry.streamUrl,
+      audioUrl: entry.audioUrl,
       error: entry.lastError || undefined
     };
   }
@@ -187,6 +179,7 @@ class NdiReceiverManager {
       proc: null,
       state: 'starting',
       streamUrl: null,
+      audioUrl: null,
       lastError: '',
       waiters: [],
       recoveryAttempts: 0,
@@ -195,6 +188,7 @@ class NdiReceiverManager {
       startupTimer: null,
       recoveryTimer: null,
       killTimer: null,
+      idleTimer: null,
       stderrTail: '',
       stopping: false,
       generation: 0
@@ -253,8 +247,10 @@ class NdiReceiverManager {
     if (this.entries.get(entry.key) === entry) this.entries.delete(entry.key);
     this._clear(entry, 'startupTimer');
     this._clear(entry, 'recoveryTimer');
+    this._clear(entry, 'idleTimer');
     entry.state = 'stopped';
     entry.streamUrl = null;
+    entry.audioUrl = null;
     entry.lastError = reason;
     this._resolveWaiters(entry, { native: false, error: reason });
     this._terminate(entry, proc);
@@ -273,6 +269,13 @@ class NdiReceiverManager {
       !entry.stopping
     ) {
       entry.state = 'paused';
+      this._clear(entry, 'idleTimer');
+      entry.idleTimer = this._timer(() => {
+        entry.idleTimer = null;
+        if (entry.refs <= 0 && entry.state === 'paused' && !entry.stopping) {
+          this._destroyEntry(entry, 'NDI receiver idle timeout.');
+        }
+      }, this.idleTimeoutMs);
       return;
     }
     this._destroyEntry(entry, reason);
@@ -343,8 +346,10 @@ class NdiReceiverManager {
     entry.proc = null;
     this._clear(entry, 'startupTimer');
     this._clear(entry, 'recoveryTimer');
+    this._clear(entry, 'idleTimer');
     entry.state = 'recovering';
     entry.streamUrl = null;
+    entry.audioUrl = null;
     entry.lastError = '';
     entry.recoveryAttempts = 0;
     entry.readyAt = null;
@@ -392,12 +397,23 @@ class NdiReceiverManager {
     this._addOwner(entry, ownerId);
 
     if (entry.state === 'paused' && entry.streamUrl && entry.proc) {
+      this._clear(entry, 'idleTimer');
       entry.state = 'ready';
-      return Promise.resolve({ native: true, engine: 'ndi', streamUrl: entry.streamUrl });
+      return Promise.resolve({
+        native: true,
+        engine: 'ndi',
+        streamUrl: entry.streamUrl,
+        audioUrl: entry.audioUrl
+      });
     }
 
     if (entry.state === 'ready' && entry.streamUrl) {
-      return Promise.resolve({ native: true, engine: 'ndi', streamUrl: entry.streamUrl });
+      return Promise.resolve({
+        native: true,
+        engine: 'ndi',
+        streamUrl: entry.streamUrl,
+        audioUrl: entry.audioUrl
+      });
     }
 
     if (entry.state === 'failed') {
@@ -406,6 +422,7 @@ class NdiReceiverManager {
       entry.options = normalizeNdiOptions(options || entry.options);
       entry.state = 'starting';
       entry.lastError = '';
+      entry.audioUrl = null;
       entry.recoveryAttempts = 0;
       entry.hasBeenReady = false;
       entry.readyAt = null;
@@ -440,6 +457,7 @@ class NdiReceiverManager {
 
     entry.state = recovering ? 'recovering' : 'starting';
     entry.streamUrl = null;
+    entry.audioUrl = null;
     entry.lastError = '';
     const generation = ++entry.generation;
     let proc;
@@ -484,20 +502,58 @@ class NdiReceiverManager {
         this._clear(entry, 'startupTimer');
         entry.state = 'ready';
         entry.streamUrl = info.url;
+        entry.audioUrl = typeof info.audioUrl === 'string' ? info.audioUrl : null;
         entry.lastError = '';
         entry.readyAt = this.now();
         const wasRecovering = recovering || entry.recoveryAttempts > 0;
         entry.hasBeenReady = true;
-        this._resolveWaiters(entry, { native: true, engine: 'ndi', streamUrl: info.url });
+        this._resolveWaiters(entry, {
+          native: true,
+          engine: 'ndi',
+          streamUrl: info.url,
+          audioUrl: entry.audioUrl
+        });
         if (wasRecovering) {
           this._notify({
             key: entry.key,
             source: entry.sourceName,
             state: 'ready',
             streamUrl: info.url,
+            audioUrl: entry.audioUrl,
             recovered: true
           });
         }
+        return;
+      }
+      if (info.ok && info.event === 'audio' && typeof info.pcm === 'string') {
+        this._notify({
+          key: entry.key,
+          source: entry.sourceName,
+          state: 'audio',
+          sampleRate: info.sampleRate,
+          channels: info.channels,
+          samples: info.samples,
+          timestamp: info.timestamp,
+          timecode: info.timecode,
+          pcm: info.pcm,
+          ownerIds: [...entry.owners.keys()]
+        });
+        return;
+      }
+      if (info.ok && info.event === 'timeout') {
+        this._notify({ key: entry.key, source: entry.sourceName, state: 'timeout' });
+        return;
+      }
+      if (info.ok && info.event === 'resumed' && entry.state === 'ready' && entry.streamUrl) {
+        this._notify({
+          key: entry.key,
+          source: entry.sourceName,
+          state: 'ready',
+          streamUrl: entry.streamUrl,
+          audioUrl: entry.audioUrl,
+          recovered: true,
+          timeoutResumed: true
+        });
         return;
       }
       if (info.ok === false) {
@@ -563,6 +619,8 @@ class NdiReceiverManager {
     this._terminate(entry, proc);
     const state = entry.state;
     entry.streamUrl = null;
+    entry.audioUrl = null;
+    this._clear(entry, 'idleTimer');
     if (state === 'paused') {
       // A background receiver failed while nobody was viewing it. Keep the
       // entry so the next acquire retries it, but do not wake its owners.
@@ -641,6 +699,7 @@ class NdiReceiverManager {
     this._clearTimers(entry);
     entry.state = 'failed';
     entry.streamUrl = null;
+    entry.audioUrl = null;
     entry.lastError = message;
     entry.readyAt = null;
     this._terminate(entry, proc);

@@ -252,11 +252,15 @@ NDI receiver quality, frame-rate cap, maximum width, **Behavior** (Pause /
 Keepalive / Reset), **Timeout** (keep the last frame / clear after 3 s),
 **Bandwidth** (Highest default / Lowest / Audio Only), **Audio/Video Sync**
 (Network / Source Timing), **Framesync (experimental)**, **Request hardware
-acceleration**, **Fix alpha blending**, **YUV Range** (Limited / Full),
-**YUV Color Space** (BT.709 / BT.601 / BT.2100), **Latency Mode** (Normal,
-Low, Lowest) and **Enable audio** are configured in **Settings → OBS and
-network → NDI input**. Changes apply immediately by restarting active NDI
-receivers; a **Restore NDI defaults** button resets only this group.
+acceleration**, **Fix alpha blending**, **Latency Mode** (Normal, Low,
+Lowest) and **Enable audio** are configured in **Settings → OBS and network
+→ NDI input**. Changes apply immediately by restarting active NDI receivers;
+a **Restore NDI defaults** button resets only this group. Hardware acceleration
+sends the NDI hardware codec metadata, Framesync uses the NDI framesync API,
+NDI audio is routed into the scene audio mix, and the 3-second clear timeout
+also handles silent source stalls. Paused receivers are reaped after 2 minutes
+without a viewer; receiver names include the source name, and discovery results
+are cached for 5 seconds.
 Pause/Keepalive receivers stay available while hidden; Reset stops and restarts
 them on the next view. Receivers are shared per source and owned per window,
 terminated if the window or last viewer goes away before startup completes,
