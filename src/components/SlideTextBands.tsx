@@ -93,7 +93,23 @@ export const SlideTextBands: React.FC<{
       farMode,
       frame.width
     ],
-    { minPx: 16, maxPx: mainZonePx, startPx: mainZonePx }
+    {
+      minPx: 16,
+      maxPx: mainZonePx,
+      startPx: mainZonePx,
+      getAvailableHeight: groupedBands
+        ? container => {
+            const parent = container.parentElement;
+            if (!parent) return container.clientHeight;
+            const style = getComputedStyle(parent);
+            const innerHeight =
+              parent.clientHeight -
+              (parseFloat(style.paddingTop) || 0) -
+              (parseFloat(style.paddingBottom) || 0);
+            return Math.max(0, innerHeight * 0.68);
+          }
+        : undefined
+    }
   );
 
   const accent = theme.accentColor || '#ffffff';

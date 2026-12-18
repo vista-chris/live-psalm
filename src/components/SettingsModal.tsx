@@ -7,7 +7,7 @@ import { ImporterService } from '../services/importer';
 import { AudioMeterRow } from './AudioMeter';
 import { useAudioLevels, useAudioSettings } from '../hooks/useAudio';
 import { audioMonitor, type AudioSource } from '../services/audioMonitor';
-import { audioOutputMonitor, loadMonitorSettings, saveMonitorSettings, MonitorSettings } from '../services/audioMonitorOut';
+import { loadMonitorSettings, saveMonitorSettings, MonitorSettings } from '../services/audioMonitorOut';
 import { useSceneLibrary } from '../scene/store';
 import { cn } from '../lib/utils';
 import { Button } from './ui/button';
@@ -153,11 +153,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       navigator.mediaDevices?.removeEventListener?.('devicechange', refreshAudio);
     };
   }, [isOpen, activeTab]);
-
-  useEffect(() => {
-    if (!isOpen || activeTab !== 'io') return;
-    void audioOutputMonitor.apply(monitor, audio.deviceId, audio.gain, audio.muted);
-  }, [isOpen, activeTab, monitor, audio.deviceId, audio.gain, audio.muted]);
 
   const xmlFileInputRef = React.useRef<HTMLInputElement>(null);
   const backupFileInputRef = React.useRef<HTMLInputElement>(null);

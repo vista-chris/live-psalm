@@ -27,6 +27,13 @@ import {
 } from './services/themeScope';
 import type { ContentScope, ThemeSelection } from './services/themeScope';
 import { rebindThemeSlideOverrides } from './services/slideBackground';
+import { useAudioSettings } from './hooks/useAudio';
+import {
+  audioOutputMonitor,
+  loadMonitorSettings,
+  MONITOR_SETTINGS_EVENT,
+  type MonitorSettings
+} from './services/audioMonitorOut';
 import {
   normaliseTickerTargets,
   tickerTargetsFromSettings
@@ -126,6 +133,33 @@ export const App: React.FC = () => {
   const [tickerTargets, setTickerTargets] = useState<TickerTarget[]>(() =>
     tickerTargetsFromSettings(StorageService.getSettings())
   );
+  const [audioSettings] = useAudioSettings();
+  const [monitorSettings, setMonitorSettings] = useState<MonitorSettings>(() => loadMonitorSettings());
+
+  // Confidence-monitor audio is an app-level output, not a modal feature.
+  // Keep it applied from launch and across modal closes; settings changes
+  // from the Settings dialog arrive through MONITOR_SETTINGS_EVENT/storage.
+  useEffect(() => {
+    const sync = () => setMonitorSettings(loadMonitorSettings());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === 'live_psalms_audio_monitor_v1') sync();
+    };
+    window.addEventListener(MONITOR_SETTINGS_EVENT, sync);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(MONITOR_SETTINGS_EVENT, sync);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  useEffect(() => {
+    void audioOutputMonitor.apply(
+      monitorSettings,
+      audioSettings.deviceId,
+      audioSettings.gain,
+      audioSettings.muted
+    );
+  }, [monitorSettings, audioSettings.deviceId, audioSettings.gain, audioSettings.muted]);
 
   // Active / Selected Items
   const [activeItemId, setActiveItemId] = useState<string | null>(playlist[0]?.id || null);

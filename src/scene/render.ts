@@ -3,6 +3,7 @@ import { resolveSource } from './assetUrls';
 import { drawPresentationSlideIntoFrame } from '../presentation/raster';
 import { resolveEffectiveBackground } from '../services/slideBackground';
 import type { BackgroundLayer } from '../services/slideBackground';
+import { evaluateElementAnimation, resolveElementAnimation } from './animation';
 import {
   BrowserElement,
   CaptureElement,
@@ -30,9 +31,30 @@ function getImage(src: string): HTMLImageElement | null {
   return null;
 }
 
+function croppedSource(
+  naturalWidth: number,
+  naturalHeight: number,
+  crop?: { left?: number; top?: number; right?: number; bottom?: number }
+) {
+  const clamp = (value: number | undefined, max: number) =>
+    Math.min(max, Math.max(0, value ?? 0));
+  const left = clamp(crop?.left, 0.9);
+  const top = clamp(crop?.top, 0.9);
+  const right = clamp(crop?.right, 0.9 - left);
+  const bottom = clamp(crop?.bottom, 0.9 - top);
+  return {
+    sx: naturalWidth * left,
+    sy: naturalHeight * top,
+    sw: Math.max(1, naturalWidth * (1 - left - right)),
+    sh: Math.max(1, naturalHeight * (1 - top - bottom))
+  };
+}
+
 export interface SceneRenderContext {
   slide: Slide | null;
   theme: Theme;
+  /** Optional shared clock for deterministic animation tests. */
+  timeMs?: number;
   videos?: Record<string, HTMLVideoElement | null>;
   /** Media and capture videos, keyed by element id. */
   media?: Record<string, HTMLVideoElement | null>;
@@ -184,19 +206,61 @@ function drawImageElement(ctx: CanvasRenderingContext2D, element: Extract<SceneE
     ctx.restore();
     return;
   }
+  const source = croppedSource(image.naturalWidth, image.naturalHeight, element.crop);
   const scale =
     element.fit === 'cover'
-      ? Math.max(frame.width / image.naturalWidth, frame.height / image.naturalHeight)
-      : Math.min(frame.width / image.naturalWidth, frame.height / image.naturalHeight);
-  const width = image.naturalWidth * scale;
-  const height = image.naturalHeight * scale;
-  ctx.drawImage(image, frame.x + (frame.width - width) / 2, frame.y + (frame.height - height) / 2, width, height);
+      ? Math.max(frame.width / source.sw, frame.height / source.sh)
+      : Math.min(frame.width / source.sw, frame.height / source.sh);
+  const width = source.sw * scale;
+  const height = source.sh * scale;
+  const blur = Math.min(40, Math.max(0, element.blur ?? 0));
+  ctx.save();
+  roundedPath(ctx, frame.x, frame.y, frame.width, frame.height, element.radius);
+  ctx.clip();
+  if (blur > 0) ctx.filter = `blur(${blur}px)`;
+  ctx.drawImage(
+    image,
+    source.sx,
+    source.sy,
+    source.sw,
+    source.sh,
+    frame.x + (frame.width - width) / 2,
+    frame.y + (frame.height - height) / 2,
+    width,
+    height
+  );
+  ctx.restore();
   ctx.restore();
 }
 
 function drawShapeElement(ctx: CanvasRenderingContext2D, element: Extract<SceneElement, { type: 'shape' }>) {
   const frame = element.frame;
-  ctx.fillStyle = element.fill;
+  const fillType = element.fillType || 'solid';
+  let fill: string | CanvasGradient = element.fill;
+  if (fillType === 'linear') {
+    const angle = ((element.gradientAngle ?? 90) * Math.PI) / 180;
+    const cx = frame.x + frame.width / 2;
+    const cy = frame.y + frame.height / 2;
+    const half = Math.max(frame.width, frame.height) / 2;
+    const dx = Math.cos(angle) * half;
+    const dy = Math.sin(angle) * half;
+    const gradient = ctx.createLinearGradient(cx - dx, cy - dy, cx + dx, cy + dy);
+    gradient.addColorStop(0, element.gradientFrom || element.fill);
+    gradient.addColorStop(1, element.gradientTo || element.fill);
+    fill = gradient;
+  } else if (fillType === 'radial') {
+    const cx = frame.x + frame.width / 2;
+    const cy = frame.y + frame.height / 2;
+    const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(frame.width, frame.height) / 2);
+    gradient.addColorStop(0, element.gradientFrom || element.fill);
+    gradient.addColorStop(1, element.gradientTo || element.fill);
+    fill = gradient;
+  }
+  ctx.save();
+  ctx.globalAlpha *= Math.min(1, Math.max(0, element.fillOpacity ?? 1));
+  const blur = Math.min(80, Math.max(0, element.blur ?? 0));
+  if (blur > 0) ctx.filter = `blur(${blur}px)`;
+  ctx.fillStyle = fill;
   if (element.kind === 'circle') {
     ctx.beginPath();
     ctx.ellipse(
@@ -209,10 +273,12 @@ function drawShapeElement(ctx: CanvasRenderingContext2D, element: Extract<SceneE
       Math.PI * 2
     );
     ctx.fill();
+    ctx.restore();
     return;
   }
   roundedPath(ctx, frame.x, frame.y, frame.width, frame.height, element.radius);
   ctx.fill();
+  ctx.restore();
 }
 
 function placeholder(
@@ -231,7 +297,14 @@ function placeholder(
 
 function drawVideoSource(
   ctx: CanvasRenderingContext2D,
-  element: { frame: { x: number; y: number; width: number; height: number }; fit?: 'cover' | 'contain'; radius?: number; mirror?: boolean },
+  element: {
+    frame: { x: number; y: number; width: number; height: number };
+    fit?: 'cover' | 'contain';
+    radius?: number;
+    mirror?: boolean;
+    crop?: { left?: number; top?: number; right?: number; bottom?: number };
+    blur?: number;
+  },
   video: HTMLVideoElement | null | undefined,
   label: string
 ) {
@@ -244,18 +317,31 @@ function drawVideoSource(
     ctx.restore();
     return;
   }
+  const source = croppedSource(video.videoWidth, video.videoHeight, element.crop);
   const scale =
     (element.fit ?? 'cover') === 'cover'
-      ? Math.max(frame.width / video.videoWidth, frame.height / video.videoHeight)
-      : Math.min(frame.width / video.videoWidth, frame.height / video.videoHeight);
-  const width = video.videoWidth * scale;
-  const height = video.videoHeight * scale;
+      ? Math.max(frame.width / source.sw, frame.height / source.sh)
+      : Math.min(frame.width / source.sw, frame.height / source.sh);
+  const width = source.sw * scale;
+  const height = source.sh * scale;
+  const blur = Math.min(30, Math.max(0, element.blur ?? 0));
+  if (blur > 0) ctx.filter = `blur(${blur}px)`;
   if (element.mirror) {
     ctx.translate(frame.x + frame.width, frame.y);
     ctx.scale(-1, 1);
-    ctx.drawImage(video, (frame.width - width) / 2, (frame.height - height) / 2, width, height);
+    ctx.drawImage(video, source.sx, source.sy, source.sw, source.sh, (frame.width - width) / 2, (frame.height - height) / 2, width, height);
   } else {
-    ctx.drawImage(video, frame.x + (frame.width - width) / 2, frame.y + (frame.height - height) / 2, width, height);
+    ctx.drawImage(
+      video,
+      source.sx,
+      source.sy,
+      source.sw,
+      source.sh,
+      frame.x + (frame.width - width) / 2,
+      frame.y + (frame.height - height) / 2,
+      width,
+      height
+    );
   }
   ctx.restore();
 }
@@ -295,12 +381,25 @@ function drawBrowserElement(ctx: CanvasRenderingContext2D, element: BrowserEleme
     ctx.restore();
     return;
   }
-  const scale = Math.min(frame.width / naturalW, frame.height / naturalH);
-  const width = naturalW * scale;
-  const height = naturalH * scale;
+  const source = croppedSource(naturalW, naturalH, element.crop);
+  const scale = Math.min(frame.width / source.sw, frame.height / source.sh);
+  const width = source.sw * scale;
+  const height = source.sh * scale;
   ctx.fillStyle = '#000000';
   ctx.fillRect(frame.x, frame.y, frame.width, frame.height);
-  ctx.drawImage(image, frame.x + (frame.width - width) / 2, frame.y + (frame.height - height) / 2, width, height);
+  const blur = Math.min(40, Math.max(0, element.blur ?? 0));
+  if (blur > 0) ctx.filter = `blur(${blur}px)`;
+  ctx.drawImage(
+    image,
+    source.sx,
+    source.sy,
+    source.sw,
+    source.sh,
+    frame.x + (frame.width - width) / 2,
+    frame.y + (frame.height - height) / 2,
+    width,
+    height
+  );
   ctx.restore();
 }
 
@@ -336,7 +435,11 @@ function drawPresentationElement(
       const scale = Math.max(frame.width / image.naturalWidth, frame.height / image.naturalHeight);
       const width = image.naturalWidth * scale;
       const height = image.naturalHeight * scale;
+      const blur = Math.min(40, Math.max(0, context.theme.blurAmount ?? 0));
+      ctx.save();
+      if (blur > 0) ctx.filter = `blur(${blur}px)`;
       ctx.drawImage(image, frame.x + (frame.width - width) / 2, frame.y + (frame.height - height) / 2, width, height);
+      ctx.restore();
     } else {
       ctx.fillStyle = '#0e0e10';
       ctx.fillRect(frame.x, frame.y, frame.width, frame.height);
@@ -507,6 +610,7 @@ export function drawScene(
   }
 
   const ordered = [...scene.elements].filter(element => element.visible).sort((a, b) => a.zIndex - b.zIndex);
+  const now = context.timeMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
   for (const element of ordered) {
     if (
       paintPresentationFallback &&
@@ -517,19 +621,18 @@ export function drawScene(
       continue;
     }
     ctx.save();
-    const opacity = element.frame.opacity ?? 1;
+    const motion = evaluateElementAnimation(resolveElementAnimation(element, scene.groups), now);
+    const opacity = (element.frame.opacity ?? 1) * motion.opacity;
     ctx.globalAlpha = opacity;
-    if (element.frame.rotation) {
-      ctx.translate(
-        element.frame.x + element.frame.width / 2,
-        element.frame.y + element.frame.height / 2
-      );
-      ctx.rotate((element.frame.rotation * Math.PI) / 180);
-      ctx.translate(
-        -(element.frame.x + element.frame.width / 2),
-        -(element.frame.y + element.frame.height / 2)
-      );
-    }
+    const centerX = element.frame.x + element.frame.width / 2 + motion.translateX;
+    const centerY = element.frame.y + element.frame.height / 2 + motion.translateY;
+    ctx.translate(centerX, centerY);
+    ctx.rotate(((element.frame.rotation ?? 0) + motion.rotate) * (Math.PI / 180));
+    ctx.scale(motion.scale, motion.scale);
+    ctx.translate(
+      -(element.frame.x + element.frame.width / 2),
+      -(element.frame.y + element.frame.height / 2)
+    );
     if (element.type === 'text') drawTextElement(ctx, element, context);
     else if (element.type === 'image') drawImageElement(ctx, element, context);
     else if (element.type === 'shape') drawShapeElement(ctx, element);

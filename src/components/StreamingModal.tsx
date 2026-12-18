@@ -33,7 +33,7 @@ import {
   RecorderPacketPump,
   stopMediaRecorder
 } from '../services/mediaTransportSender';
-import { audioOutputMonitor, loadMonitorSettings, saveMonitorSettings, MonitorSettings } from '../services/audioMonitorOut';
+import { loadMonitorSettings, saveMonitorSettings, MonitorSettings } from '../services/audioMonitorOut';
 import { getSceneCanvas } from '../services/sceneCanvas';
 import type { Slide, Theme } from '../types/presentation';
 import { getElectronIpc } from '../services/electronBridge';
@@ -165,12 +165,6 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
   const [audioDelayMs, setAudioDelayMs] = useState<number>(() => Number(localStorage.getItem('live_psalms_audio_delay_ms') || 0));
   const [monitor, setMonitor] = useState<MonitorSettings>(() => loadMonitorSettings());
   const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
-
-  React.useEffect(() => {
-    if (!isOpen) return;
-    void audioOutputMonitor.apply(monitor, audio.deviceId, audio.gain, audio.muted);
-  }, [isOpen, monitor, audio.deviceId, audio.gain, audio.muted]);
-  React.useEffect(() => () => audioOutputMonitor.stop(), []);
 
   const sceneLibrary = useSceneLibrary();
   const activeScene = getActiveScene(sceneLibrary);
@@ -780,7 +774,6 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
         return false;
       }
 
-      void audioOutputMonitor.apply(monitor, audio.deviceId, audio.gain, audio.muted);
       const sceneStream = canvas.captureStream(quality.fps);
       sceneStreamRef.current = sceneStream;
       const tracks: MediaStreamTrack[] = [...sceneStream.getVideoTracks()];

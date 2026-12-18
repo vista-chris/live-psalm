@@ -31,6 +31,41 @@ export interface SceneBackground {
   src?: string;
 }
 
+/** Fractions trimmed from each source edge (0 = untouched, 0.45 = trim 45%). */
+export interface SceneCrop {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export type AnimationPreset =
+  | 'none'
+  | 'fade-in'
+  | 'slide-in-left'
+  | 'slide-in-right'
+  | 'slide-up'
+  | 'slide-down'
+  | 'zoom-in'
+  | 'pulse'
+  | 'float'
+  | 'spin'
+  | 'shake';
+
+export interface ElementAnimation {
+  preset: AnimationPreset;
+  durationMs: number;
+  delayMs: number;
+  loop: boolean;
+  easing?: 'linear' | 'ease-out' | 'ease-in-out';
+}
+
+export interface SceneGroup {
+  id: string;
+  name: string;
+  animation?: ElementAnimation;
+}
+
 interface BaseElement {
   id: string;
   name: string;
@@ -38,6 +73,14 @@ interface BaseElement {
   visible: boolean;
   locked: boolean;
   zIndex: number;
+  /** Visual crop for bitmap/video/capture/browser sources. */
+  crop?: SceneCrop;
+  /** Soft blur in canvas pixels (image/shape controls expose this). */
+  blur?: number;
+  /** Optional element animation (takes precedence over its group animation). */
+  animation?: ElementAnimation;
+  /** Members share a group transform and may inherit the group animation. */
+  groupId?: string;
 }
 
 export interface TextElement extends BaseElement {
@@ -77,6 +120,12 @@ export interface ShapeElement extends BaseElement {
   type: 'shape';
   kind: 'rect' | 'circle';
   fill: string;
+  fillType?: 'solid' | 'linear' | 'radial';
+  gradientFrom?: string;
+  gradientTo?: string;
+  gradientAngle?: number;
+  /** Multiplier on the shape fill only, so it can differ from element opacity. */
+  fillOpacity?: number;
   radius: number;
 }
 
@@ -185,6 +234,7 @@ export interface SceneDocument {
   description?: string;
   canvas: { width: number; height: number; background: SceneBackground };
   elements: SceneElement[];
+  groups?: SceneGroup[];
   transition: TransitionSettings;
   createdAt: number;
   updatedAt: number;

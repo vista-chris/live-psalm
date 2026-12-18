@@ -12,6 +12,7 @@ export interface MonitorSettings {
 }
 
 const STORAGE_KEY = 'live_psalms_audio_monitor_v1';
+export const MONITOR_SETTINGS_EVENT = 'live-psalms-monitor-settings';
 
 export const DEFAULT_MONITOR: MonitorSettings = { enabled: false, outputDeviceId: '', volume: 0.7 };
 
@@ -35,6 +36,9 @@ export function saveMonitorSettings(settings: MonitorSettings) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
   } catch {
     /* storage unavailable */
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(MONITOR_SETTINGS_EVENT, { detail: { ...settings } }));
   }
 }
 

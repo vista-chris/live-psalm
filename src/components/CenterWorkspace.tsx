@@ -233,6 +233,10 @@ export const SlideCanvas: React.FC<{
   const isPureMediaSlide = resolvedBackground?.isPureMedia ?? false;
   const isPureForegroundVideo = isPureMediaSlide && isVideo;
   const isPureImageSlide = isPureMediaSlide && !isVideo;
+  const backgroundBlur = Math.min(40, Math.max(0, theme.blurAmount ?? 0));
+  const backgroundBlurStyle = backgroundBlur > 0
+    ? { filter: `blur(${backgroundBlur}px)`, transform: 'scale(1.04)' }
+    : undefined;
 
   // Sync Program Monitor foreground video with MediaPlayerBar transport commands
   useEffect(() => {
@@ -293,6 +297,7 @@ export const SlideCanvas: React.FC<{
             loop={!isPureForegroundVideo}
             muted
             playsInline
+            style={backgroundBlurStyle}
             className={`absolute inset-0 h-full w-full ${
               isPureForegroundVideo ? 'object-contain opacity-100' : `object-cover ${isLive ? 'opacity-70' : 'opacity-45'}`
             }`}
@@ -301,6 +306,7 @@ export const SlideCanvas: React.FC<{
           <img
             src={bgUrl}
             alt=""
+            style={backgroundBlurStyle}
             className={`absolute inset-0 h-full w-full ${
               isPureImageSlide ? 'object-contain opacity-100' : `object-cover ${isLive ? 'opacity-65' : 'opacity-40'}`
             }`}
@@ -1703,6 +1709,10 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
                       ? { url: globalVideoBgUrl, type: globalVideoBgType }
                       : null
                   });
+                  const cardBackgroundBlur = Math.min(40, Math.max(0, previewTheme.blurAmount ?? 0));
+                  const cardBackgroundStyle = cardBackgroundBlur > 0
+                    ? { filter: `blur(${cardBackgroundBlur}px)`, transform: 'scale(1.04)' }
+                    : undefined;
 
                   return (
                     <div
@@ -1746,6 +1756,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
                                 loop
                                 muted
                                 playsInline
+                                style={cardBackgroundStyle}
                                 className={cn(
                                   'pointer-events-none absolute inset-0 h-full w-full',
                                   cardBackground.isPureMedia
@@ -1757,6 +1768,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
                               <img
                                 src={cardBackground.url}
                                 alt=""
+                                style={cardBackgroundStyle}
                                 className={cn(
                                   'pointer-events-none absolute inset-0 h-full w-full',
                                   cardBackground.isPureMedia

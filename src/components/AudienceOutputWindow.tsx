@@ -472,6 +472,10 @@ export const AudienceOutputWindow: React.FC = () => {
   const isPureMediaSlide = resolvedBackground?.isPureMedia ?? false;
   const isPureVideoSlide = isPureMediaSlide && isVideoBg;
   const isPureImageSlide = isPureMediaSlide && !isVideoBg;
+  const backgroundBlur = Math.min(40, Math.max(0, theme.blurAmount ?? 0));
+  const backgroundBlurStyle = backgroundBlur > 0
+    ? { filter: `blur(${backgroundBlur}px)`, transform: 'scale(1.04)' }
+    : undefined;
 
   // Compute font style for current slide content
   const isFarMode = audienceViewMode === 'far';
@@ -644,12 +648,14 @@ export const AudienceOutputWindow: React.FC = () => {
                   e.currentTarget.muted = true;
                   e.currentTarget.play().catch(() => {});
                 }}
+                style={backgroundBlurStyle}
                 className="absolute inset-0 w-full h-full object-cover"
               />
             ) : (
               <img
                 src={bgUrl}
                 alt="Background"
+                style={backgroundBlurStyle}
                 className={`absolute inset-0 w-full h-full ${
                   isPureImageSlide ? 'object-contain bg-black opacity-100 z-20' : 'object-cover opacity-60'
                 }`}
@@ -699,7 +705,7 @@ export const AudienceOutputWindow: React.FC = () => {
                   backgroundImage: isFarMode && !isFullFrameCamera
                     ? 'radial-gradient(circle at center, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0.68) 100%)'
                     : undefined,
-                  backdropFilter: !isFullFrameCamera && theme.blurAmount ? `blur(${theme.blurAmount}px)` : undefined
+                  backdropFilter: undefined
                 }}
               />
             );

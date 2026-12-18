@@ -23,6 +23,7 @@ import {
   createBrowserElement,
   createCameraElement,
   createCaptureElement,
+  createId,
   createImageElement,
   createMediaElement,
   createNdiElement,
@@ -40,7 +41,10 @@ import {
   SceneElement,
   SceneFrame,
   ShapeElement,
-  TextElement
+  TextElement,
+  SceneGroup,
+  ElementAnimation,
+  SceneCrop
 } from './types';
 import { MediaAsset, Slide, Theme } from '../types/presentation';
 
@@ -72,6 +76,8 @@ interface SceneEditorProps {
 export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide, theme, mediaList = [] }) => {
   const [draft, setDraft] = React.useState<SceneDocument | null>(scene);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
+  const [editingTextId, setEditingTextId] = React.useState<string | null>(null);
   const [zoom, setZoom] = React.useState(0.5);
   const [snapEnabled, setSnapEnabled] = React.useState(true);
   const [guides, setGuides] = React.useState<{ x?: number; y?: number }>({});
@@ -94,16 +100,26 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
     centerX: number;
     centerY: number;
     startAngle: number;
+    initialFrames?: Record<string, SceneFrame>;
   } | null>(null);
 
   React.useEffect(() => {
     setDraft(scene);
     setHistory(scene ? [scene] : []);
     setHistoryIndex(0);
-    setSelectedId(scene?.elements[scene.elements.length - 1]?.id || null);
+    const lastId = scene?.elements[scene.elements.length - 1]?.id || null;
+    setSelectedId(lastId);
+    setSelectedIds(lastId ? [lastId] : []);
+    setEditingTextId(null);
   }, [scene]);
 
   const selected = draft?.elements.find(element => element.id === selectedId) || null;
+  const selectedElements = draft?.elements.filter(element => selectedIds.includes(element.id)) || [];
+  const selectedGroup = selected?.groupId
+    ? (draft?.groups || []).find(group => group.id === selected.groupId) || null
+    : null;
+  const editingTextElement =
+    draft?.elements.find(element => element.id === editingTextId) || null;
 
   const apply = React.useCallback(
     (next: SceneDocument, recordHistory = true) => {
@@ -146,6 +162,81 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
     },
     [apply, draft]
   );
+
+  const patchFrames = React.useCallback(
+    (updates: Record<string, Partial<SceneFrame>>, recordHistory = false) => {
+      if (!draft) return;
+      const next: SceneDocument = {
+        ...draft,
+        elements: draft.elements.map(element =>
+          updates[element.id]
+            ? { ...element, frame: { ...element.frame, ...updates[element.id] } }
+            : element
+        )
+      };
+      apply(next, recordHistory);
+    },
+    [apply, draft]
+  );
+
+  const selectSingle = (elementId: string | null) => {
+    setSelectedId(elementId);
+    setSelectedIds(elementId ? [elementId] : []);
+  };
+
+  const toggleSelection = (elementId: string) => {
+    const next = selectedIds.includes(elementId)
+      ? selectedIds.filter(id => id !== elementId)
+      : [...selectedIds, elementId];
+    setSelectedIds(next);
+    setSelectedId(next.includes(elementId) ? elementId : next[next.length - 1] || null);
+  };
+
+  const groupSelection = () => {
+    if (!draft || selectedElements.length < 2) return;
+    const groupId = createId('group');
+    const group: SceneGroup = {
+      id: groupId,
+      name: `Group ${(draft.groups || []).length + 1}`
+    };
+    apply({
+      ...draft,
+      groups: [...(draft.groups || []), group],
+      elements: draft.elements.map(element =>
+        selectedIds.includes(element.id) ? { ...element, groupId } : element
+      )
+    });
+  };
+
+  const ungroupSelection = () => {
+    if (!draft) return;
+    const groupIds = new Set(
+      draft.elements
+        .filter(element => selectedIds.includes(element.id) || element.id === selectedId)
+        .map(element => element.groupId)
+        .filter((id): id is string => Boolean(id))
+    );
+    if (groupIds.size === 0) return;
+    apply({
+      ...draft,
+      groups: (draft.groups || []).filter(group => !groupIds.has(group.id)),
+      elements: draft.elements.map(element =>
+        element.groupId && groupIds.has(element.groupId)
+          ? { ...element, groupId: undefined }
+          : element
+      )
+    });
+  };
+
+  const patchGroup = (groupId: string, patch: Partial<SceneGroup>) => {
+    if (!draft) return;
+    apply({
+      ...draft,
+      groups: (draft.groups || []).map(group =>
+        group.id === groupId ? { ...group, ...patch } : group
+      )
+    });
+  };
 
   const fitToView = React.useCallback(() => {
     const container = stageContainerRef.current;
@@ -202,8 +293,26 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
     if (!draft) return;
     const { x, y } = scenePoint(event);
     const hit = hitTest(x, y);
-    setSelectedId(hit?.id || null);
-    if (!hit || hit.locked) return;
+    if (!hit) {
+      selectSingle(null);
+      return;
+    }
+    if (event.shiftKey || event.ctrlKey || event.metaKey) {
+      toggleSelection(hit.id);
+    } else if (!selectedIds.includes(hit.id)) {
+      selectSingle(hit.id);
+    }
+    if (hit.locked) return;
+    const affectedIds = hit.groupId
+      ? draft.elements.filter(element => element.groupId === hit.groupId && !element.locked).map(element => element.id)
+      : selectedIds.includes(hit.id) && selectedIds.length > 1
+      ? selectedIds.filter(id => !draft.elements.find(element => element.id === id)?.locked)
+      : [hit.id];
+    const initialFrames: Record<string, SceneFrame> = {};
+    for (const id of affectedIds) {
+      const element = draft.elements.find(item => item.id === id);
+      if (element) initialFrames[id] = { ...element.frame };
+    }
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = {
       handle: 'nw',
@@ -212,12 +321,27 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
       frame: { ...hit.frame },
       centerX: hit.frame.x + hit.frame.width / 2,
       centerY: hit.frame.y + hit.frame.height / 2,
-      startAngle: 0
+      startAngle: 0,
+      initialFrames
     };
-    moveState.current = { mode: 'move', elementId: hit.id };
+    moveState.current = { mode: 'move', elementId: hit.id, elementIds: affectedIds };
   };
 
-  const moveState = React.useRef<{ mode: 'move' | 'resize' | 'rotate'; elementId: string } | null>(null);
+  const onStageDoubleClick = (event: React.MouseEvent) => {
+    if (!draft) return;
+    const { x, y } = scenePoint(event);
+    const hit = hitTest(x, y);
+    if (hit?.type === 'text' && !hit.locked && !hit.binding) {
+      selectSingle(hit.id);
+      setEditingTextId(hit.id);
+    }
+  };
+
+  const moveState = React.useRef<{
+    mode: 'move' | 'resize' | 'rotate';
+    elementId: string;
+    elementIds?: string[];
+  } | null>(null);
 
   const onHandlePointerDown = (event: React.PointerEvent, handle: Handle) => {
     if (!selected || selected.locked) return;
@@ -253,9 +377,10 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
         let nextX = drag.frame.x + dx;
         let nextY = drag.frame.y + dy;
         let guide: { x?: number; y?: number } = {};
+        const movingIds = new Set(state.elementIds?.length ? state.elementIds : [state.elementId]);
         if (snapEnabled) {
           const others = draft.elements.filter(
-            (element) => element.id !== state.elementId && element.visible
+            (element) => !movingIds.has(element.id) && element.visible
           );
           const snapped = snapMove(
             { ...drag.frame, x: nextX, y: nextY },
@@ -268,7 +393,20 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
           guide = snapped.guides;
         }
         setGuides((previous) => (previous.x === guide.x && previous.y === guide.y ? previous : guide));
-        patchFrame(state.elementId, { x: Math.round(nextX), y: Math.round(nextY) });
+        if (state.elementIds && state.elementIds.length > 1 && drag.initialFrames) {
+          const deltaX = Math.round(nextX) - drag.frame.x;
+          const deltaY = Math.round(nextY) - drag.frame.y;
+          const updates: Record<string, Partial<SceneFrame>> = {};
+          for (const id of state.elementIds) {
+            const start = drag.initialFrames[id];
+            if (start) {
+              updates[id] = { x: Math.round(start.x + deltaX), y: Math.round(start.y + deltaY) };
+            }
+          }
+          patchFrames(updates);
+        } else {
+          patchFrame(state.elementId, { x: Math.round(nextX), y: Math.round(nextY) });
+        }
         return;
       }
 
@@ -337,14 +475,14 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
-  }, [apply, draft, patchFrame, snapEnabled, zoom]);
+  }, [apply, draft, patchFrame, patchFrames, snapEnabled, zoom]);
 
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
       if (event.key === 'Escape') {
-        setSelectedId(null);
+        selectSingle(null);
         return;
       }
       const modifier = event.ctrlKey || event.metaKey;
@@ -376,8 +514,9 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
       }
       if ((event.key === 'Delete' || event.key === 'Backspace') && selected) {
         event.preventDefault();
-        apply({ ...draft!, elements: draft!.elements.filter(element => element.id !== selected.id) });
-        setSelectedId(null);
+        const ids = selectedIds.length > 0 ? selectedIds : [selected.id];
+        apply({ ...draft!, elements: draft!.elements.filter(element => !ids.includes(element.id)) });
+        selectSingle(null);
         return;
       }
       if (modifier && event.key.toLowerCase() === 'd' && selected) {
@@ -411,7 +550,7 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
     if (!selected || !draft) return;
     setClipboard(cloneElement(selected));
     apply({ ...draft, elements: draft.elements.filter((element) => element.id !== selected.id) });
-    setSelectedId(null);
+    selectSingle(null);
   };
 
   const pasteClipboard = () => {
@@ -422,10 +561,11 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
       id: `${clipboard.id}-paste-${Math.random().toString(36).slice(2, 6)}`,
       name: `${clipboard.name} copy`,
       frame: { ...clipboard.frame, x: clipboard.frame.x + 24, y: clipboard.frame.y + 24 },
-      zIndex: maxZ + 1
+      zIndex: maxZ + 1,
+      groupId: undefined
     };
     apply({ ...draft, elements: [...draft.elements, copy] });
-    setSelectedId(copy.id);
+    selectSingle(copy.id);
   };
 
   const setCanvasSize = (width: number, height: number) => {
@@ -439,7 +579,7 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
     if (!draft) return;
     const maxZ = draft.elements.reduce((max, item) => Math.max(max, item.zIndex), 0);
     apply({ ...draft, elements: [...draft.elements, { ...element, zIndex: maxZ + 1 }] });
-    setSelectedId(element.id);
+    selectSingle(element.id);
   };
 
   const discoverNdiSources = async () => {
@@ -487,16 +627,21 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
       ...element,
       id: `${element.id}-copy-${Math.random().toString(36).slice(2, 6)}`,
       frame: { ...element.frame, x: element.frame.x + 24, y: element.frame.y + 24 },
-      zIndex: element.zIndex + 1
+      zIndex: element.zIndex + 1,
+      groupId: undefined
     } as SceneElement;
     apply({ ...draft, elements: [...draft.elements, copy] });
-    setSelectedId(copy.id);
+    selectSingle(copy.id);
   };
 
   const removeElement = (elementId: string) => {
     if (!draft) return;
     apply({ ...draft, elements: draft.elements.filter(element => element.id !== elementId) });
-    if (selectedId === elementId) setSelectedId(null);
+    if (selectedIds.includes(elementId) || selectedId === elementId) {
+      const next = selectedIds.filter(id => id !== elementId);
+      setSelectedIds(next);
+      setSelectedId(next[next.length - 1] || null);
+    }
   };
 
   const reorderLayers = (sourceId: string, targetId: string) => {
@@ -595,6 +740,23 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
             <Button size="xs" variant="ghost" onClick={pasteClipboard} disabled={!clipboard}>
               Paste
             </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={groupSelection}
+              disabled={selectedIds.length < 2}
+              title="Group the selected layers (Shift/Ctrl-click to select several)"
+            >
+              Group
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={ungroupSelection}
+              disabled={!selectedElements.some(element => element.groupId)}
+            >
+              Ungroup
+            </Button>
             <span className="mx-1 h-4 w-px bg-border" aria-hidden />
             <label className="flex items-center gap-1.5 text-2xs text-muted-foreground">
               <Switch checked={snapEnabled} onCheckedChange={setSnapEnabled} aria-label="Snap to grid" />
@@ -671,13 +833,20 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
                     setLayerDragId(null);
                   }}
                   onDragEnd={() => setLayerDragId(null)}
-                  onClick={() => setSelectedId(element.id)}
+                  onClick={event => {
+                    if (event.shiftKey || event.ctrlKey || event.metaKey) toggleSelection(element.id);
+                    else selectSingle(element.id);
+                  }}
                   className={cn(
                     'flex cursor-grab items-center gap-1 rounded-sm px-1.5 py-1 text-2xs',
-                    selectedId === element.id ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/40'
+                    selectedIds.includes(element.id)
+                      ? 'bg-accent text-accent-foreground'
+                      : 'hover:bg-accent/40'
                   )}
                 >
-                  <span className="min-w-0 flex-1 truncate">{element.name}</span>
+                  <span className="min-w-0 flex-1 truncate">
+                    {element.groupId ? '▣ ' : ''}{element.name}
+                  </span>
                   <button
                     type="button"
                     className="text-muted-foreground hover:text-foreground"
@@ -712,8 +881,40 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
                 className="relative mx-auto"
                 style={{ width: draft.canvas.width * zoom, height: draft.canvas.height * zoom }}
                 onPointerDown={onStagePointerDown}
+                onDoubleClick={onStageDoubleClick}
               >
                 <SceneCanvas scene={draft} slide={slide} theme={theme} mediaList={mediaList} className="absolute inset-0" />
+
+                {editingTextElement && editingTextElement.type === 'text' && (
+                  <textarea
+                    autoFocus
+                    aria-label="Edit static text on canvas"
+                    value={editingTextElement.content}
+                    onChange={event =>
+                      patchElement(editingTextElement.id, { content: event.target.value }, false)
+                    }
+                    onBlur={() => setEditingTextId(null)}
+                    onKeyDown={event => {
+                      if (event.key === 'Escape') {
+                        event.stopPropagation();
+                        setEditingTextId(null);
+                      }
+                    }}
+                    onPointerDown={event => event.stopPropagation()}
+                    onDoubleClick={event => event.stopPropagation()}
+                    className="absolute z-30 resize-none rounded border border-live bg-black/75 p-1 text-center outline-none"
+                    style={{
+                      left: editingTextElement.frame.x * zoom,
+                      top: editingTextElement.frame.y * zoom,
+                      width: editingTextElement.frame.width * zoom,
+                      height: editingTextElement.frame.height * zoom,
+                      color: editingTextElement.color,
+                      fontFamily: editingTextElement.fontFamily,
+                      fontSize: Math.max(12, editingTextElement.fontSize * zoom),
+                      fontWeight: editingTextElement.fontWeight
+                    }}
+                  />
+                )}
 
                 {selected && (
                   <div
@@ -899,6 +1100,42 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
                       currentSceneId={scene.id}
                       onChange={patch => patchElement(selected.id, patch as Partial<SceneElement>, false)}
                     />
+                  )}
+
+                  {(['image', 'media', 'camera', 'display', 'window', 'videoDevice', 'browser'] as const).includes(
+                    selected.type as never
+                  ) && (
+                    <CropProperties
+                      crop={selected.crop}
+                      onChange={crop => patchElement(selected.id, { crop }, false)}
+                    />
+                  )}
+
+                  <AnimationProperties
+                    label="Element animation"
+                    value={selected.animation}
+                    onChange={animation => patchElement(selected.id, { animation }, false)}
+                  />
+
+                  {selectedGroup && (
+                    <div className="space-y-1.5 rounded-md border border-border bg-background/40 p-2">
+                      <Field label="Group name">
+                        <Input
+                          value={selectedGroup.name}
+                          onChange={event => patchGroup(selectedGroup.id, { name: event.target.value })}
+                          className="h-7 text-2xs"
+                        />
+                      </Field>
+                      <p className="text-2xs text-muted-foreground">
+                        {draft.elements.filter(element => element.groupId === selectedGroup.id).length} elements ·
+                        drag any member to move the group.
+                      </p>
+                      <AnimationProperties
+                        label="Group animation"
+                        value={selectedGroup.animation}
+                        onChange={animation => patchGroup(selectedGroup.id, { animation })}
+                      />
+                    </div>
                   )}
 
                   <div className="mt-auto flex flex-wrap gap-1 pt-2">
@@ -1208,6 +1445,148 @@ const PresentationProperties: React.FC<{
     </div>
   </>
 );
+const CropProperties: React.FC<{
+  crop?: SceneCrop;
+  onChange: (crop: SceneCrop) => void;
+}> = ({ crop, onChange }) => {
+  const value = crop || { left: 0, top: 0, right: 0, bottom: 0 };
+  const update = (edge: keyof SceneCrop, percent: number) => {
+    const fraction = Math.min(45, Math.max(0, Number.isFinite(percent) ? percent : 0)) / 100;
+    const next = { ...value, [edge]: fraction };
+    const horizontal = next.left + next.right;
+    const vertical = next.top + next.bottom;
+    if (horizontal > 0.9) next[edge] = Math.max(0, 0.9 - (edge === 'left' ? next.right : next.left));
+    if (vertical > 0.9) next[edge] = Math.max(0, 0.9 - (edge === 'top' ? next.bottom : next.top));
+    onChange(next);
+  };
+  return (
+    <div className="space-y-1.5 rounded-md border border-border bg-background/40 p-2">
+      <span className="field-label">Crop source</span>
+      <div className="grid grid-cols-2 gap-1.5">
+        {(['left', 'right', 'top', 'bottom'] as const).map(edge => (
+          <Field key={edge} label={edge[0].toUpperCase() + edge.slice(1)}>
+            <Input
+              type="number"
+              min={0}
+              max={45}
+              step={1}
+              value={Math.round(value[edge] * 100)}
+              onChange={event => update(edge, Number(event.target.value))}
+              className="h-7 text-2xs"
+              aria-label={`Crop ${edge}`}
+            />
+          </Field>
+        ))}
+      </div>
+      <p className="text-2xs text-muted-foreground">Trim from each edge in percent of the source.</p>
+    </div>
+  );
+};
+
+const ANIMATION_PRESETS: { id: ElementAnimation['preset']; label: string }[] = [
+  { id: 'none', label: 'None' },
+  { id: 'fade-in', label: 'Fade in' },
+  { id: 'slide-in-left', label: 'Slide in from left' },
+  { id: 'slide-in-right', label: 'Slide in from right' },
+  { id: 'slide-up', label: 'Slide up' },
+  { id: 'slide-down', label: 'Slide down' },
+  { id: 'zoom-in', label: 'Zoom in' },
+  { id: 'pulse', label: 'Pulse (loop)' },
+  { id: 'float', label: 'Float (loop)' },
+  { id: 'spin', label: 'Spin (loop)' },
+  { id: 'shake', label: 'Shake (loop)' }
+];
+
+const AnimationProperties: React.FC<{
+  label: string;
+  value?: ElementAnimation;
+  onChange: (animation: ElementAnimation | undefined) => void;
+}> = ({ label, value, onChange }) => {
+  const animation: ElementAnimation = value || {
+    preset: 'none',
+    durationMs: 600,
+    delayMs: 0,
+    loop: false,
+    easing: 'ease-out'
+  };
+  const update = (patch: Partial<ElementAnimation>) => {
+    const next = { ...animation, ...patch };
+    onChange(next.preset === 'none' ? undefined : next);
+  };
+  return (
+    <div className="space-y-1.5 rounded-md border border-border bg-background/40 p-2">
+      <span className="field-label">{label}</span>
+      <Field label="Preset">
+        <Select value={animation.preset} onValueChange={preset => update({ preset: preset as ElementAnimation['preset'] })}>
+          <SelectTrigger className="h-7 text-2xs" aria-label={`${label} preset`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {ANIMATION_PRESETS.map(preset => (
+              <SelectItem key={preset.id} value={preset.id}>
+                {preset.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
+      {animation.preset !== 'none' && (
+        <>
+          <div className="grid grid-cols-2 gap-1.5">
+            <Field label="Duration ms">
+              <Input
+                type="number"
+                min={50}
+                max={60000}
+                step={50}
+                value={animation.durationMs}
+                onChange={event =>
+                  update({ durationMs: Math.max(50, Number(event.target.value) || 600) })
+                }
+                className="h-7 text-2xs"
+              />
+            </Field>
+            <Field label="Delay ms">
+              <Input
+                type="number"
+                min={0}
+                max={60000}
+                step={50}
+                value={animation.delayMs}
+                onChange={event => update({ delayMs: Math.max(0, Number(event.target.value) || 0) })}
+                className="h-7 text-2xs"
+              />
+            </Field>
+          </div>
+          <Field label="Easing">
+            <Select
+              value={animation.easing || 'ease-out'}
+              onValueChange={easing => update({ easing: easing as ElementAnimation['easing'] })}
+            >
+              <SelectTrigger className="h-7 text-2xs" aria-label={`${label} easing`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ease-out">Ease out</SelectItem>
+                <SelectItem value="ease-in-out">Ease in-out</SelectItem>
+                <SelectItem value="linear">Linear</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          <div className="flex items-center justify-between">
+            <Label className="text-2xs">Loop</Label>
+            <Switch
+              checked={animation.loop}
+              onCheckedChange={loop => update({ loop })}
+              aria-label={`${label} loop`}
+            />
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
 const TextProperties: React.FC<{ element: TextElement; onChange: (patch: Partial<TextElement>) => void }> = ({
   element,
   onChange
@@ -1329,27 +1708,126 @@ const TextProperties: React.FC<{ element: TextElement; onChange: (patch: Partial
 const ShapeProperties: React.FC<{ element: ShapeElement; onChange: (patch: Partial<ShapeElement>) => void }> = ({
   element,
   onChange
-}) => (
-  <>
-    <Field label="Kind">
-      <Select value={element.kind} onValueChange={value => onChange({ kind: value as ShapeElement['kind'] })}>
-        <SelectTrigger className="h-7 text-2xs" aria-label="Shape kind">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="rect">Rectangle</SelectItem>
-          <SelectItem value="circle">Circle</SelectItem>
-        </SelectContent>
-      </Select>
-    </Field>
-    <Field label="Fill">
-      <Input type="color" value={element.fill.startsWith('#') ? element.fill : '#101014'} onChange={event => onChange({ fill: event.target.value })} className="h-7 w-full p-1" />
-    </Field>
-    <Field label="Radius">
-      <Input type="number" value={element.radius} onChange={event => onChange({ radius: Number(event.target.value) })} className="h-7 text-2xs" />
-    </Field>
-  </>
-);
+}) => {
+  const fillType = element.fillType || 'solid';
+  return (
+    <>
+      <Field label="Kind">
+        <Select value={element.kind} onValueChange={value => onChange({ kind: value as ShapeElement['kind'] })}>
+          <SelectTrigger className="h-7 text-2xs" aria-label="Shape kind">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="rect">Rectangle</SelectItem>
+            <SelectItem value="circle">Circle</SelectItem>
+          </SelectContent>
+        </Select>
+      </Field>
+      <Field label="Fill type">
+        <Select
+          value={fillType}
+          onValueChange={value => onChange({ fillType: value as ShapeElement['fillType'] })}
+        >
+          <SelectTrigger className="h-7 text-2xs" aria-label="Shape fill type">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="solid">Solid colour</SelectItem>
+            <SelectItem value="linear">Linear gradient</SelectItem>
+            <SelectItem value="radial">Radial gradient</SelectItem>
+          </SelectContent>
+        </Select>
+      </Field>
+      {fillType === 'solid' ? (
+        <Field label="Fill">
+          <Input
+            type="color"
+            value={element.fill.startsWith('#') ? element.fill : '#101014'}
+            onChange={event => onChange({ fill: event.target.value })}
+            className="h-7 w-full p-1"
+          />
+        </Field>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-1.5">
+            <Field label="From">
+              <Input
+                type="color"
+                value={element.gradientFrom || '#6366f1'}
+                onChange={event => onChange({ gradientFrom: event.target.value })}
+                className="h-7 w-full p-1"
+              />
+            </Field>
+            <Field label="To">
+              <Input
+                type="color"
+                value={element.gradientTo || '#111827'}
+                onChange={event => onChange({ gradientTo: event.target.value })}
+                className="h-7 w-full p-1"
+              />
+            </Field>
+          </div>
+          {fillType === 'linear' && (
+            <Field
+              label="Angle"
+              action={
+                <span className="tabular text-2xs text-muted-foreground">
+                  {Math.round(element.gradientAngle ?? 90)}°
+                </span>
+              }
+            >
+              <Slider
+                value={[element.gradientAngle ?? 90]}
+                min={0}
+                max={360}
+                step={1}
+                onValueChange={([value]) => onChange({ gradientAngle: value })}
+                aria-label="Gradient angle"
+              />
+            </Field>
+          )}
+        </>
+      )}
+      <Field label="Radius">
+        <Input type="number" value={element.radius} onChange={event => onChange({ radius: Number(event.target.value) })} className="h-7 text-2xs" />
+      </Field>
+      <Field
+        label="Fill opacity"
+        action={
+          <span className="tabular text-2xs text-muted-foreground">
+            {Math.round((element.fillOpacity ?? 1) * 100)}%
+          </span>
+        }
+      >
+        <Slider
+          value={[(element.fillOpacity ?? 1) * 100]}
+          min={0}
+          max={100}
+          step={1}
+          onValueChange={([value]) => onChange({ fillOpacity: value / 100 })}
+          aria-label="Shape fill opacity"
+        />
+      </Field>
+      <Field
+        label="Blur"
+        action={
+          <span className="tabular text-2xs text-muted-foreground">
+            {Math.round(element.blur ?? 0)}px
+          </span>
+        }
+      >
+        <Slider
+          value={[Math.min(80, Math.max(0, element.blur ?? 0))]}
+          min={0}
+          max={80}
+          step={1}
+          onValueChange={([value]) => onChange({ blur: value })}
+          aria-label="Shape blur"
+        />
+      </Field>
+    </>
+  );
+};
 
 const ImageProperties: React.FC<{
   element: ImageElement;
@@ -1392,6 +1870,23 @@ const ImageProperties: React.FC<{
           <SelectItem value="contain">Contain</SelectItem>
         </SelectContent>
       </Select>
+    </Field>
+    <Field
+      label="Blur"
+      action={
+        <span className="tabular text-2xs text-muted-foreground">
+          {Math.round(element.blur ?? 0)}px
+        </span>
+      }
+    >
+      <Slider
+        value={[Math.min(40, Math.max(0, element.blur ?? 0))]}
+        min={0}
+        max={40}
+        step={1}
+        onValueChange={([value]) => onChange({ blur: value })}
+        aria-label="Image blur"
+      />
     </Field>
   </>
   );

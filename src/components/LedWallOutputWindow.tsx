@@ -4,8 +4,10 @@ import { Slide, Theme, EmergencyState, TickerTarget } from '../types/presentatio
 import { BroadcastService, BroadcastPayload } from '../services/broadcast';
 import { StorageService } from '../services/storage';
 import { normaliseTickerTargets, tickerTargetsFromSettings } from '../services/tickerTargets';
-import { getFlexibleFontSize } from '../utils/fontSize';
 import { PresentationLiveView } from '../presentation/PresentationSlideView';
+import { resolveThemeForSlide } from '../services/themeScope';
+import { resolveEffectiveBackground } from '../services/slideBackground';
+import { SlideTextBands } from './SlideTextBands';
 
 function isVideoUrl(url?: string | null, bgType?: Slide['backgroundType']): boolean {
   if (!url) return false;
@@ -36,6 +38,23 @@ function safePlayVideo(vid: HTMLVideoElement | null) {
   }
 }
 
+function formatCountdownDisplay(secs: number): string {
+  const total = Math.abs(secs);
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  if (days > 0) {
+    return `${days}d ${hours.toString().padStart(2, '0')}:${minutes
+      .toString()
+      .padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+  }
+  if (hours > 0) {
+    return `${hours}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+  }
+  return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+}
+
 export const LedWallOutputWindow: React.FC = () => {
   const [liveSlide, setLiveSlide] = useState<Slide | null>(() => {
     try {
@@ -64,6 +83,15 @@ export const LedWallOutputWindow: React.FC = () => {
       return null;
     }
   });
+  const [globalVideoBgType, setGlobalVideoBgType] = useState<'image' | 'video' | null>(() => {
+    try {
+      const stored = localStorage.getItem('live_psalms_global_video_bg_type_v1');
+      if (stored === 'image' || stored === 'video') return stored;
+      return localStorage.getItem('live_psalms_global_video_bg_v1') ? 'video' : null;
+    } catch (e) {
+      return null;
+    }
+  });
   const [itemVideoBgUrl, setItemVideoBgUrl] = useState<string | null>(() => {
     try {
       return localStorage.getItem('live_psalms_item_video_bg_v1') || null;
@@ -71,20 +99,62 @@ export const LedWallOutputWindow: React.FC = () => {
       return null;
     }
   });
-  const [theme, setTheme] = useState<Theme>({
-    id: 'default',
-    name: 'Modern Worship',
-    fontFamily: 'Inter',
-    fontSize: 120,
-    fontWeight: '900',
-    textColor: '#ffffff',
-    align: 'center',
-    scrimOpacity: 0.3,
-    blurAmount: 0,
-    shadowColor: 'rgba(0,0,0,0.9)',
-    lowerThirdStyle: false,
-    accentColor: '#6366f1',
-    backgroundUrl: 'https://images.unsplash.com/photo-1519681393784-d120267933ba?auto=format&fit=crop&w=1920&q=80'
+  const [itemVideoBgType, setItemVideoBgType] = useState<'image' | 'video' | null>(() => {
+    try {
+      const stored = localStorage.getItem('live_psalms_item_video_bg_type_v1');
+      if (stored === 'image' || stored === 'video') return stored;
+      return localStorage.getItem('live_psalms_item_video_bg_v1') ? 'video' : null;
+    } catch (e) {
+      return null;
+    }
+  });
+  const [theme, setTheme] = useState<Theme>(() => {
+    try {
+      const saved = StorageService.getSavedData();
+      let savedSlide: Slide | null = null;
+      try {
+        const raw = localStorage.getItem('live_psalms_live_slide_v1');
+        savedSlide = raw ? JSON.parse(raw) : null;
+      } catch {}
+      return resolveThemeForSlide(
+        saved.themes,
+        {
+          activeThemeId: saved.activeThemeId,
+          themeSlideOverrides: saved.themeSlideOverrides
+        },
+        savedSlide
+      );
+    } catch {}
+    return {
+      id: 'default',
+      name: 'Modern Worship',
+      fontFamily: 'Inter',
+      fontSize: 120,
+      fontWeight: '900',
+      textColor: '#ffffff',
+      align: 'center',
+      scrimOpacity: 0.3,
+      blurAmount: 0,
+      shadowColor: 'rgba(0,0,0,0.9)',
+      lowerThirdStyle: false,
+      accentColor: '#6366f1',
+      backgroundUrl: 'https://images.unsplash.com/photo-1519681393784-d120267933ba?auto=format&fit=crop&w=1920&q=80'
+    };
+  });
+  const [countdownState, setCountdownState] = useState<{
+    remaining: number;
+    running: boolean;
+    isFullSlide: boolean;
+    targetScreen: 'audience' | 'stage' | 'both';
+    title: string;
+    overtimeTitle: string;
+  }>({
+    remaining: 0,
+    running: false,
+    isFullSlide: false,
+    targetScreen: 'both',
+    title: 'SERVICE STARTING IN',
+    overtimeTitle: 'SERVICE IN PROGRESS'
   });
   const [lowerThirdAnnouncement, setLowerThirdAnnouncement] = useState<{
     title?: string;
@@ -178,12 +248,26 @@ export const LedWallOutputWindow: React.FC = () => {
       }
       if (payload.type === 'GLOBAL_VIDEO_BG_CHANGE') {
         setGlobalVideoBgUrl(payload.globalVideoBgUrl ?? null);
+        setGlobalVideoBgType(payload.globalVideoBgType ?? null);
       }
       if (payload.type === 'ITEM_VIDEO_BG_CHANGE') {
         setItemVideoBgUrl(payload.itemVideoBgUrl ?? null);
+        setItemVideoBgType(payload.itemVideoBgType ?? null);
       }
       if (payload.type === 'THEME_CHANGE' && payload.theme) {
         setTheme(payload.theme);
+      }
+      if (payload.type === 'COUNTDOWN_UPDATE') {
+        setCountdownState(prev => ({
+          remaining: payload.countdownRemaining !== undefined ? payload.countdownRemaining : prev.remaining,
+          running: payload.countdownRunning !== undefined ? payload.countdownRunning : prev.running,
+          isFullSlide:
+            payload.isFullSlideCountdown !== undefined ? payload.isFullSlideCountdown : prev.isFullSlide,
+          targetScreen: payload.countdownTargetScreen || prev.targetScreen,
+          title: payload.countdownTitle !== undefined ? payload.countdownTitle : prev.title,
+          overtimeTitle:
+            payload.countdownOvertimeTitle !== undefined ? payload.countdownOvertimeTitle : prev.overtimeTitle
+        }));
       }
       if (payload.type === 'LOWER_THIRD_TRIGGER') {
         setLowerThirdAnnouncement(payload.lowerThirdText || null);
@@ -204,6 +288,10 @@ export const LedWallOutputWindow: React.FC = () => {
         }
       } else if (e.key === 'live_psalms_app_settings_v1') {
         setTickerTargets(tickerTargetsFromSettings(StorageService.getSettings()));
+      } else if (e.key === 'live_psalms_global_video_bg_type_v1') {
+        setGlobalVideoBgType(e.newValue === 'image' || e.newValue === 'video' ? e.newValue : null);
+      } else if (e.key === 'live_psalms_item_video_bg_type_v1') {
+        setItemVideoBgType(e.newValue === 'image' || e.newValue === 'video' ? e.newValue : null);
       }
     };
     window.addEventListener('storage', handleStorage);
@@ -214,16 +302,26 @@ export const LedWallOutputWindow: React.FC = () => {
     };
   }, []);
 
-  const slideBgUrl = liveSlide?.backgroundUrl ?? null;
-  const isSlideVideoBg = isVideoUrl(slideBgUrl, liveSlide?.backgroundType);
-  const isPureMediaSlide = !!(liveSlide && slideBgUrl && !liveSlide.content?.trim());
-  const isPureVideoSlide = !!(isPureMediaSlide && isSlideVideoBg);
-  const isPureImageSlide = !!(isPureMediaSlide && !isSlideVideoBg);
-  const activeMotionLoopUrl = isPureMediaSlide
-    ? (isSlideVideoBg ? slideBgUrl : null)
-    : (isSlideVideoBg ? slideBgUrl : (itemVideoBgUrl || globalVideoBgUrl || null));
-  const bgUrl = isPureMediaSlide ? slideBgUrl : (activeMotionLoopUrl || slideBgUrl || theme.backgroundUrl);
-  const isVideoBg = isPureMediaSlide ? isSlideVideoBg : (!!activeMotionLoopUrl || isVideoUrl(bgUrl));
+  const resolvedBackground = resolveEffectiveBackground({
+    slide: liveSlide,
+    theme,
+    item: itemVideoBgUrl ? { url: itemVideoBgUrl, type: itemVideoBgType } : null,
+    global: globalVideoBgUrl ? { url: globalVideoBgUrl, type: globalVideoBgType } : null
+  });
+  const bgUrl = resolvedBackground?.url ?? null;
+  const isVideoBg = resolvedBackground?.isVideo ?? false;
+  const isPureMediaSlide = resolvedBackground?.isPureMedia ?? false;
+  const isPureVideoSlide = isPureMediaSlide && isVideoBg;
+  const isPureImageSlide = isPureMediaSlide && !isVideoBg;
+  const backgroundBlur = Math.min(40, Math.max(0, theme.blurAmount ?? 0));
+  const backgroundBlurStyle = backgroundBlur > 0
+    ? { filter: `blur(${backgroundBlur}px)`, transform: 'scale(1.04)' }
+    : undefined;
+  const showFullSlideCountdown =
+    !emergency.isClear &&
+    countdownState.isFullSlide &&
+    (countdownState.running || countdownState.remaining !== 0) &&
+    (countdownState.targetScreen === 'both' || countdownState.targetScreen === 'audience');
   const showTicker = Boolean(lowerThirdAnnouncement) && tickerTargets.includes('led');
 
   return (
@@ -277,16 +375,18 @@ export const LedWallOutputWindow: React.FC = () => {
                   e.currentTarget.muted = true;
                   e.currentTarget.play().catch(() => {});
                 }}
+                style={backgroundBlurStyle}
                 className="absolute inset-0 w-full h-full object-cover"
               />
             ) : (
               <img
                 src={bgUrl}
                 alt="LED Wall Background"
+                style={backgroundBlurStyle}
                 className={`absolute inset-0 w-full h-full ${
                   isPureImageSlide
                     ? 'object-contain bg-black opacity-100 z-20'
-                    : 'object-cover opacity-80 filter contrast-125 saturate-125'
+                    : 'object-cover'
                 }`}
               />
             )
@@ -296,52 +396,55 @@ export const LedWallOutputWindow: React.FC = () => {
           {!fullscreenVideoUrl && !isPureMediaSlide && (
             <div
               className="absolute inset-0 z-10"
-              style={{ backgroundColor: `rgba(0,0,0,${theme.scrimOpacity * 0.7})` }}
+              style={{ backgroundColor: `rgba(0,0,0,${theme.scrimOpacity * 0.3})` }}
             />
           )}
 
           {/* PRESENTATION EDITOR SLIDE */}
-          {!emergency.isClear && liveSlide?.presentation && (
+          {!emergency.isClear && !showFullSlideCountdown && liveSlide?.presentation && (
             <div className="absolute inset-0 z-20">
               <PresentationLiveView payload={liveSlide.presentation} className="absolute inset-0" />
             </div>
           )}
 
-          {/* LED WALL TEXT DISPLAY */}
-          {!emergency.isClear && liveSlide && liveSlide.content && !liveSlide.presentation && (
-            <div
-              className={`relative z-20 w-full h-full p-12 flex flex-col items-center text-center animate-slide-fade ${
-                theme.mainVerticalAlign === 'top'
-                  ? 'justify-start'
-                  : theme.mainVerticalAlign === 'bottom'
-                  ? 'justify-end'
-                  : 'justify-center'
-              }`}
-            >
-              <div className="w-full max-w-6xl">
-                {liveSlide.title && liveSlide.content && (
-                  <div className="text-sm font-black uppercase text-amber-400 tracking-[0.3em] mb-4 bg-black/60 px-6 py-2 rounded-full inline-block border border-amber-500/50 shadow-2xl">
-                    {liveSlide.title}
-                  </div>
-                )}
+          {/* LED WALL TEXT — the same top/main/bottom bands as Program/Audience,
+              including placement, visibility, text colour and Bible formatting. */}
+          {!emergency.isClear && !showFullSlideCountdown && liveSlide && !liveSlide.presentation && (
+            <div className="pointer-events-none absolute inset-0 z-20">
+              <SlideTextBands slide={liveSlide} theme={theme} emptyLabel="" />
+            </div>
+          )}
 
-                <div
-                  className="font-black text-white leading-tight drop-shadow-[0_6px_20px_rgba(0,0,0,0.95)] whitespace-pre-line tracking-wide uppercase"
-                  style={{
-                    fontFamily: theme.fontFamily,
-                    fontSize: getFlexibleFontSize(liveSlide.content, 64).fontSize,
-                    lineHeight: getFlexibleFontSize(liveSlide.content, 64).lineHeight,
-                    textAlign: theme.align
-                  }}
-                >
-                  {liveSlide.content}
-                </div>
-
-                {liveSlide.subtitle && (
-                  <div className="text-base font-extrabold text-amber-300 mt-6 tracking-widest uppercase">
-                    {liveSlide.subtitle}
-                  </div>
-                )}
+          {/* FULL-SLIDE COUNTDOWN */}
+          {showFullSlideCountdown && (
+            <div className="absolute inset-0 z-40 flex flex-col items-center justify-center text-center px-[6vw] animate-slide-fade">
+              <div
+                className="font-black uppercase tracking-[0.28em] text-white/70 bg-white/10 px-[3vw] py-[1vh] rounded-full border border-white/15 mb-[3vh] max-w-[88vw] truncate"
+                style={{ fontSize: 'clamp(0.8rem, 1.9vw, 2.1rem)' }}
+              >
+                {countdownState.remaining < 0
+                  ? countdownState.overtimeTitle || 'IN PROGRESS'
+                  : countdownState.title || 'SERVICE STARTING IN'}
+              </div>
+              <div
+                className={`font-mono font-black tracking-wider drop-shadow-[0_8px_30px_rgba(0,0,0,0.95)] tabular-nums ${
+                  countdownState.remaining < 0
+                    ? 'text-rose-400'
+                    : countdownState.remaining <= 60
+                    ? 'text-amber-300'
+                    : 'text-white'
+                }`}
+                style={{
+                  fontSize:
+                    Math.abs(countdownState.remaining) >= 86400
+                      ? 'clamp(2.5rem, 10vw, 11rem)'
+                      : Math.abs(countdownState.remaining) >= 3600
+                      ? 'clamp(3rem, 12.5vw, 14rem)'
+                      : 'clamp(4rem, 16vw, 18rem)',
+                  lineHeight: 1
+                }}
+              >
+                {formatCountdownDisplay(countdownState.remaining)}
               </div>
             </div>
           )}

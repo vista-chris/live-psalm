@@ -8,7 +8,18 @@ export function useAutoFitFontSize(
   containerRef: RefObject<HTMLElement | null>,
   textRef: RefObject<HTMLElement | null>,
   deps: unknown[],
-  options: { minPx?: number; maxPx?: number; startVw?: number; startPx?: number } = {}
+  options: {
+    minPx?: number;
+    maxPx?: number;
+    startVw?: number;
+    startPx?: number;
+    /**
+     * Override the height available to the text. Grouped slide bands shrink
+     * to their content, so their own clientHeight would otherwise be based on
+     * the previous fitted size and block later increases.
+     */
+    getAvailableHeight?: (container: HTMLElement) => number;
+  } = {}
 ): number | null {
   const { minPx = 16, maxPx = 160, startVw = 6.5 } = options;
   const explicitStart = options.startPx;
@@ -21,7 +32,9 @@ export function useAutoFitFontSize(
 
     const fit = () => {
       const availW = container.clientWidth;
-      const availH = container.clientHeight;
+      const availH = options.getAvailableHeight
+        ? options.getAvailableHeight(container)
+        : container.clientHeight;
       if (availW <= 0 || availH <= 0) return;
 
       const startPx =

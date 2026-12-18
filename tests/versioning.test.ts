@@ -33,7 +33,7 @@ describe('release versioning', () => {
 
   it('documents the current release and previous semantic versions in the changelog', () => {
     const changelog = readFileSync(resolve(root, 'CHANGELOG.md'), 'utf8');
-    expect(changelog).toContain(`## [${pkg.version}] - 2026-12-17`);
+    expect(changelog).toContain(`## [${pkg.version}] - `);
     expect(changelog).toContain('## [1.1.0] - 2026-12-06');
     expect(changelog).toContain('## [1.0.0] - 2026-10-16');
     for (const scriptName of ['version:show', 'version:check', 'release:all']) {

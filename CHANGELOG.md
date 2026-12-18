@@ -5,6 +5,33 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.4.0] - 2026-12-18
+
+### Added
+
+- Slide settings → Background blur (0–40px) for theme backgrounds on Program,
+  Audience, LED wall, scene renderer and selector previews.
+- LED wall slide-settings parity: shared top/main/bottom renderer, Bible/song
+  custom backgrounds, zone visibility/placement, 30%-of-opacity scrim,
+  clean reference/version text and full-slide countdown.
+- Scene editor source cropping (left/right/top/bottom), image blur and shape
+  blur, plus solid/linear/radial gradient fills and fill opacity for shapes.
+- Scene element grouping (Shift/Ctrl-click layers, Group/Ungroup, grouped
+  movement and naming) and element/group animations: fade, slide, zoom, pulse,
+  float, spin and shake with duration, delay, easing and loop controls.
+- Double-click static text directly on the scene stage to edit it.
+
+### Fixed
+
+- Grouped (“Close to main”) slide bands now re-fit immediately when the font
+  size is changed again; the fit no longer depends on the previous text height.
+- Confidence-monitor audio is now applied at app launch and remains active
+  across modal open/close instead of relying on Settings or Streaming modals.
+
+### Changed
+
+- Restored the earlier pre-shadcn stage-confidence display design.
+
 ## [1.3.0] - 2026-12-17
 
 ### Added
@@ -113,7 +140,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.3.0]: https://github.com/vista-chris/live-psalm/compare/v1.2.3...v1.3.0
+[1.4.0]: https://github.com/vista-chris/live-psalm/compare/v1.3.0...v1.4.0
+[1.3.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.3.0
 [1.2.3]: https://github.com/vista-chris/live-psalm/releases/tag/v1.2.3
 [1.2.2]: https://github.com/vista-chris/live-psalm/releases/tag/v1.2.2
 [1.2.1]: https://github.com/vista-chris/live-psalm/releases/tag/v1.2.1

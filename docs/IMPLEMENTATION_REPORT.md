@@ -608,7 +608,8 @@ The theme/background corrections in 3.20 are released as the **1.2.1** patch;
 **1.2.2** restores effective backgrounds on the slide-selector cards too, and
 **1.2.3** rebinds vault-backed background URLs in per-theme overrides after a
 restart so custom backgrounds are not lost. **1.3.0** adds the selectable
-close-to-main/band-at-edges placement in 3.21.
+close-to-main/band-at-edges placement in 3.21. **1.4.0** adds the display
+polish and scene editor effects in 3.22.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -662,6 +663,32 @@ amber bars represent the top/bottom bands and the three pale bars represent
 main text. `SlideTextBands` now applies the selected placement on Preview,
 Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
 
+### 3.22 Display polish and scene effects
+
+- Slide settings → Background now exposes **Background blur** (`Theme.blurAmount`,
+  0–40px), applied to Program, Audience, LED wall, scene renderer and selector
+  cards. Grouped-band auto-fit now uses a stable 68% height budget instead of
+  measuring its own previous text height, so later font-size increases apply
+  immediately without switching placement.
+- LED wall now uses the same `SlideTextBands` renderer and effective-background
+  resolver as Program/Audience: Bible/song theme backgrounds, image/video
+  kinds, top/bottom placement and zone visibility all match slide settings.
+  Its scrim is 30% of the configured opacity; the old reference pill and
+  duplicated book name are gone. Full-slide countdown updates are received
+  and rendered on the LED wall for audience/both targets.
+- Confidence-monitor audio now has an app-level lifecycle: applied on launch
+  and on settings changes through `saveMonitorSettings` events, independent of
+  Settings/Streaming modal lifetimes.
+- Restored the pre-shadcn dark stage-confidence display design.
+- Scene editor: source cropping (left/right/top/bottom percentages) for
+  image, video, capture, camera and browser elements; image blur; shape
+  linear/radial gradients, fill opacity and blur; double-click static-text
+  editing directly on the stage.
+- Scene editor: Shift/Ctrl-click layers, Group/Ungroup, grouped drag movement,
+  group naming, and element/group animation presets (fade, slide, zoom,
+  pulse, float, spin, shake) with duration, delay, easing and loop controls.
+  Tests: `scene-effects.test.ts` (4).
+
 ---
 
 ## 4. Tests and results
@@ -672,7 +699,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (35 files) | `npx vitest run` | **292 passed** (includes band-placement, theme-scope, background-resolution/rehydration and saved-data migration cases) |
+| Unit (36 files) | `npx vitest run` | **296 passed** (includes band-placement, scene-effects, theme-scope, background-resolution/rehydration and saved-data migration cases) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |

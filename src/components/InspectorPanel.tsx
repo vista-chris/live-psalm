@@ -607,6 +607,25 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     aria-label="Background overlay opacity"
                   />
                 </Field>
+
+                <Field
+                  label="Background blur"
+                  action={
+                    <span className="tabular text-2xs text-muted-foreground">
+                      {Math.round(theme.blurAmount ?? 0)}px
+                    </span>
+                  }
+                  hint="Softens the image or video background behind the text."
+                >
+                  <Slider
+                    value={[Math.min(40, Math.max(0, theme.blurAmount ?? 0))]}
+                    min={0}
+                    max={40}
+                    step={1}
+                    onValueChange={([value]) => onUpdateTheme({ blurAmount: value })}
+                    aria-label="Background blur"
+                  />
+                </Field>
               </FieldGroup>
 
               {(globalVideoBgUrl || activeItem?.videoBackgroundUrl) && (
