@@ -64,6 +64,7 @@ import { MediaPlayerBar } from './components/MediaPlayerBar';
 import { AudienceOutputWindow } from './components/AudienceOutputWindow';
 import { ProgramFeedView } from './components/ProgramFeedView';
 import { ProgramFeedPublisher } from './services/programFeed';
+import { BROADCAST_RESOLUTION_EVENT, getBroadcastResolution } from './services/broadcastOutput';
 import { StageDisplayWindow } from './components/StageDisplayWindow';
 import { LedWallOutputWindow } from './components/LedWallOutputWindow';
 import { ObsOutputWindow } from './components/ObsOutputWindow';
@@ -110,9 +111,16 @@ export const App: React.FC = () => {
     const publisher = new ProgramFeedPublisher();
     publisher.start({
       getCanvas: () => document.querySelector<HTMLCanvasElement>('canvas[data-scene-role="broadcast"]'),
-      fps: 30
+      fps: getBroadcastResolution().fps
     });
-    return () => publisher.stop();
+    const syncQuality = () => publisher.setFps(getBroadcastResolution().fps);
+    window.addEventListener(BROADCAST_RESOLUTION_EVENT, syncQuality);
+    window.addEventListener('storage', syncQuality);
+    return () => {
+      window.removeEventListener(BROADCAST_RESOLUTION_EVENT, syncQuality);
+      window.removeEventListener('storage', syncQuality);
+      publisher.stop();
+    };
   }, []);
 
   const savedData = StorageService.getSavedData();

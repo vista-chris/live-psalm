@@ -6,17 +6,18 @@
  * and hands them to the main process, which fans them out.  With no consumer it
  * does nothing at all, so the feature costs nothing when unused.
  *
- * Frames follow the program canvas up to MAX_FRAME_WIDTH (1920): an output that
- * is itself 1080p gets the composite 1:1, and a 4K program is scaled down.  The
- * publisher skips a frame rather than queueing when encoding falls behind, so it
- * self-throttles instead of adding latency.
+ * Frames follow the high-resolution program canvas up to MAX_FRAME_WIDTH
+ * (2560) at 95% JPEG quality and up to 60 fps. The publisher skips a frame
+ * rather than queueing when encoding falls behind, so it self-throttles
+ * instead of adding latency.
  */
 
 import { getElectronIpc } from './electronBridge';
 
-const MAX_FRAME_WIDTH = 1920;
-const MAX_FEED_FPS = 30;
-const JPEG_QUALITY = 0.75;
+/** Local IPC and MJPEG feed quality: high-quality JPEG so text stays crisp. */
+export const MAX_FRAME_WIDTH = 2560;
+export const MAX_FEED_FPS = 60;
+export const JPEG_QUALITY = 0.95;
 
 export interface ProgramFeedOptions {
   /** Returns the canvas holding the composited program picture. */
@@ -67,6 +68,18 @@ export class ProgramFeedPublisher {
     this.options?.onDemandChange?.(active);
     if (active) this.beginPublishing();
     else this.stopPublishing();
+  }
+
+  /** Follow the selected broadcast quality when its 30/60 fps setting changes. */
+  setFps(fps: number) {
+    if (!this.options) return;
+    const next = Math.max(1, Math.min(MAX_FEED_FPS, Math.round(fps) || MAX_FEED_FPS));
+    if (next === this.options.fps) return;
+    this.options = { ...this.options, fps: next };
+    if (this.active) {
+      this.stopPublishing();
+      this.beginPublishing();
+    }
   }
 
   private beginPublishing() {

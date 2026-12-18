@@ -36,6 +36,8 @@ interface SceneCanvasProps {
   /** Cap the canvas backing store to the broadcast output (e.g. 1280x720). */
   outputWidth?: number;
   outputHeight?: number;
+  /** Minimum paint rate (the broadcast canvas follows the stream's 30/60 fps). */
+  targetFps?: number;
 }
 
 interface WebviewImage {
@@ -70,7 +72,8 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
   globalVideoBgUrl,
   globalVideoBgType,
   outputWidth,
-  outputHeight
+  outputHeight,
+  targetFps
 }) => {
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const videosRef = React.useRef<Record<string, HTMLVideoElement>>({});
@@ -541,7 +544,8 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     itemVideoBgUrl,
     itemVideoBgType,
     globalVideoBgUrl,
-    globalVideoBgType
+    globalVideoBgType,
+    targetFps
   });
   const dirtyRef = React.useRef(true);
   const animationSignatureRef = React.useRef('');
@@ -555,7 +559,8 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     itemVideoBgUrl,
     itemVideoBgType,
     globalVideoBgUrl,
-    globalVideoBgType
+    globalVideoBgType,
+    targetFps
   };
   dirtyRef.current = true;
 
@@ -570,7 +575,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
       const current = renderPropsRef.current;
       const requestedFps = current.scene.elements.reduce(
         (max, element) => (element.type === 'browser' ? Math.max(max, element.frameRate || 30) : max),
-        30
+        Math.max(30, Math.min(60, current.targetFps || 30))
       );
       // Paint immediately when content changes; otherwise pace at the highest
       // browser frame rate (30–60) so a 60fps browser source is not halved.

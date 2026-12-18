@@ -5,6 +5,18 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.2] - 2026-12-18
+
+### Fixed
+
+- Mirrored Audience output now stays sharp on 1080p/4K displays even when the
+  stream encoder is set to 720p or 480p: the shared program canvas renders at
+  least 1920×1080 while mirroring is active.
+- Program feed JPEG quality raised from 75% to 95%, maximum frame width from
+  1920 to 2560, and frame-rate cap from 30 to 60 fps.
+- Broadcast canvas pacing follows the selected 30/60 fps stream quality and
+  the program feed publisher updates its frame rate when stream quality changes.
+
 ## [1.5.1] - 2026-12-18
 
 ### Fixed
@@ -176,7 +188,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.1]: https://github.com/vista-chris/live-psalm/compare/v1.5.0...v1.5.1
+[1.5.2]: https://github.com/vista-chris/live-psalm/compare/v1.5.1...v1.5.2
+[1.5.1]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.1
 [1.5.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.0
 [1.4.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.4.0
 [1.3.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.3.0
