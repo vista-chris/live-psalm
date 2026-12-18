@@ -633,6 +633,12 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
       if (evt?.detail?.id) {
         setSelectedTranslation(evt.detail.id);
       }
+      if (evt?.detail?.deletedId) {
+        const deletedId = evt.detail.deletedId;
+        setPrimaryTranslation(prev => (prev === deletedId ? 'bible-eng-nkjv' : prev));
+        setSelectedTranslation(prev => (prev === deletedId ? 'bible-eng-nkjv' : prev));
+        setParallelTranslation(prev => (prev === deletedId ? null : prev));
+      }
     };
 
     handleBiblesUpdated();
@@ -648,6 +654,16 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
       window.removeEventListener('custom-bibles-updated', handleBiblesUpdated);
     };
   }, [settings.apiBibleEnabled, activeTab]);
+
+  // If the selected parallel Bible is removed, leave dual-version mode safely.
+  useEffect(() => {
+    if (!parallelBibleEnabled || parallelTranslation) return;
+    setParallelBibleEnabled(false);
+    const current = StorageService.getSettings();
+    if (current.parallelBibleEnabled) {
+      StorageService.saveSettings({ ...current, parallelBibleEnabled: false });
+    }
+  }, [parallelBibleEnabled, parallelTranslation]);
 
   const handleFetchChapterPreview = async () => {
     setIsPassageLoading(true);

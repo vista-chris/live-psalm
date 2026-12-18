@@ -271,26 +271,37 @@ export const App: React.FC = () => {
     const handleSettingsUpdate = (e: Event) => {
       const detail = (e as CustomEvent)?.detail;
       if (detail) {
-        setTransition(prev => ({
-          type: detail.defaultTransition || prev.type,
-          durationMs: detail.transitionDurationMs ?? prev.durationMs
-        }));
+        setTransition(prev => {
+          const type = detail.defaultTransition || prev.type;
+          const durationMs = detail.transitionDurationMs ?? prev.durationMs;
+          return type === prev.type && durationMs === prev.durationMs
+            ? prev
+            : { type, durationMs };
+        });
         setAudienceViewMode(detail.audienceViewMode || 'near');
         if (detail.defaultProjectorLayout) {
-          setThemes(prev =>
-            prev.map(t =>
-              t.id === activeThemeIdRef.current
-                ? {
-                    ...t,
-                    projectorLayout: detail.defaultProjectorLayout,
-                    lowerThirdStyle: detail.defaultProjectorLayout === 'lower_third'
-                  }
-                : t
-            )
-          );
+          setThemes(prev => {
+            let changed = false;
+            const next = prev.map(t => {
+              if (t.id !== activeThemeIdRef.current) return t;
+              const lowerThirdStyle = detail.defaultProjectorLayout === 'lower_third';
+              if (t.projectorLayout === detail.defaultProjectorLayout && t.lowerThirdStyle === lowerThirdStyle) {
+                return t;
+              }
+              changed = true;
+              return { ...t, projectorLayout: detail.defaultProjectorLayout, lowerThirdStyle };
+            });
+            return changed ? next : prev;
+          });
         }
         applyUiTheme(detail.uiTheme || 'system');
-        setTickerTargets(normaliseTickerTargets(detail.tickerTargets));
+        const nextTickerTargets = normaliseTickerTargets(detail.tickerTargets);
+        setTickerTargets(prev =>
+          prev.length === nextTickerTargets.length &&
+          prev.every((target, index) => target === nextTickerTargets[index])
+            ? prev
+            : nextTickerTargets
+        );
       }
     };
     const mediaQuery = window.matchMedia?.('(prefers-color-scheme: light)');
@@ -374,13 +385,18 @@ export const App: React.FC = () => {
       const profile = evt?.detail || StorageService.getChurchProfile();
       setChurchProfile(profile);
       const logoName = StorageService.getLogoDisplayName(profile);
-      setMedia(prev =>
-        prev.map(m =>
-          m.id === 'media-logo-main' || m.type === 'logo'
-            ? { ...m, name: logoName, url: profile.logoUrl || m.url }
-            : m
-        )
-      );
+      setMedia(prev => {
+        let changed = false;
+        const next = prev.map(m => {
+          if (m.id !== 'media-logo-main' && m.type !== 'logo') return m;
+          const name = logoName;
+          const url = profile.logoUrl || m.url;
+          if (m.name === name && m.url === url) return m;
+          changed = true;
+          return { ...m, name, url };
+        });
+        return changed ? next : prev;
+      });
     };
     window.addEventListener('church-profile-updated', handleProfileUpdated);
     return () => window.removeEventListener('church-profile-updated', handleProfileUpdated);
@@ -1220,6 +1236,19 @@ export const App: React.FC = () => {
       }
     } catch (e) {}
   }, [targetParallelVersionId]);
+
+  useEffect(() => {
+    const handleDeletedBible = (event: Event) => {
+      const deletedId = (event as CustomEvent)?.detail?.deletedId;
+      if (!deletedId) return;
+      setPrimaryBibleTranslation(prev => (prev === deletedId ? 'bible-eng-nkjv' : prev));
+      setActiveBibleTranslation(prev => (prev === deletedId ? 'bible-eng-nkjv' : prev));
+      setParallelBibleTranslation(prev => (prev === deletedId ? null : prev));
+      setTargetParallelVersionId(prev => (prev === deletedId ? null : prev));
+    };
+    window.addEventListener('custom-bibles-updated', handleDeletedBible);
+    return () => window.removeEventListener('custom-bibles-updated', handleDeletedBible);
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

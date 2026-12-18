@@ -5,6 +5,19 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.4] - 2026-12-18
+
+### Fixed
+
+- Bible passages add and translations work again after deleting imported
+  Bibles: self-heal the polluted custom-Bible list that shadowed preloaded
+  NKJV/SUV datasets with empty books.
+- Imported Bibles are now listed separately from preloaded translations, and
+  removing an imported Bible clears its cache and selected-translation state.
+- Saving any setting no longer fires a redundant church-profile update that
+  rebuilt the media array and restarted broadcast scene media. Theme-layout
+  state is also left unchanged when its values did not change.
+
 ## [1.5.3] - 2026-12-18
 
 ### Reverted
@@ -184,7 +197,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.3]: https://github.com/vista-chris/live-psalm/compare/v1.5.2...v1.5.3
+[1.5.4]: https://github.com/vista-chris/live-psalm/compare/v1.5.3...v1.5.4
+[1.5.3]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.3
 [1.5.1]: https://github.com/vista-chris/live-psalm/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.0
 [1.4.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.4.0

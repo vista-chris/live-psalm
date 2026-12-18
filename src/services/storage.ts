@@ -1144,8 +1144,9 @@ export class StorageService {
   public static async loadBibleById(translationId: string): Promise<CustomBibleTranslation | null> {
     const resolvedId = this.resolveTranslationId(translationId);
 
-    if (loadedBiblesCache[resolvedId]) {
-      return loadedBiblesCache[resolvedId];
+    const cached = loadedBiblesCache[resolvedId];
+    if (cached && cached.books && Object.keys(cached.books).length > 0) {
+      return cached;
     }
 
     // Check user-saved custom bibles in localStorage first
@@ -1200,12 +1201,63 @@ export class StorageService {
     try {
       const raw = localStorage.getItem(this.BIBLES_KEY);
       if (raw) {
-        return JSON.parse(raw);
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        const manifestIds = new Set(BIBLE_MANIFEST.map(m => m.id.toLowerCase()));
+        const cleaned = parsed.filter((bible): bible is CustomBibleTranslation =>
+          Boolean(
+            bible &&
+              typeof bible.id === 'string' &&
+              typeof bible.name === 'string' &&
+              typeof bible.abbreviation === 'string' &&
+              bible.books &&
+              typeof bible.books === 'object' &&
+              Object.keys(bible.books).length > 0 &&
+              !manifestIds.has(bible.id.toLowerCase())
+          )
+        );
+        // Older deletion code wrote every preloaded translation into the
+        // custom-bibles key with empty books. Those entries shadowed the
+        // manifest datasets and made passages/translations fail. Heal them.
+        if (cleaned.length !== parsed.length) {
+          localStorage.setItem(this.BIBLES_KEY, JSON.stringify(cleaned));
+        }
+        return cleaned;
       }
     } catch (e) {
       console.warn('Could not read user saved bibles:', e);
     }
     return [];
+  }
+
+  /** Only Bibles the operator actually imported (not the preloaded manifest). */
+  public static getImportedBibles(): CustomBibleTranslation[] {
+    return this.getUserSavedBibles();
+  }
+
+  /**
+   * Remove a user-imported Bible and clear every cache key that pointed at it.
+   * Built-in translations are not stored here and are never affected.
+   */
+  public static deleteImportedBible(id: string): boolean {
+    const existing = this.getUserSavedBibles();
+    const target = existing.find(bible => bible.id === id);
+    if (!target) return false;
+    const remaining = existing.filter(bible => bible.id !== id);
+    try {
+      localStorage.setItem(this.BIBLES_KEY, JSON.stringify(remaining));
+    } catch {
+      return false;
+    }
+    for (const key of Object.keys(loadedBiblesCache)) {
+      if (loadedBiblesCache[key]?.id === target.id) delete loadedBiblesCache[key];
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('custom-bibles-updated', { detail: { deletedId: id } })
+      );
+    }
+    return true;
   }
 
   public static getCustomBibles(): CustomBibleTranslation[] {
@@ -2089,6 +2141,10 @@ export class StorageService {
 
   public static saveChurchProfile(profile: ChurchProfile) {
     try {
+      // saveSettings() passes the whole settings object on every unrelated
+      // setting change. Only a real profile/logo change should notify the app;
+      // the listener rebuilds the media list, which restarts scene media.
+      if (JSON.stringify(this.getChurchProfile()) === JSON.stringify(profile)) return;
       localStorage.setItem(this.CHURCH_PROFILE_KEY, JSON.stringify(profile));
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('church-profile-updated', { detail: profile }));

@@ -90,7 +90,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
   const [settings, setSettings] = useState<AppSettings>(() => StorageService.getSettings());
-  const [customBibles, setCustomBibles] = useState<CustomBibleTranslation[]>(() => StorageService.getCustomBibles());
+  const [customBibles, setCustomBibles] = useState<CustomBibleTranslation[]>(() => StorageService.getImportedBibles());
   const [displays, setDisplays] = useState<any[]>([]);
   const [networkIps, setNetworkIps] = useState<string[]>([]);
   const [liveNetworkPort, setLiveNetworkPort] = useState<number | null>(null);
@@ -294,7 +294,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setSettings(StorageService.getSettings());
-    setCustomBibles(StorageService.getCustomBibles());
+    setCustomBibles(StorageService.getImportedBibles());
     setObsConnected(BroadcastService.isObsConnected());
     setObsEnabled(BroadcastService.isObsEnabled());
     setBackupNotice('');
@@ -417,7 +417,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         const customBible = ImporterService.parseXmlBible(content, name, 'XML');
         if (customBible) {
           StorageService.saveCustomBible(customBible);
-          setCustomBibles(StorageService.getCustomBibles());
+          setCustomBibles(StorageService.getImportedBibles());
           setBackupNotice(`Imported XML Bible: ${customBible.name}`);
         } else {
           alert('Could not parse XML Bible file. Ensure it is a valid Zefania/OpenSong XML dataset.');
@@ -432,11 +432,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleDeleteCustomBible = (id: string) => {
     try {
-      const remaining = StorageService.getCustomBibles().filter(b => b.id !== id);
-      localStorage.setItem('live_psalms_custom_bibles_v1', JSON.stringify(remaining));
-      setCustomBibles(remaining);
-      window.dispatchEvent(new CustomEvent('custom-bibles-updated'));
-    } catch (e) {}
+      StorageService.deleteImportedBible(id);
+      setCustomBibles(StorageService.getImportedBibles());
+    } catch (e) {
+      console.error('Could not delete imported Bible:', e);
+    }
   };
 
   const handleExportFullBackup = () => {
@@ -477,7 +477,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           }
         });
         setSettings(StorageService.getSettings());
-        setCustomBibles(StorageService.getCustomBibles());
+        setCustomBibles(StorageService.getImportedBibles());
         setBackupNotice('Backup restored. Reload the app to apply all restored playlists and songs.');
       } catch (err) {
         alert('Failed to read backup JSON file.');
