@@ -15,7 +15,7 @@
 import { flushSync } from 'react-dom';
 import type { TransitionSettings, TransitionType } from '../types/presentation';
 
-export type TransitionSurface = 'root' | 'program';
+export type TransitionSurface = 'root' | 'program' | 'audience';
 
 export const TRANSITION_TYPES: TransitionType[] = ['cut', 'fade', 'dissolve', 'wipe', 'slide', 'zoom'];
 export const MIN_TRANSITION_MS = 50;
@@ -69,9 +69,11 @@ export function supportsViewTransitions(): boolean {
 /**
  * Applies `update` inside a view transition using the current settings.
  *
- * `surface: 'root'` animates the whole document (audience/stage outputs);
+ * `surface: 'root'` animates the whole document (legacy/stage outputs);
  * `surface: 'program'` animates only the element named `lp-program` (operator
- * Program monitor) and leaves the rest of the UI static.
+ * Program monitor text content) and leaves the background and rest of the UI
+ * static; `surface: 'audience'` likewise scopes the audience transition to
+ * `lp-audience-slide` so the background canvas never flashes.
  */
 export async function runViewTransition(
   update: () => void,

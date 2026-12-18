@@ -1004,13 +1004,21 @@ function createOutputDisplayWindow({ existingWin, outputType, title, bgColor, ex
   const targetDisplay = resolveTargetDisplay(externalIndex, displayId);
 
   if (existingWin && !existingWin.isDestroyed()) {
-    positionOutputWindowOnDisplay(existingWin, targetDisplay);
+    // Opening an already-visible output (or toggling its content mode) must
+    // not bounce it out of fullscreen. Only reposition when it is genuinely
+    // on a different display or has not reached fullscreen yet.
+    const currentBounds = existingWin.getBounds();
+    const onTargetDisplay = screen.getDisplayMatching(currentBounds).id === targetDisplay.id;
+    if (!existingWin.isFullScreen() || !onTargetDisplay) {
+      positionOutputWindowOnDisplay(existingWin, targetDisplay);
+    }
     existingWin.focus();
-    // Switching between "render it yourself" and "mirror the program feed"
-    // needs a reload; the window is otherwise reused.
+    // Audience windows switch between their own render tree and the shared
+    // program feed in place (no page reload). LED still uses the feed URL.
+    const desiredFeed = outputType === 'audience' ? false : mirrorProgram;
     const showingFeed = existingWin.webContents.getURL().includes('feed=1');
-    if (showingFeed !== mirrorProgram) {
-      loadAppOutputUrl(existingWin, outputType, mirrorProgram ? { feed: '1' } : null);
+    if (showingFeed !== desiredFeed) {
+      loadAppOutputUrl(existingWin, outputType, desiredFeed ? { feed: '1' } : null);
     }
     return existingWin;
   }
@@ -1056,7 +1064,7 @@ function createOutputDisplayWindow({ existingWin, outputType, title, bgColor, ex
     }
   });
 
-  loadAppOutputUrl(win, outputType, mirrorProgram ? { feed: '1' } : null);
+  loadAppOutputUrl(win, outputType, outputType !== 'audience' && mirrorProgram ? { feed: '1' } : null);
   return win;
 }
 

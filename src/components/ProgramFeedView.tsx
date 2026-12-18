@@ -12,7 +12,7 @@ import { getElectronIpc } from '../services/electronBridge';
 
 type FeedStatus = 'waiting' | 'live' | 'error';
 
-export const ProgramFeedView: React.FC = () => {
+export const ProgramFeedView: React.FC<{ hideWaiting?: boolean }> = ({ hideWaiting = false }) => {
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const [status, setStatus] = React.useState<FeedStatus>('waiting');
   const ipc = getElectronIpc();
@@ -99,9 +99,18 @@ export const ProgramFeedView: React.FC = () => {
   }
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-black">
-      <canvas ref={canvasRef} className="h-full w-full object-contain" />
-      {status !== 'live' && (
+    <div
+      className={`relative h-screen w-screen overflow-hidden ${
+        hideWaiting && status !== 'live' ? 'bg-transparent' : 'bg-black'
+      }`}
+    >
+      <canvas
+        ref={canvasRef}
+        className={`h-full w-full object-contain ${
+          hideWaiting && status !== 'live' ? 'opacity-0' : 'opacity-100'
+        }`}
+      />
+      {!hideWaiting && status !== 'live' && (
         <div className="absolute inset-0 flex items-center justify-center text-sm text-white/50">
           {status === 'error' ? 'Program feed unavailable' : 'Waiting for program…'}
         </div>

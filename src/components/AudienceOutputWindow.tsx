@@ -10,6 +10,7 @@ import { Flame, Megaphone, Bell } from 'lucide-react';
 import { SlideTextBands } from './SlideTextBands';
 import { useAutoFitFontSize } from '../utils/useAutoFitFontSize';
 import { FullscreenVideoPlayer } from './FullscreenVideoPlayer';
+import { ProgramFeedView } from './ProgramFeedView';
 import { AudienceCameraLayer } from './AudienceCameraLayer';
 import { PresentationLiveView } from '../presentation/PresentationSlideView';
 function isVideoUrl(url?: string | null, bgType?: Slide['backgroundType']): boolean {
@@ -114,6 +115,9 @@ export const AudienceOutputWindow: React.FC = () => {
   const [audienceMinFontSize, setAudienceMinFontSize] = useState<number>(() => {
     return Math.max(100, StorageService.getSettings().audienceMinFontSize ?? 100);
   });
+  const [audienceShowBroadcast, setAudienceShowBroadcast] = useState<boolean>(
+    () => Boolean(StorageService.getSettings().audienceShowBroadcast)
+  );
 
   // "Livestream on Audience" no longer renders a second composite here: the
   // program feed (feed=1) replaces this whole window when it is on, so the
@@ -222,7 +226,7 @@ export const AudienceOutputWindow: React.FC = () => {
         setFullscreenVideoUrl(null);
         setIsVideoPlaying(false);
       }
-    }, transitionRef.current, 'root');
+    }, transitionRef.current, 'audience');
   };
 
   // ── Broadcast message handlers ──
@@ -360,6 +364,7 @@ export const AudienceOutputWindow: React.FC = () => {
         setAudienceViewMode(payload.appSettings.audienceViewMode || 'near');
         setAudienceMinFontSize(Math.max(100, payload.appSettings.audienceMinFontSize ?? 100));
         setTickerTargets(normaliseTickerTargets(payload.appSettings.tickerTargets));
+        setAudienceShowBroadcast(Boolean(payload.appSettings.audienceShowBroadcast));
       }
       if (payload.type === 'COUNTDOWN_UPDATE') {
         setCountdownState(prev => ({
@@ -403,6 +408,7 @@ export const AudienceOutputWindow: React.FC = () => {
           setAudienceViewMode(parsed?.audienceViewMode || 'near');
           setAudienceMinFontSize(Math.max(100, parsed?.audienceMinFontSize ?? 100));
           setTickerTargets(normaliseTickerTargets(parsed?.tickerTargets));
+          setAudienceShowBroadcast(Boolean(parsed?.audienceShowBroadcast));
         } catch (err) {}
       }
     };
@@ -412,6 +418,7 @@ export const AudienceOutputWindow: React.FC = () => {
         setAudienceViewMode(detail.audienceViewMode || 'near');
         setAudienceMinFontSize(Math.max(100, detail.audienceMinFontSize ?? 100));
         setTickerTargets(normaliseTickerTargets(detail.tickerTargets));
+        setAudienceShowBroadcast(Boolean(detail.audienceShowBroadcast));
       }
     };
     window.addEventListener('storage', handleStorage);
@@ -775,7 +782,10 @@ export const AudienceOutputWindow: React.FC = () => {
             return (
             <div
               key={liveSlide.id}
-              style={{ animationDuration: `${transition.durationMs}ms` }}
+              style={{
+                animationDuration: `${transition.durationMs}ms`,
+                viewTransitionName: 'lp-audience-slide'
+              }}
               className={`absolute inset-0 z-20 flex flex-col ${contentPadding} ${
                 showTicker ? 'pb-[11vh]' : ''
               } ${getTransitionClass()}`}
@@ -919,6 +929,15 @@ export const AudienceOutputWindow: React.FC = () => {
             </div>
           )}
         </>
+      )}
+
+      {/* The shared stream frame is overlaid in-place on the still-current
+          audience render. It stays transparent until its first decoded frame,
+          so toggling Livestream-on-Audience never blanks or reloads the window. */}
+      {audienceShowBroadcast && (
+        <div className="absolute inset-0 z-[100]">
+          <ProgramFeedView hideWaiting />
+        </div>
       )}
     </div>
   );

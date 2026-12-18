@@ -23,7 +23,9 @@ export const SlideTextBands: React.FC<{
   /** Audience "far" mode: heavier weight, stronger shadow, a little tracking. */
   farMode?: boolean;
   emptyLabel?: string;
-}> = ({ slide, theme, farMode = false, emptyLabel = 'No slide selected' }) => {
+  /** Scopes View Transitions to the text content rather than the background. */
+  viewTransitionName?: string;
+}> = ({ slide, theme, farMode = false, emptyLabel = 'No slide selected', viewTransitionName }) => {
   const rootRef = useRef<HTMLDivElement>(null);
   const mainContainerRef = useRef<HTMLDivElement>(null);
   const mainTextRef = useRef<HTMLDivElement>(null);
@@ -149,7 +151,11 @@ export const SlideTextBands: React.FC<{
   }
 
   return (
-    <div ref={rootRef} className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+    <div
+      ref={rootRef}
+      className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
+      style={{ viewTransitionName }}
+    >
       <div
         data-slide-frame="1920x1080"
         className="absolute left-1/2 top-1/2 origin-center"

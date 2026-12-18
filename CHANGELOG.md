@@ -5,6 +5,18 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.6] - 2026-12-18
+
+### Fixed
+
+- Audience display no longer flickers when enabling **Show Livestream on
+  Audience** or re-selecting the Audience output: an already-visible output is
+  not bounced out of fullscreen, and the stream feed switches in place behind
+  the first decoded frame instead of reloading the window.
+- Slide transitions now animate only the slide text/content snapshot. The
+  Program/Audience canvas and background remain static, and the mirrored
+  broadcast Program view no longer transitions as a whole canvas.
+
 ## [1.5.5] - 2026-12-18
 
 ### Fixed
@@ -209,7 +221,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.5]: https://github.com/vista-chris/live-psalm/compare/v1.5.4...v1.5.5
+[1.5.6]: https://github.com/vista-chris/live-psalm/compare/v1.5.5...v1.5.6
+[1.5.5]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.5
 [1.5.4]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.4
 [1.5.3]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.3
 [1.5.1]: https://github.com/vista-chris/live-psalm/compare/v1.5.0...v1.5.1

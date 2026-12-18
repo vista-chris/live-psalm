@@ -615,7 +615,8 @@ the stage design match, context menu pointer layer and crop colour in 3.24.
 **1.5.3** reverted the short-lived 1.5.2 feed-quality experiment, and
 **1.5.4** fixes custom Bible cleanup and settings-triggered media restarts in
 3.26. **1.5.5** restores the visible Bible library and makes the Program
-monitor mirror the broadcast canvas in 3.27.
+monitor mirror the broadcast canvas in 3.27. **1.5.6** removes audience
+fullscreen/reload flashes and scopes transitions to slide content in 3.28.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -752,6 +753,19 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   state) instead of running a second independent SceneCanvas, and it uses the
   broadcast ticker visibility while mirroring.
   Tests: `bible-storage-recovery.test.ts` (4).
+
+### 3.28 Audience switching without flashes and content-only transitions
+
+- Re-opening an already-visible output or toggling **Show Livestream on
+  Audience** no longer bounces the audience BrowserWindow out of fullscreen.
+  Audience-to-feed switching happens in place: the stream frame is overlaid
+  only after its first decoded frame, on top of the still-current audience
+  render, instead of reloading the whole window.
+- View Transitions now target only the slide text/content snapshot
+  (`lp-program` on the Studio Program monitor and `lp-audience-slide` on the
+  audience output). The canvas/background stays static, with transparent
+  content snapshots and the root snapshot animation disabled. In mirrored
+  broadcast mode the Program feed canvas no longer transitions as a whole.
 
 ---
 

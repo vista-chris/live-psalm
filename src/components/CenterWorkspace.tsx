@@ -204,6 +204,7 @@ export const SlideCanvas: React.FC<{
   itemVideoBgType?: 'image' | 'video' | null;
   globalVideoBgUrl?: string | null;
   globalVideoBgType?: 'image' | 'video' | null;
+  transitionName?: string;
 }> = ({
   slide,
   theme,
@@ -212,7 +213,8 @@ export const SlideCanvas: React.FC<{
   itemVideoBgUrl,
   itemVideoBgType,
   globalVideoBgUrl,
-  globalVideoBgType
+  globalVideoBgType,
+  transitionName
 }) => {
   const isFarPreview = isLive && audienceViewMode === 'far';
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -359,6 +361,7 @@ export const SlideCanvas: React.FC<{
           theme={theme}
           farMode={isFarPreview}
           emptyLabel={isLive ? 'Output clear' : 'No slide selected'}
+          viewTransitionName={transitionName}
         />
       )}
     </div>
@@ -1166,7 +1169,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
               'relative mx-auto w-full max-w-[calc(26vh*16/9)] overflow-hidden rounded border bg-black',
               liveSlide || audienceShowBroadcast ? 'border-live/60' : 'border-border'
             )}
-            style={{ aspectRatio: '16/9', containerType: 'size', viewTransitionName: 'lp-program' }}
+            style={{ aspectRatio: '16/9', containerType: 'size' }}
             title="Drop a background here to set the live layer background for every slide"
           >
             {audienceShowBroadcast && liveScene ? (
@@ -1183,6 +1186,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
                 itemVideoBgType={activeItem?.videoBackgroundType}
                 globalVideoBgUrl={globalVideoBgUrl}
                 globalVideoBgType={globalVideoBgType}
+                transitionName={audienceShowBroadcast ? undefined : 'lp-program'}
               />
             ) : (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-1">
