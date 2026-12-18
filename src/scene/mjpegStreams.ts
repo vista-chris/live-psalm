@@ -8,6 +8,7 @@
  */
 
 import { getElectronIpc as getElectronIpcBridge } from '../services/electronBridge';
+import { StorageService } from '../services/storage';
 
 interface Subscriber {
   onFrame: (source: HTMLImageElement | ImageBitmap) => void;
@@ -24,12 +25,114 @@ interface SharedMjpegStream {
   errorMessage?: string;
   disposed: boolean;
   nativeActive: boolean;
+  clearTimer: ReturnType<typeof setTimeout> | null;
 }
 
 const activeStreams = new Map<string, SharedMjpegStream>();
 
 function getElectronIpc(): any {
   return getElectronIpcBridge();
+}
+
+function clearStreamImage(entry: SharedMjpegStream) {
+  if (!entry.img) return;
+  entry.img.onload = null;
+  entry.img.onerror = null;
+  entry.img.src = '';
+  entry.img.remove();
+  entry.img = null;
+  entry.loaded = false;
+}
+
+function failNdiStream(current: SharedMjpegStream, message?: string) {
+  current.nativeActive = false;
+  current.errored = true;
+  current.errorMessage = message || 'NDI source unavailable.';
+  current.subscribers.forEach(sub => sub.onError(current.errorMessage));
+}
+
+function cancelNdiClearTimer(entry: SharedMjpegStream) {
+  if (entry.clearTimer === null) return;
+  clearTimeout(entry.clearTimer);
+  entry.clearTimer = null;
+}
+
+function scheduleNdiClear(entry: SharedMjpegStream) {
+  if (entry.clearTimer !== null) return;
+  // "Keep last received content" leaves the last decoded frame on screen.
+  // "Clear/reset ... (3sec)" removes it only after three seconds without a
+  // recovered frame, matching the OBS NDI timeout option.
+  let timeout: string = 'frame';
+  try {
+    timeout = StorageService.getSettings().ndiTimeout ?? 'frame';
+  } catch {}
+  if (timeout !== 'clear3s') return;
+  entry.clearTimer = setTimeout(() => {
+    entry.clearTimer = null;
+    if (entry.disposed) return;
+    clearStreamImage(entry);
+    failNdiStream(entry, 'NDI source timed out.');
+  }, 3000);
+}
+
+function configuredNdiOptions() {
+  try {
+    const settings = StorageService.getSettings();
+    return {
+      quality: settings.ndiQuality ?? 80,
+      fps: settings.ndiFps ?? 30,
+      maxWidth: settings.ndiMaxWidth ?? 1280,
+      behavior: settings.ndiBehavior ?? 'pause',
+      timeout: settings.ndiTimeout ?? 'frame',
+      bandwidth: settings.ndiBandwidth ?? 'lowest',
+      avSync: settings.ndiAvSync ?? 'source_timing',
+      hardwareAcceleration: Boolean(settings.ndiHardwareAcceleration)
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+let ndiReceiverListenerBound = false;
+function bindNdiReceiverEvents(ipc: any) {
+  if (ndiReceiverListenerBound || !ipc || typeof ipc.on !== 'function') return;
+  ndiReceiverListenerBound = true;
+  ipc.on('ndi-receiver-state', (payload: any) => {
+    if (!payload || typeof payload.key !== 'string') return;
+    const entry = activeStreams.get(payload.key);
+    if (!entry || entry.disposed) return;
+
+    if (payload.state === 'ready' && typeof payload.streamUrl === 'string') {
+      // A recovered receiver gets a new loopback port.  Replace the <img>
+      // source rather than leaving the dead MJPEG connection in place.
+      cancelNdiClearTimer(entry);
+      entry.nativeActive = true;
+      entry.errored = false;
+      entry.errorMessage = undefined;
+      entry.loaded = false;
+      mountNativeMjpegImage(entry, [payload.streamUrl]);
+      return;
+    }
+
+    if (payload.state === 'recovering') {
+      entry.nativeActive = true;
+      entry.errored = false;
+      entry.errorMessage = undefined;
+      scheduleNdiClear(entry);
+      return;
+    }
+
+    if (payload.state === 'error') {
+      if (entry.img) {
+        // Keep the last successfully decoded image until the timeout setting
+        // asks us to clear it, even if recovery attempts are exhausted.
+        entry.nativeActive = false;
+        scheduleNdiClear(entry);
+      } else {
+        failNdiStream(entry, payload.error);
+      }
+    }
+  });
 }
 
 function mountNativeMjpegImage(entry: SharedMjpegStream, candidateUrls: string[], index = 0) {
@@ -41,13 +144,7 @@ function mountNativeMjpegImage(entry: SharedMjpegStream, candidateUrls: string[]
     return;
   }
 
-  if (entry.img) {
-    entry.img.onload = null;
-    entry.img.onerror = null;
-    entry.img.src = '';
-    entry.img.remove();
-    entry.img = null;
-  }
+  clearStreamImage(entry);
 
   const img = document.createElement('img');
   img.crossOrigin = 'anonymous';
@@ -63,6 +160,7 @@ function mountNativeMjpegImage(entry: SharedMjpegStream, candidateUrls: string[]
       img.remove();
       return;
     }
+    cancelNdiClearTimer(entry);
     entry.loaded = true;
     entry.subscribers.forEach(sub => sub.onFrame(img));
   };
@@ -127,13 +225,7 @@ export function acquireMjpegStream(
   const httpUrls = urls.filter(url => !/^ndi:\/\//i.test(url));
   let entry = activeStreams.get(key);
   const ipc = getElectronIpc();
-
-  const failNdi = (current: SharedMjpegStream, message?: string) => {
-    current.nativeActive = false;
-    current.errored = true;
-    current.errorMessage = message || 'NDI source unavailable.';
-    current.subscribers.forEach(sub => sub.onError(current.errorMessage));
-  };
+  if (ipc && isNdi) bindNdiReceiverEvents(ipc);
 
   if (!entry) {
     entry = {
@@ -144,21 +236,26 @@ export function acquireMjpegStream(
       loaded: false,
       errored: false,
       disposed: false,
-      nativeActive: false
+      nativeActive: false,
+      clearTimer: null
     };
     activeStreams.set(key, entry);
 
     if (ipc) {
       entry.nativeActive = true;
       void ipc
-        .invoke('mjpeg-start', { key, urls })
+        .invoke('mjpeg-start', {
+          key,
+          urls,
+          ...(isNdi ? { options: configuredNdiOptions() } : {})
+        })
         .then((res: { native?: boolean; streamUrl?: string; error?: string } | null) => {
           const current = activeStreams.get(key);
           if (!current || current.disposed) return;
           if (res?.native && res.streamUrl) {
             mountNativeMjpegImage(current, [res.streamUrl, ...httpUrls]);
           } else if (isNdi && httpUrls.length === 0) {
-            failNdi(current, res?.error);
+            failNdiStream(current, res?.error);
           } else {
             current.nativeActive = false;
             mountNativeMjpegImage(current, httpUrls.length ? httpUrls : urls);
@@ -168,7 +265,7 @@ export function acquireMjpegStream(
           const current = activeStreams.get(key);
           if (!current || current.disposed) return;
           if (isNdi && httpUrls.length === 0) {
-            failNdi(current, error instanceof Error ? error.message : undefined);
+            failNdiStream(current, error instanceof Error ? error.message : undefined);
           } else {
             current.nativeActive = false;
             mountNativeMjpegImage(current, httpUrls.length ? httpUrls : urls);
@@ -199,13 +296,8 @@ export function acquireMjpegStream(
     current.refCount -= 1;
     if (current.refCount <= 0) {
       current.disposed = true;
-      if (current.img) {
-        current.img.onload = null;
-        current.img.onerror = null;
-        current.img.src = '';
-        current.img.remove();
-        current.img = null;
-      }
+      cancelNdiClearTimer(current);
+      clearStreamImage(current);
       if (current.nativeActive && ipc) {
         current.nativeActive = false;
         ipc.send('mjpeg-stop', { key });

@@ -1541,6 +1541,161 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Separator />
 
                 <FieldGroup
+                  title="NDI input"
+                  description="Receiver quality for NDI scene sources. Changes apply when an NDI source is next opened."
+                >
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <Field label="JPEG quality" htmlFor="settings-ndi-quality" hint="1–100 (default 80)">
+                      <Input
+                        id="settings-ndi-quality"
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={settings.ndiQuality ?? 80}
+                        onChange={e => {
+                          const value = Number(e.target.value);
+                          updateSettings({
+                            ndiQuality: Number.isFinite(value)
+                              ? Math.max(1, Math.min(100, Math.round(value)))
+                              : 80
+                          });
+                        }}
+                      />
+                    </Field>
+                    <Field label="Frame rate cap" htmlFor="settings-ndi-fps" hint="1–60 fps (default 30)">
+                      <Input
+                        id="settings-ndi-fps"
+                        type="number"
+                        min={1}
+                        max={60}
+                        value={settings.ndiFps ?? 30}
+                        onChange={e => {
+                          const value = Number(e.target.value);
+                          updateSettings({
+                            ndiFps: Number.isFinite(value)
+                              ? Math.max(1, Math.min(60, Math.round(value)))
+                              : 30
+                          });
+                        }}
+                      />
+                    </Field>
+                    <Field label="Max width" htmlFor="settings-ndi-max-width" hint="Pixels; 0 keeps source width">
+                      <Input
+                        id="settings-ndi-max-width"
+                        type="number"
+                        min={0}
+                        max={3840}
+                        value={settings.ndiMaxWidth ?? 1280}
+                        onChange={e => {
+                          const value = Number(e.target.value);
+                          updateSettings({
+                            ndiMaxWidth: Number.isFinite(value)
+                              ? Math.max(0, Math.min(3840, Math.round(value)))
+                              : 1280
+                          });
+                        }}
+                      />
+                    </Field>
+                  </div>
+                  <p className="text-2xs text-muted-foreground">
+                    NDI is converted to MJPEG for scene compositing. Lower values cut CPU and bandwidth; use 0 max width only for sources that need native resolution.
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field
+                      label="Behavior"
+                      hint="When no scene or output is viewing the source."
+                    >
+                      <Select
+                        value={settings.ndiBehavior ?? 'pause'}
+                        onValueChange={value =>
+                          updateSettings({ ndiBehavior: value as AppSettings['ndiBehavior'] })
+                        }
+                      >
+                        <SelectTrigger aria-label="NDI source behavior">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="keepalive">Always play when not visible (Keepalive)</SelectItem>
+                          <SelectItem value="reset">Stop when not visible, restart when visible (Reset)</SelectItem>
+                          <SelectItem value="pause">Pause when not visible, unpause when visible (Pause)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <Field
+                      label="Timeout"
+                      hint="How the last received content behaves while unavailable."
+                    >
+                      <Select
+                        value={settings.ndiTimeout ?? 'frame'}
+                        onValueChange={value =>
+                          updateSettings({ ndiTimeout: value as AppSettings['ndiTimeout'] })
+                        }
+                      >
+                        <SelectTrigger aria-label="NDI timeout">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="frame">Keep last received content (frame)</SelectItem>
+                          <SelectItem value="clear3s">Clear/reset the last received content (3sec)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <Field
+                      label="Bandwidth"
+                      hint="Audio Only disables the NDI video picture."
+                    >
+                      <Select
+                        value={settings.ndiBandwidth ?? 'lowest'}
+                        onValueChange={value =>
+                          updateSettings({ ndiBandwidth: value as AppSettings['ndiBandwidth'] })
+                        }
+                      >
+                        <SelectTrigger aria-label="NDI bandwidth">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="highest">Highest</SelectItem>
+                          <SelectItem value="lowest">Lowest</SelectItem>
+                          <SelectItem value="audio_only">Audio Only</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <Field
+                      label="Audio/Video Sync"
+                      hint="Source Timing follows NDI timestamps; Network uses arrival timing. NDI audio is not routed yet."
+                    >
+                      <Select
+                        value={settings.ndiAvSync ?? 'source_timing'}
+                        onValueChange={value =>
+                          updateSettings({ ndiAvSync: value as AppSettings['ndiAvSync'] })
+                        }
+                      >
+                        <SelectTrigger aria-label="NDI audio and video sync">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="network">Network</SelectItem>
+                          <SelectItem value="source_timing">Source Timing</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                  </div>
+                  <label className="flex items-center gap-2 text-2xs">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.ndiHardwareAcceleration)}
+                      onChange={event =>
+                        updateSettings({ ndiHardwareAcceleration: event.target.checked })
+                      }
+                      className="h-3.5 w-3.5 accent-primary"
+                    />
+                    Request hardware acceleration
+                  </label>
+                </FieldGroup>
+
+                <Separator />
+
+                <FieldGroup
                   title="Local file output"
                   description="OBS text sources read these files. Copy a path into the source properties."
                 >

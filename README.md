@@ -248,9 +248,22 @@ other platforms report it as unavailable. If the runtime is somewhere else,
 start the app with `NDI_RUNTIME_DIR=/path/to/ndi/lib`; `~/.local/lib/ndi` and
 `~/.local/opt/ndi-sdk/lib` are checked automatically.
 
-OBS connections re-provision and replay the latest slide after an automatic
-reconnect, and the startup probe uses the configured OBS WebSocket endpoint
-rather than a fixed localhost port.
+NDI receiver quality, frame-rate cap, maximum width, **Behavior** (Pause /
+Keepalive / Reset), **Timeout** (keep the last frame / clear after 3 s),
+**Bandwidth** (Highest / Lowest / Audio Only), **Audio/Video Sync**
+(Network / Source Timing) and **Request hardware acceleration** are configured
+in **Settings → OBS and network → NDI input**; values apply the next time a
+source opens. Pause/Keepalive receivers stay available while hidden; Reset
+stops and restarts them on the next view. Receivers are shared per source and
+owned per window, terminated if the window or last viewer goes away before
+startup completes, and restarted with a new loopback URL after a crash (three
+attempts within the stability window).
+The renderer receives `ndi-receiver-state` updates and reattaches its image when
+the receiver recovers. The native receiver does no RGB conversion, scaling or
+JPEG encoding while its frame hub has no viewers. OBS connections also
+re-provision and replay the latest slide after an automatic reconnect, and the
+startup probe uses the configured OBS WebSocket endpoint rather than a fixed
+localhost port.
 
 ## Project layout
 

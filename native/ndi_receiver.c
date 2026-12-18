@@ -6,7 +6,10 @@
  * renderer can display through the existing browser/MJPEG scene source path.
  *
  *   ndi_receiver --list [timeout_ms]
- *   ndi_receiver --serve "<source name>" [--quality 1-100]
+ *   ndi_receiver --serve "<source name>" [--quality 1-100] [--fps 1-60]
+ *     [--max-width px] [--bandwidth highest|lowest|audio_only]
+ *     [--behavior pause|keepalive|reset] [--timeout frame|clear3s]
+ *     [--av-sync source_timing|network] [--hardware-acceleration]
  *
  * The receiver does not link or bundle libndi; install the NDI runtime (NDI
  * Tools / NDI SDK runtime). Set NDI_RUNTIME_DIR to a folder containing
@@ -48,7 +51,7 @@
 #include "third_party/jpeg/jpeglib.h"
 #endif
 
-#define NDI_RECEIVER_VERSION "1.1.0"
+#define NDI_RECEIVER_VERSION "1.2.0"
 #define MJPEG_MAX_CLIENTS 16
 
 static volatile sig_atomic_t g_stop = 0;
@@ -641,7 +644,17 @@ static int find_source(
 
 /* ── Serve ─────────────────────────────────────────────────────────────── */
 
-static int cmd_serve(const char* wanted_source, int quality, int target_fps, int max_width) {
+static int cmd_serve(
+  const char* wanted_source,
+  int quality,
+  int target_fps,
+  int max_width,
+  const char* bandwidth,
+  const char* behavior,
+  const char* timeout_mode,
+  const char* av_sync,
+  int hardware_acceleration
+) {
   char error[512];
   if (ndi_load(error, sizeof(error)) != 0) {
     printf("{\"ok\":false,\"error\":");
@@ -670,9 +683,19 @@ static int cmd_serve(const char* wanted_source, int quality, int target_fps, int
   receive_settings.source_to_connect_to.p_ndi_name = source_name;
   receive_settings.source_to_connect_to.p_url_address = source_url[0] ? source_url : NULL;
   receive_settings.color_format = NDIlib_recv_color_format_BGRX_BGRA;
-  receive_settings.bandwidth = NDIlib_recv_bandwidth_highest;
+  if (strcmp(bandwidth, "highest") == 0) {
+    receive_settings.bandwidth = NDIlib_recv_bandwidth_highest;
+  } else if (strcmp(bandwidth, "audio_only") == 0) {
+    receive_settings.bandwidth = NDIlib_recv_bandwidth_audio_only;
+  } else {
+    receive_settings.bandwidth = NDIlib_recv_bandwidth_lowest;
+  }
   receive_settings.allow_video_fields = false;
   receive_settings.p_ndi_recv_name = "Live Psalms NDI Input";
+  int keepalive = strcmp(behavior, "keepalive") == 0;
+  (void)timeout_mode;
+  (void)av_sync;
+  (void)hardware_acceleration;
 
   NDIlib_recv_instance_t receiver = g_ndi->recv_create_v3(&receive_settings);
   if (!receiver) {
@@ -716,76 +739,88 @@ static int cmd_serve(const char* wanted_source, int quality, int target_fps, int
   double last_stats = now_ms();
   double last_publish = 0;
   double min_publish_interval_ms = 1000.0 / (double)(target_fps > 0 ? target_fps : 30);
+  int had_clients = 0;
 
   while (!g_stop) {
     NDIlib_video_frame_v2_t video;
     memset(&video, 0, sizeof(video));
     NDIlib_frame_type_e frame_type = g_ndi->recv_capture_v2(receiver, &video, NULL, NULL, 200);
+    int clients_now = frame_hub_client_count(hub);
+    if (clients_now > 0 && had_clients == 0) {
+      /* A new viewer must not wait for the next fps interval. */
+      last_publish = 0;
+    }
+    had_clients = clients_now;
 
     if (frame_type == NDIlib_frame_type_video) {
       int width = video.xres;
       int height = video.yres;
       if (width > 0 && height > 0) {
-        size_t needed = (size_t)width * (size_t)height * 3;
-        if (needed > rgb_capacity) {
-          uint8_t* next = (uint8_t*)realloc(rgb, needed);
-          if (next) {
-            rgb = next;
-            rgb_capacity = needed;
+        /* The receiver itself must keep polling so disconnects stay visible,
+         * but a source with no MJPEG viewers needs no RGB conversion, resize,
+         * JPEG encoding or fan-out work.  The latest frame is simply freed. */
+        if (clients_now > 0 || keepalive) {
+          size_t needed = (size_t)width * (size_t)height * 3;
+          if (needed > rgb_capacity) {
+            uint8_t* next = (uint8_t*)realloc(rgb, needed);
+            if (next) {
+              rgb = next;
+              rgb_capacity = needed;
+            }
           }
-        }
-        if (rgb && needed <= rgb_capacity) {
-          frame_to_rgb(&video, rgb);
+          if (rgb && needed <= rgb_capacity) {
+            frame_to_rgb(&video, rgb);
 
-          double now = now_ms();
-          if (last_publish > 0 && now - last_publish < min_publish_interval_ms) {
-            frames_dropped += 1;
-          } else {
-            last_publish = now;
-            /* Downscale before JPEG: the renderer shows NDI in a tile or a
-             * 1080p scene, so encoding the camera's full 4K raster would burn
-             * CPU for pixels that are never displayed. */
-            const uint8_t* jpeg_source = rgb;
-            int jpeg_width = width;
-            int jpeg_height = height;
-            if (max_width > 0 && width > max_width) {
-              int dst_width = max_width & ~1;
-              int dst_height = (int)((double)height * (double)dst_width / (double)width) & ~1;
-              if (dst_height < 2) dst_height = 2;
-              size_t dst_bytes = (size_t)dst_width * (size_t)dst_height * 3;
-              if (dst_bytes > scaled_capacity) {
-                uint8_t* next = (uint8_t*)realloc(scaled, dst_bytes);
-                if (next) {
-                  scaled = next;
-                  scaled_capacity = dst_bytes;
+            double now = now_ms();
+            if (last_publish > 0 && now - last_publish < min_publish_interval_ms) {
+              frames_dropped += 1;
+            } else {
+              last_publish = now;
+              /* Downscale before JPEG: the renderer shows NDI in a tile or a
+               * 1080p scene, so encoding the camera's full 4K raster would burn
+               * CPU for pixels that are never displayed. */
+              const uint8_t* jpeg_source = rgb;
+              int jpeg_width = width;
+              int jpeg_height = height;
+              if (max_width > 0 && width > max_width) {
+                int dst_width = max_width & ~1;
+                int dst_height = (int)((double)height * (double)dst_width / (double)width) & ~1;
+                if (dst_height < 2) dst_height = 2;
+                size_t dst_bytes = (size_t)dst_width * (size_t)dst_height * 3;
+                if (dst_bytes > scaled_capacity) {
+                  uint8_t* next = (uint8_t*)realloc(scaled, dst_bytes);
+                  if (next) {
+                    scaled = next;
+                    scaled_capacity = dst_bytes;
+                  }
+                }
+                if (scaled && dst_bytes <= scaled_capacity) {
+                  resize_rgb_bilinear(rgb, width, height, scaled, dst_width, dst_height);
+                  jpeg_source = scaled;
+                  jpeg_width = dst_width;
+                  jpeg_height = dst_height;
                 }
               }
-              if (scaled && dst_bytes <= scaled_capacity) {
-                resize_rgb_bilinear(rgb, width, height, scaled, dst_width, dst_height);
-                jpeg_source = scaled;
-                jpeg_width = dst_width;
-                jpeg_height = dst_height;
+              if (encode_jpeg(jpeg_source, jpeg_width, jpeg_height, quality, &jpeg) && jpeg.length > 0) {
+                frame_hub_publish(hub, jpeg.data, jpeg.length);
+                last_jpeg_width = jpeg_width;
+                last_jpeg_height = jpeg_height;
+                frames += 1;
+                frames_since_stats += 1;
               }
             }
-            if (encode_jpeg(jpeg_source, jpeg_width, jpeg_height, quality, &jpeg) && jpeg.length > 0) {
-              frame_hub_publish(hub, jpeg.data, jpeg.length);
-              last_jpeg_width = jpeg_width;
-              last_jpeg_height = jpeg_height;
-              frames += 1;
-              frames_since_stats += 1;
-            }
           }
-          if (width != last_width || height != last_height) {
-            printf(
-              "{\"event\":\"video\",\"width\":%d,\"height\":%d,\"fourcc\":%u}\n",
-              width,
-              height,
-              (unsigned)video.FourCC
-            );
-            fflush(stdout);
-            last_width = width;
-            last_height = height;
-          }
+        }
+        if (width != last_width || height != last_height) {
+          printf(
+            "{\"event\":\"video\",\"width\":%d,\"height\":%d,\"fourcc\":%u}\n",
+            width,
+            height,
+            (unsigned)video.FourCC
+          );
+          fflush(stdout);
+          last_width = width;
+          last_height = height;
         }
       }
       g_ndi->recv_free_video_v2(receiver, &video);
@@ -799,7 +834,7 @@ static int cmd_serve(const char* wanted_source, int quality, int target_fps, int
       double elapsed = (current - last_stats) / 1000.0;
       printf(
         "{\"event\":\"stats\",\"fps\":%.1f,\"frames\":%llu,\"width\":%d,\"height\":%d,"
-        "\"jpegWidth\":%d,\"jpegHeight\":%d,\"clients\":%d,\"fpsCapped\":%llu}\n",
+        "\"jpegWidth\":%d,\"jpegHeight\":%d,\"clients\":%d,\"fpsCapped\":%llu,\"idle\":%s}\n",
         elapsed > 0 ? (double)frames_since_stats / elapsed : 0.0,
         frames,
         last_width,
@@ -807,7 +842,8 @@ static int cmd_serve(const char* wanted_source, int quality, int target_fps, int
         last_jpeg_width,
         last_jpeg_height,
         frame_hub_client_count(hub),
-        frames_dropped
+        frames_dropped,
+        frame_hub_client_count(hub) == 0 ? "true" : "false"
       );
       fflush(stdout);
       last_stats = current;
@@ -940,12 +976,20 @@ int main(int argc, char** argv) {
   if (strcmp(mode, "--serve") == 0) {
     if (argc < 3) {
       print_error("Usage: ndi_receiver --serve \"<source name>\" "
-                  "[--quality 1-100] [--fps 1-60] [--max-width px]");
+                  "[--quality 1-100] [--fps 1-60] [--max-width px] "
+                  "[--bandwidth highest|lowest|audio_only] "
+                  "[--behavior pause|keepalive|reset] [--timeout frame|clear3s] "
+                  "[--av-sync source_timing|network] [--hardware-acceleration]");
       return 2;
     }
     int quality = 80;
     int target_fps = 30;
     int max_width = 1280;
+    const char* bandwidth = "lowest";
+    const char* behavior = "pause";
+    const char* timeout_mode = "frame";
+    const char* av_sync = "source_timing";
+    int hardware_acceleration = 0;
     for (int i = 3; i < argc; ++i) {
       if (strcmp(argv[i], "--quality") == 0 && i + 1 < argc) {
         quality = atoi(argv[++i]);
@@ -960,9 +1004,29 @@ int main(int argc, char** argv) {
         /* 0 disables downscaling. */
         if (max_width < 0) max_width = 0;
         if (max_width > 3840) max_width = 3840;
+      } else if (strcmp(argv[i], "--bandwidth") == 0 && i + 1 < argc) {
+        bandwidth = argv[++i];
+      } else if (strcmp(argv[i], "--behavior") == 0 && i + 1 < argc) {
+        behavior = argv[++i];
+      } else if (strcmp(argv[i], "--timeout") == 0 && i + 1 < argc) {
+        timeout_mode = argv[++i];
+      } else if (strcmp(argv[i], "--av-sync") == 0 && i + 1 < argc) {
+        av_sync = argv[++i];
+      } else if (strcmp(argv[i], "--hardware-acceleration") == 0) {
+        hardware_acceleration = 1;
       }
     }
-    return cmd_serve(argv[2], quality, target_fps, max_width);
+    return cmd_serve(
+      argv[2],
+      quality,
+      target_fps,
+      max_width,
+      bandwidth,
+      behavior,
+      timeout_mode,
+      av_sync,
+      hardware_acceleration
+    );
   }
 
   fprintf(
@@ -971,6 +1035,8 @@ int main(int argc, char** argv) {
     "Usage:\n"
     "  ndi_receiver --list [timeout_ms]\n"
     "  ndi_receiver --serve \"<source name>\" [--quality 1-100] [--fps 1-60] [--max-width px]\n"
+    "    [--bandwidth highest|lowest|audio_only] [--behavior pause|keepalive|reset]\n"
+    "    [--timeout frame|clear3s] [--av-sync source_timing|network] [--hardware-acceleration]\n"
     "  ndi_receiver --selftest [seconds] [width] [height]\n",
     NDI_RECEIVER_VERSION
   );

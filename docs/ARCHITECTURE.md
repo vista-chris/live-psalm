@@ -196,8 +196,26 @@ publishes into a `frame_hub`. The renderer reads it like any MJPEG source
 (`<img crossOrigin=anonymous>`), so preview, program and audience share one
 decoded stream.
 
-The NDI receiver is started by the main process on demand and shared per
-`ndi://` source key until the last viewer releases it with `mjpeg-stop`.
+`electron/ndi-receiver-manager.cjs` owns each receiver child process. It
+shares one process per `ndi://` source key, counts references per owning
+Electron `webContents`, and releases them on `mjpeg-stop`, renderer crash,
+navigation or app quit. A stop before the receiver's `ready` event clears the
+startup timer and terminates the child. NDI quality, frame rate, max width and
+the OBS-style source options are passed when a receiver starts:
+`--quality`, `--fps`, `--max-width`, `--bandwidth`
+(`highest`/`lowest`/`audio_only`), `--behavior`
+(`pause`/`keepalive`/`reset`), `--timeout` (`frame`/`clear3s`), `--av-sync`
+(`source_timing`/`network`) and `--hardware-acceleration`. Reset stops the
+receiver after the last viewer leaves; Pause/Keepalive keep it alive (paused
+state) for the next acquire. Keepalive keeps encoding even with no viewers,
+while Pause uses the native idle skip. Timeout retention is handled by the
+renderer's MJPEG stream registry; Bandwidth maps to the NDI SDK receive
+bandwidth enumeration. After a crash or native source-disconnected error the
+manager restarts it with exponential backoff (three attempts per 30-second
+stability window), notifies renderer windows over `ndi-receiver-state`, and
+publishes the new loopback URL when recovery succeeds. The native receiver
+still polls NDI with no viewers but skips RGB conversion, downscaling and JPEG
+encoding until a frame-hub client connects.
 
 ### 4.5 Compositor
 

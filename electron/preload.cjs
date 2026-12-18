@@ -87,7 +87,8 @@ const RECEIVE_CHANNELS = new Set([
   'stream-ended',
   'recording-ended',
   'program-frame',
-  'program-feed-demand'
+  'program-feed-demand',
+  'ndi-receiver-state'
 ]);
 
 /** Listener identity map so removeListener() can find the wrapper. */

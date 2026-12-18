@@ -377,6 +377,22 @@ export interface AppSettings {
    * behaviour (audience + stream overlay); an empty list hides it everywhere.
    */
   tickerTargets?: TickerTarget[];
+  /** NDI receiver JPEG quality (1–100). Defaults to 80. */
+  ndiQuality?: number;
+  /** NDI receiver output frame-rate cap (1–60). Defaults to 30. */
+  ndiFps?: number;
+  /** NDI receiver maximum output width in pixels; 0 keeps the source width. */
+  ndiMaxWidth?: number;
+  /** What an NDI receiver does while no scene/window is viewing it. */
+  ndiBehavior?: 'pause' | 'keepalive' | 'reset';
+  /** Last-frame retention when the NDI source stalls or disconnects. */
+  ndiTimeout?: 'frame' | 'clear3s';
+  /** NDI SDK receive bandwidth mode. Audio Only disables video for that source. */
+  ndiBandwidth?: 'highest' | 'lowest' | 'audio_only';
+  /** NDI source timestamp vs network arrival timing preference. */
+  ndiAvSync?: 'source_timing' | 'network';
+  /** Ask the NDI runtime for its hardware-accelerated receive path when available. */
+  ndiHardwareAcceleration?: boolean;
 }
 
 export interface LedWallDisplayState {

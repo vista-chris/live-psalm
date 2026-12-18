@@ -468,7 +468,12 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
       const release = acquireMjpegStream(
         candidates,
         bitmap => {
-          if (!disposed) browsersRef.current[elementId] = bitmap;
+          if (!disposed) {
+            browsersRef.current[elementId] = bitmap;
+            // A recovered NDI receiver (or a reconnected HTTP MJPEG source)
+            // has delivered a fresh frame; clear the earlier unavailable note.
+            setSourceError(null);
+          }
         },
         (message) => {
           if (disposed) return;
