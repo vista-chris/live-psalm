@@ -8,6 +8,8 @@ import { captureDesktop } from './sources';
 import { acquireStream, releaseStream } from './sourceStreams';
 import { acquireMjpegStream, resolveDirectMjpegUrls } from './mjpegStreams';
 import { createNdiAudioStream } from './ndiAudio';
+import { GpuSceneCompositor, isGpuCompositorSupported } from './gpuCompositor';
+import { sceneActivation } from './sceneActivation';
 import { StorageService } from '../services/storage';
 import { getElectronIpc } from '../services/electronBridge';
 import { useSceneLibrary } from './store';
@@ -15,6 +17,8 @@ import { setSceneAudioTracks } from './sceneAudio';
 import { SceneAudioMixer } from './sceneAudioMix';
 import { rawAudioConstraints } from '../services/audioConstraints';
 import { loadAssetUrls, resolveSource } from './assetUrls';
+
+let nextSceneSurfaceId = 1;
 
 interface SceneCanvasProps {
   scene: SceneDocument;
@@ -93,14 +97,9 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
   const audioStreamsRef = React.useRef<Record<string, MediaStream>>({});
   const ndiAudioHandlesRef = React.useRef<Record<string, { stream: MediaStream; dispose: () => void }>>({});
   const audioMixerRef = React.useRef<SceneAudioMixer | null>(null);
+  const sceneSurfaceIdRef = React.useRef('');
+  if (!sceneSurfaceIdRef.current) sceneSurfaceIdRef.current = `scene-surface-${nextSceneSurfaceId++}`;
   const syncMediaAudioRef = React.useRef<() => void>(() => {});
-  const audioElements = React.useMemo(() => scene.elements.filter(element => element.type === 'audioInput'), [scene]);
-  const audioKey = audioElements.map(element => (element.type === 'audioInput' ? element.id + ':' + element.deviceId : '')).join('|');
-  const mediaAudioKey = scene.elements
-    .filter((element): element is MediaElement => element.type === 'media')
-    .map(element => `${element.id}:${element.audioEnabled ? 1 : 0}:${element.volume}`)
-    .join('|');
-
   const library = useSceneLibrary();
   const scenesById = React.useMemo(() => {
     const map: Record<string, SceneDocument> = {};
@@ -109,6 +108,31 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     });
     return map;
   }, [library]);
+
+  const activationSnapshot = React.useSyncExternalStore(
+    sceneActivation.subscribe,
+    sceneActivation.getSnapshot,
+    sceneActivation.getSnapshot
+  );
+  React.useEffect(() => {
+    const surfaceId = sceneSurfaceIdRef.current;
+    sceneActivation.updateSurface(surfaceId, scene, scenesById);
+    return () => sceneActivation.removeSurface(surfaceId);
+  }, [scene, scenesById]);
+  const activeElementIds = React.useMemo(
+    () => new Set(activationSnapshot.elementsBySurface[sceneSurfaceIdRef.current] || []),
+    [activationSnapshot]
+  );
+
+  const audioElements = React.useMemo(
+    () => scene.elements.filter(element => element.type === 'audioInput' && activeElementIds.has(element.id)),
+    [scene, activeElementIds]
+  );
+  const audioKey = audioElements.map(element => (element.type === 'audioInput' ? element.id + ':' + element.deviceId : '')).join('|');
+  const mediaAudioKey = scene.elements
+    .filter((element): element is MediaElement => element.type === 'media' && activeElementIds.has(element.id))
+    .map(element => `${element.id}:${element.audioEnabled ? 1 : 0}:${element.volume}`)
+    .join('|');
 
   const canvasWidth = scene.canvas.width;
   const canvasHeight = scene.canvas.height;
@@ -123,13 +147,14 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     () =>
       scene.elements.filter(
         element =>
-          element.type === 'camera' ||
-          element.type === 'videoDevice' ||
-          element.type === 'display' ||
-          element.type === 'window' ||
-          element.type === 'media'
+          activeElementIds.has(element.id) &&
+          (element.type === 'camera' ||
+            element.type === 'videoDevice' ||
+            element.type === 'display' ||
+            element.type === 'window' ||
+            element.type === 'media')
       ),
-    [scene]
+    [scene, activeElementIds]
   );
 
   const sourceKey = sourceElements
@@ -148,8 +173,8 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     .join('|');
 
   const browserElements = React.useMemo(
-    () => scene.elements.filter(element => element.type === 'browser'),
-    [scene]
+    () => scene.elements.filter(element => element.type === 'browser' && activeElementIds.has(element.id)),
+    [scene, activeElementIds]
   );
   const browserKey = browserElements
     .map(element =>
@@ -171,7 +196,10 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     const mixer = audioMixerRef.current;
     if (!mixer) return;
     const sources = scene.elements
-      .filter((element): element is MediaElement => element.type === 'media')
+      .filter(
+        (element): element is MediaElement =>
+          element.type === 'media' && activeElementIds.has(element.id)
+      )
       .map(element => ({
         id: element.id,
         video: mediaRef.current[element.id] || null,
@@ -629,6 +657,9 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     let frame = 0;
     let running = true;
     let lastPaint = 0;
+    let gpu: GpuSceneCompositor | null = null;
+    let context2d: CanvasRenderingContext2D | null = null;
+    let backendChecked = false;
 
     const paint = (now: number) => {
       if (!running) return;
@@ -645,36 +676,54 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
       lastPaint = now;
 
       const canvas = canvasRef.current;
-      const context = canvas?.getContext('2d');
-      if (canvas && context) {
+      if (canvas) {
+        if (!backendChecked) {
+          backendChecked = true;
+          // Small multiview tiles stay on Canvas2D to avoid exhausting the
+          // browser's WebGL context budget with a context per thumbnail.
+          if (canvas.width >= 960 && canvas.height >= 540 && isGpuCompositorSupported()) {
+            try {
+              gpu = new GpuSceneCompositor(canvas);
+            } catch {
+              gpu = null;
+            }
+          }
+          if (!gpu) context2d = canvas.getContext('2d');
+          try {
+            canvas.dataset.renderBackend = gpu ? 'webgl2-linear' : 'canvas2d';
+          } catch {}
+        }
+        if (gpu) {
+          try {
+            gpu.resize(canvas.width, canvas.height);
+          } catch {
+            /* a resize during teardown must not break the paint loop */
+          }
+        }
         const signature = sceneAnimationSignature(current.scene);
         if (signature !== animationSignatureRef.current) {
           animationSignatureRef.current = signature;
           animationStartedAtRef.current = now;
         }
         const animationTimeMs = Math.max(0, now - animationStartedAtRef.current);
-        drawScene(
-          context,
-          current.scene,
-          {
-            slide: current.slide,
-            theme: current.theme,
-            timeMs: animationTimeMs,
-            videos: videosRef.current,
-            media: mediaRef.current,
-            browsers: browsersRef.current,
-            assets: current.assets,
-            scenes: current.scenesById,
-            itemBackground: current.itemVideoBgUrl
-              ? { url: current.itemVideoBgUrl, type: current.itemVideoBgType }
-              : null,
-            globalBackground: current.globalVideoBgUrl
-              ? { url: current.globalVideoBgUrl, type: current.globalVideoBgType }
-              : null
-          },
-          canvas.width,
-          canvas.height
-        );
+        const renderContext = {
+          slide: current.slide,
+          theme: current.theme,
+          timeMs: animationTimeMs,
+          videos: videosRef.current,
+          media: mediaRef.current,
+          browsers: browsersRef.current,
+          assets: current.assets,
+          scenes: current.scenesById,
+          itemBackground: current.itemVideoBgUrl
+            ? { url: current.itemVideoBgUrl, type: current.itemVideoBgType }
+            : null,
+          globalBackground: current.globalVideoBgUrl
+            ? { url: current.globalVideoBgUrl, type: current.globalVideoBgType }
+            : null
+        };
+        if (gpu) gpu.render(current.scene, renderContext, canvas.width, canvas.height);
+        else if (context2d) drawScene(context2d, current.scene, renderContext, canvas.width, canvas.height);
       }
     };
 
@@ -682,6 +731,8 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     return () => {
       running = false;
       cancelAnimationFrame(frame);
+      gpu?.dispose();
+      gpu = null;
     };
   }, []);
 

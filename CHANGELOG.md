@@ -5,6 +5,26 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.12] - 2026-12-18
+
+### Added
+
+- Added a color-managed WebGL2 scene compositor for full-size broadcast/preview
+  canvases. Video-like layers are uploaded as textures and transformed, masked,
+  alpha-blended and encoded to sRGB in linear light; complex text/vector/slide
+  layers use cached transparent textures. Canvas2D remains the automatic
+  fallback and small multiview tiles stay on Canvas2D to conserve WebGL
+  contexts. HDR output is intentionally deferred.
+- Added closed-loop adaptive bitrate for WebCodecs streams. Transport queue
+  pressure, latency, dropped packets and keyframe-recovery state can step the
+  live encoder down; stable periods probe upward again, and the learned bitrate
+  is preserved across reconnects.
+- Reconnect now uses up to 20 jittered exponential-backoff attempts (1.7×,
+  capped at 60 s) instead of five fixed attempts ending after ~31 seconds.
+- Added an explicit scene/source activation graph. Hidden scene elements no
+  longer acquire capture devices/browsers/NDI or contribute audio; nested
+  visible scenes are walked with cycle/depth protection.
+
 ## [1.5.11] - 2026-12-18
 
 ### Fixed
@@ -275,7 +295,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.11]: https://github.com/vista-chris/live-psalm/compare/v1.5.10...v1.5.11
+[1.5.12]: https://github.com/vista-chris/live-psalm/compare/v1.5.11...v1.5.12
+[1.5.11]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.11
 [1.5.10]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.10
 [1.5.9]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.9
 [1.5.8]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.8

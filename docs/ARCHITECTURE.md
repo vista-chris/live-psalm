@@ -76,8 +76,11 @@ the matrix.
 | Operator state | `src/App.tsx` | service, songs, media, themes, live/preview |
 | Broadcast bus | `src/services/broadcast.ts` | BroadcastChannel + IPC + SSE fan-out |
 | Scene model | `src/scene/{types,store,sources,render,SceneCanvas}.ts` | source model, rendering, editor state |
+| GPU compositor | `src/scene/gpuCompositor.ts` | WebGL2 linear-light layer compositor with cached Canvas2D content layers and Canvas2D fallback |
+| Scene activation | `src/scene/sceneActivation.ts` | explicit visible-scene/element/source dependency graph across render surfaces |
 | Broadcast compositor | `src/services/broadcastCompositor.ts` | 2D canvas render of a broadcast scene |
 | WebCodecs | `src/services/{webcodecsStreamer,framePacing,mediaClock,audioClockDrift,broadcastManager,mediaTransportSender}.ts` | renderer-side H.264/AAC, common clock, pacing, recovery and error routing |
+| Stream recovery | `src/services/streamRecovery.ts` | closed-loop adaptive bitrate controller and jittered reconnect backoff |
 | Storage | `src/services/{storage,mediaVault,broadcastStudioStorage}.ts` | localStorage documents, IndexedDB media |
 | Audio | `src/services/audioMonitor*.ts` | device metering and monitoring (renderer) |
 
@@ -146,6 +149,34 @@ keyframe. If recovery is exhausted, or the transport fails, the manager stops
 the entire main session with the error text. The existing `stream-state`
 error handler then stops local capture and runs the broadcast reconnect loop,
 so video, audio and FFmpeg are never left running independently.
+
+For WebCodecs, `streamRecovery.ts` supplies a closed-loop bitrate controller:
+the 1-second telemetry callback evaluates transport queue pressure, latency,
+dropped packets and keyframe-recovery state; congestion steps the live encoder
+down via `WebCodecsStreamer.setBitrate`, and stable periods probe upward. The
+last applied bitrate is retained across reconnects. Reconnect uses up to 20
+jittered exponential-backoff attempts (1.7×, capped at 60 s) instead of five
+attempts ending after about 31 seconds.
+
+### 4.2a GPU/color-managed scene compositing and source activation
+
+When WebGL2 is available, full-size `SceneCanvas` surfaces use
+`GpuSceneCompositor`. Camera, capture, video-device, media and browser/NDI
+layers are uploaded directly as textures and transformed/masked/blended in
+linear light (`EXT_color_buffer_float` RGBA16F when available, RGBA8 linear
+fallback target). Text, shapes, slides and nested scenes are rendered through
+the existing `drawSceneElement` code into cached transparent layer canvases;
+the GPU composites those too. The final pass converts linear light to sRGB.
+Small multiview tiles stay on the Canvas2D path to limit WebGL contexts.
+Setting `localStorage.live_psalms_disable_webgl_compositor='1'` forces the
+Canvas2D fallback. HDR output is intentionally not enabled yet.
+
+`SceneActivationGraph` registers each render surface's root scene and walks
+only visible elements (plus visible nested scenes, with depth/cycle guards).
+SceneCanvas's camera/media/browser/NDI/audio acquisition and media-audio mixing
+are gated by the resulting active element ids, so hidden elements release
+devices/streams and do not contribute audio. `activeSourceKeys` is the logical
+source dependency set for diagnostics/tests.
 
 ### 4.3 Recording
 

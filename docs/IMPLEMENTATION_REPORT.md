@@ -624,7 +624,9 @@ temporarily rolled back phase 8 NDI after field reliability issues;
 restore-defaults button. **1.5.11** makes hardware acceleration, framesync,
 audio routing/sync and timeout detection effective, removes the inaccurate
 YUV colour controls, and adds discovery caching, unique receiver names and
-idle-process cleanup in 3.31.
+idle-process cleanup in 3.31. **1.5.12** begins the GPU/color-managed
+compositor pipeline, closed-loop dynamic bitrate, resilient reconnect and
+explicit scene activation graph in 3.32.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -835,6 +837,34 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   removed because our BGRX receive path lets the NDI runtime perform the
   conversion; the remaining controls are real. Bandwidth defaults to Highest.
 
+### 3.32 GPU/color-managed compositor, adaptive bitrate and activation graph
+
+- **GPU compositing:** added `src/scene/gpuCompositor.ts`. Full-size canvases
+  use a WebGL2 linear-light pipeline when available: video-like layers
+  (camera/capture/video device/media/browser/NDI) are uploaded directly as
+  textures and transformed/masked/blended on the GPU; text, shapes, slides and
+  nested scenes are rasterized into cached transparent layer textures. Output
+  is encoded sRGB once at the final pass. Canvas2D remains the fallback and
+  small multiview tiles stay on Canvas2D to conserve WebGL contexts. Set
+  `localStorage.live_psalms_disable_webgl_compositor = '1'` to force the
+  fallback. HDR is deliberately not enabled yet; the float linear target leaves
+  the presentation pass ready for later HLG/PQ work.
+- **Closed-loop adaptive bitrate:** added `src/services/streamRecovery.ts`.
+  The WebCodecs resize path uses `WebCodecsStreamer.setBitrate` in response to
+  transport queue pressure, latency, dropped packets, and newly entered
+  keyframe-recovery state, then probes upward during stable periods. The
+  learned bitrate persists across reconnect attempts. This is a first live
+  control loop; the native/FFmpeg paths still use their existing bitrate
+  settings.
+- **Resilient reconnect:** reconnect now allows 20 attempts with jittered
+  exponential backoff (1.7×, capped at 60 s) and logs the next retry time.
+- **Explicit activation graph:** added `src/scene/sceneActivation.ts`.
+  `SceneCanvas` registers its scene surface and only visible root elements
+  remain active. Hidden elements release camera/browser/media/NDI/audio-input
+  sources and no longer join the audio mix. Visible nested scenes are walked
+  with depth/cycle protection; `activeSourceKeys` exposes the logical capture
+  dependencies for tests/diagnostics.
+
 ---
 
 ## 4. Tests and results
@@ -845,7 +875,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (37 files) | `npx vitest run` | **306 passed** (includes band-placement, scene-effects, bible-storage recovery, NDI manager audio/timeout/idle options, theme-scope, background-resolution/rehydration and saved-data migration cases) |
+| Unit (39 files) | `npx vitest run` | **314 passed** (includes band-placement, scene-effects, bible-storage recovery, NDI manager audio/timeout/idle options, stream recovery/adaptive bitrate, scene activation, theme-scope, background-resolution/rehydration and saved-data migration cases) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |

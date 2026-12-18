@@ -29,6 +29,11 @@ import { WebCodecsStreamer } from '../services/webcodecsStreamer';
 import { BroadcastManager } from '../services/broadcastManager';
 import { AudioInputGraph } from '../services/audioInputGraph';
 import {
+  AdaptiveBitrateController,
+  MAX_RECONNECT_ATTEMPTS,
+  reconnectDelayMs
+} from '../services/streamRecovery';
+import {
   MediaTransportSender,
   RecorderPacketPump,
   stopMediaRecorder
@@ -206,6 +211,8 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
     return unsubscribe;
   }, []);
   const streamerRef = useRef<WebCodecsStreamer | null>(null);
+  const adaptiveBitrateRef = useRef<AdaptiveBitrateController | null>(null);
+  const adaptiveKbpsRef = useRef<number | null>(null);
   const broadcastManagerRef = useRef<BroadcastManager | null>(null);
   const framePumpRef = useRef<number | null>(null);
   const reconnectAttemptRef = useRef(0);
@@ -225,6 +232,7 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
 
       const streamer = streamerRef.current;
       streamerRef.current = null;
+      adaptiveBitrateRef.current = null;
       if (streamer) {
         try {
           await streamer.stop();
@@ -483,8 +491,7 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
           stopLocal();
           return;
         }
-        const MAX_ATTEMPTS = 5;
-        if (reconnectAttemptRef.current >= MAX_ATTEMPTS) {
+        if (reconnectAttemptRef.current >= MAX_RECONNECT_ATTEMPTS) {
           streamStatus.finish(reason);
           stopLocal();
           setStreamLog(prev => [...prev, `${reason} Reconnect attempts exhausted.`]);
@@ -492,8 +499,8 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
         }
         reconnectAttemptRef.current += 1;
         const attempt = reconnectAttemptRef.current;
-        const delayMs = Math.min(16000, 1000 * 2 ** (attempt - 1));
-        setStreamLog(prev => [...prev, `${reason} Reconnecting in ${Math.round(delayMs / 1000)} s (attempt ${attempt}/${MAX_ATTEMPTS})`]);
+        const delayMs = reconnectDelayMs(attempt);
+        setStreamLog(prev => [...prev, `${reason} Reconnecting in ${(delayMs / 1000).toFixed(1)} s (attempt ${attempt}/${MAX_RECONNECT_ATTEMPTS})`]);
         stopLocal();
         void (async () => {
           await stopCapture({ discard: true });
@@ -562,6 +569,8 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
       if (currentState === 'live' || currentState === 'connecting') return true;
       manualStopRef.current = false;
       reconnectAttemptRef.current = 0;
+      adaptiveKbpsRef.current = null;
+      adaptiveBitrateRef.current = null;
     }
     const key = getKey(activePlatform);
     if (!key.key.trim()) {
@@ -572,11 +581,13 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
     const supportsH264 =
       typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('video/webm;codecs=h264');
     const preferredCodec: 'h264' | 'vp8' = supportsH264 ? 'h264' : 'vp8';
-    const adaptiveFactor = reconnecting ? Math.max(0.5, 1 - 0.2 * (reconnectAttemptRef.current - 1)) : 1;
-    const streamBitrate = Math.max(800, Math.round(quality.bitrate * adaptiveFactor));
-    if (adaptiveFactor < 1) {
-      setStreamLog(prev => [...prev, `Reducing bitrate to ${streamBitrate} kbps after repeated drops.`]);
-    }
+    // Keep the latest closed-loop bitrate across reconnects. A fresh operator
+    // start begins at the quality profile's configured bitrate.
+    const streamBitrate = Math.max(
+      400,
+      Math.min(quality.bitrate, Math.round(adaptiveKbpsRef.current || quality.bitrate))
+    );
+    if (!reconnecting) adaptiveKbpsRef.current = streamBitrate;
     const rtmpUrl = getRtmpUrl(activePlatform);
 
     if (!ipc) {
@@ -676,6 +687,11 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
         broadcastManagerRef.current = manager;
         const streamer = new WebCodecsStreamer();
         streamerRef.current = streamer;
+        const adaptive = new AdaptiveBitrateController({
+          initialKbps: streamBitrate,
+          maxKbps: quality.bitrate
+        });
+        adaptiveBitrateRef.current = adaptive;
         const videoSender = new MediaTransportSender({
           label: 'WebCodecs video',
           channel: 'stream-video-chunk',
@@ -715,11 +731,40 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
           onInfo: message => setStreamLog(prev => [...prev, message]),
           onStats: stats => {
             streamStatus.applyStats({ webcodecs: stats });
+            const videoStats = videoSender.getStats();
+            const decision = adaptive.sample({
+              nowMs: performance.now(),
+              video: {
+                lastLatencyMs: videoStats.lastLatencyMs,
+                averageLatencyMs: videoStats.averageLatencyMs,
+                queuedBytes: videoStats.queuedBytes,
+                maxQueuedBytes: videoStats.maxQueuedBytes,
+                awaitingKeyframe: videoStats.awaitingKeyframe,
+                packetsDropped: videoStats.packetsDropped,
+                bytesDropped: videoStats.bytesDropped
+              },
+              encoderQueueSize: stats.queueSize
+            });
+            if (decision && streamerRef.current === streamer) {
+              void streamer
+                .setBitrate(decision.kbps)
+                .then(applied => {
+                  adaptive.markApplied(decision.kbps, applied);
+                  if (applied) {
+                    adaptiveKbpsRef.current = decision.kbps;
+                    setStreamLog(prev => [
+                      ...prev,
+                      `Adaptive bitrate ${decision.kbps} kbps (${decision.reason}: ${decision.detail}).`
+                    ]);
+                  }
+                })
+                .catch(() => adaptive.markApplied(decision.kbps, false));
+            }
             ipc.send('broadcast-diagnostics-report', {
               kind: 'stream',
               webcodecs: stats,
               transports: {
-                video: videoSender.getStats(),
+                video: videoStats,
                 ...(audioSender ? { audio: audioSender.getStats() } : {})
               }
             });
