@@ -5,6 +5,17 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.14] - 2026-12-18
+
+### Fixed
+
+- Fixed presenting image/media slides on the Broadcast scene canvas: scenes
+  without an explicit presentation element now draw the live slide's effective
+  background (slide > item > global > theme) instead of masking it with the
+  scene's static canvas background. The theme's Background blur, live opacity
+  and scrim are applied; video backgrounds are played through a muted looped
+  element. Presentation slides and nested scene renders are unchanged.
+
 ## [1.5.13] - 2026-12-18
 
 ### Removed
@@ -303,7 +314,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.13]: https://github.com/vista-chris/live-psalm/compare/v1.5.12...v1.5.13
+[1.5.14]: https://github.com/vista-chris/live-psalm/compare/v1.5.13...v1.5.14
+[1.5.13]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.13
 [1.5.12]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.12
 [1.5.11]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.11
 [1.5.10]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.10

@@ -627,6 +627,8 @@ YUV colour controls, and adds discovery caching, unique receiver names and
 idle-process cleanup in 3.31. **1.5.12** adds closed-loop dynamic bitrate,
 resilient reconnect and the explicit scene activation graph in 3.32, together
 with an initial GPU compositor that was removed again in **1.5.13**.
+**1.5.14** fixes the Broadcast scene canvas masking live image/media
+backgrounds and theme blur in 3.34.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -861,6 +863,17 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   removed from `render.ts` and `gpuCompositor.ts` is deleted.
 - The closed-loop adaptive bitrate, resilient reconnect and scene/source
   activation graph from 3.32 remain in place.
+
+### 3.34 Preserve live image/media backgrounds on Broadcast scenes
+
+- Fixed Broadcast `SceneCanvas` masking the live image/media background with
+  the saved scene's static canvas background. Legacy (non-presentation) live
+  slides now draw the effective live background (slide > item > global >
+  theme), including the theme's Background blur, live opacity and scrim.
+- Pure image/media slides use contain framing with full opacity; text-bearing
+  slides use cover with live opacity. Video backgrounds use a muted looping
+  video element for non-pure slides and play once for pure foreground video.
+  Presentation fallback and nested scene rendering are unchanged.
 
 ---
 
