@@ -1,4 +1,5 @@
 import React from 'react';
+import { Check } from 'lucide-react';
 import { Theme, Slide, MediaAsset, PlaylistItem, ProjectorLayout } from '../types/presentation';
 import { StorageService } from '../services/storage';
 import { CustomFont } from '../services/fontVault';
@@ -49,6 +50,32 @@ const FONT_STACK = ['Inter', 'Cinzel', 'Outfit', 'Montserrat', 'Playfair Display
 const clampInt = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, Math.round(value)));
 
+/** Tiny wireframe preview of where the top, main and bottom bands sit. */
+const BandPlacementSkeleton: React.FC<{ placement: 'edges' | 'grouped' }> = ({ placement }) => {
+  const grouped = placement === 'grouped';
+  return (
+    <span
+      aria-hidden="true"
+      className="relative block h-16 w-full overflow-hidden rounded border border-border/70 bg-black"
+    >
+      <span
+        className={cn(
+          'flex h-full w-full flex-col items-center px-2 py-1.5',
+          grouped ? 'justify-center gap-[3px]' : 'justify-between gap-1'
+        )}
+      >
+        <span className="block h-[4px] w-[28%] rounded-full bg-amber-300/80" />
+        <span className="flex w-full flex-col items-center gap-[3px]">
+          <span className="block h-[5px] w-[62%] rounded-sm bg-foreground/80" />
+          <span className="block h-[5px] w-[84%] rounded-sm bg-foreground/80" />
+          <span className="block h-[5px] w-[70%] rounded-sm bg-foreground/80" />
+        </span>
+        <span className="block h-[4px] w-[22%] rounded-full bg-amber-300/60" />
+      </span>
+    </span>
+  );
+};
+
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   theme,
   onUpdateTheme,
@@ -81,6 +108,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const showTop = theme.showTopZone !== false;
   const showBottom = theme.showBottomZone !== false;
   const mainVerticalAlign = theme.mainVerticalAlign || 'middle';
+  const bandPlacement = theme.bandPlacement === 'grouped' ? 'grouped' : 'edges';
   const scopeOption =
     CONTENT_SCOPE_OPTIONS.find(option => option.id === themeContext) || CONTENT_SCOPE_OPTIONS[0];
   const sectionDefaultSize =
@@ -233,8 +261,61 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               {/* Sections — VideoPsalm-style top / main / bottom bands */}
               <FieldGroup
                 title="Sections"
-                description="Top and bottom sit at the screen edges; the main band keeps almost the whole frame."
+                description="Choose whether the top and bottom bands hug the screen edges or sit close to the main section."
               >
+                <Field
+                  label="Section placement"
+                  hint="The skeleton preview shows where the small top/bottom bands sit relative to the main text."
+                >
+                  <div
+                    role="group"
+                    aria-label="Top and bottom section placement"
+                    className="grid grid-cols-2 gap-2"
+                  >
+                    {(
+                      [
+                        {
+                          id: 'grouped' as const,
+                          label: 'Close to main',
+                          description: 'Top & bottom follow the main text.'
+                        },
+                        {
+                          id: 'edges' as const,
+                          label: 'Screen edges',
+                          description: 'Current layout: bands stay at the edges.'
+                        }
+                      ]
+                    ).map(option => {
+                      const selected = bandPlacement === option.id;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          onClick={() => onUpdateTheme({ bandPlacement: option.id })}
+                          aria-pressed={selected}
+                          data-testid={`band-placement-${option.id}`}
+                          title={option.description}
+                          className={cn(
+                            'rounded-md border p-1.5 text-left transition-colors',
+                            selected
+                              ? 'border-accent bg-accent/10 ring-1 ring-accent/30'
+                              : 'border-border bg-background/40 hover:border-ring/60'
+                          )}
+                        >
+                          <BandPlacementSkeleton placement={option.id} />
+                          <span className="mt-1.5 flex items-center justify-between gap-1">
+                            <span className="text-2xs font-medium text-foreground">{option.label}</span>
+                            {selected && <Check className="h-3 w-3 shrink-0 text-accent" aria-hidden="true" />}
+                          </span>
+                          <span className="mt-0.5 block text-[10px] leading-snug text-muted-foreground">
+                            {option.description}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </Field>
+
                 <ZoneSizeRow
                   label="Top"
                   value={topSize}

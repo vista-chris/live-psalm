@@ -607,7 +607,8 @@ minor release is **1.2.0**.
 The theme/background corrections in 3.20 are released as the **1.2.1** patch;
 **1.2.2** restores effective backgrounds on the slide-selector cards too, and
 **1.2.3** rebinds vault-backed background URLs in per-theme overrides after a
-restart so custom backgrounds are not lost.
+restart so custom backgrounds are not lost. **1.3.0** adds the selectable
+close-to-main/band-at-edges placement in 3.21.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -644,6 +645,23 @@ tag against the package version, and uploads assets for that tag. The local
   by Program and Audience rendering, including far mode. Program/Audience no
   longer clamp low opacity values or force white main text in far mode.
 
+### 3.21 Top/bottom band placement choices
+
+`Theme.bandPlacement` adds two choices to Slide settings → Sections:
+
+- **Close to main** (`grouped`): the top and bottom bands stack around the
+  main section with an 18px design-space gap. The main band sizes to its text
+  (up to 68% of the frame), and the stack follows the Main vertical alignment
+  choice.
+- **Screen edges** (`edges`): the current/default layout, keeping the top and
+  bottom bands pinned near the screen edges with the main band flexible between
+  them.
+
+Both choices are shown as clickable miniature skeletons in the Sections panel:
+amber bars represent the top/bottom bands and the three pale bars represent
+main text. `SlideTextBands` now applies the selected placement on Preview,
+Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
+
 ---
 
 ## 4. Tests and results
@@ -654,7 +672,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (34 files) | `npx vitest run` | **289 passed** (includes theme-scope, background-resolution/rehydration and saved-data migration regression cases) |
+| Unit (35 files) | `npx vitest run` | **292 passed** (includes band-placement, theme-scope, background-resolution/rehydration and saved-data migration cases) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |

@@ -64,6 +64,9 @@ export const SlideTextBands: React.FC<{
   const showTopZone = theme.showTopZone !== false;
   const showBottomZone = theme.showBottomZone !== false;
   const mainVerticalAlign = theme.mainVerticalAlign || 'middle';
+  const groupedBands = theme.bandPlacement === 'grouped';
+  const groupedJustify =
+    mainVerticalAlign === 'top' ? 'flex-start' : mainVerticalAlign === 'bottom' ? 'flex-end' : 'center';
   const isPureMediaSlide = !!(slide && slide.backgroundUrl && !slide.content?.trim());
 
   const sizing = useMemo(
@@ -80,7 +83,16 @@ export const SlideTextBands: React.FC<{
   const fittedPx = useAutoFitFontSize(
     mainContainerRef,
     mainTextRef,
-    [slide?.content, slide?.title, theme.fontFamily, theme.fontSize, theme.italic, farMode, frame.width],
+    [
+      slide?.content,
+      slide?.title,
+      theme.fontFamily,
+      theme.fontSize,
+      theme.italic,
+      theme.bandPlacement,
+      farMode,
+      frame.width
+    ],
     { minPx: 16, maxPx: mainZonePx, startPx: mainZonePx }
   );
 
@@ -135,7 +147,14 @@ export const SlideTextBands: React.FC<{
         {slide ? (
           <div
             className="flex h-full w-full flex-col items-center"
-            style={{ paddingTop: '1.5%', paddingBottom: '1.5%', paddingLeft: '2%', paddingRight: '2%' }}
+            style={{
+              paddingTop: '1.5%',
+              paddingBottom: '1.5%',
+              paddingLeft: '2%',
+              paddingRight: '2%',
+              justifyContent: groupedBands ? groupedJustify : undefined,
+              rowGap: groupedBands ? '18px' : undefined
+            }}
           >
             {showTopZone && (slide.title || slide.sectionLabel) && (
               <div className="flex w-full shrink-0 items-start justify-center" style={{ maxHeight: '14%' }}>
@@ -157,15 +176,18 @@ export const SlideTextBands: React.FC<{
 
             <div
               ref={mainContainerRef}
-              className="flex w-full flex-1 flex-col items-center overflow-hidden"
+              className="flex w-full flex-col items-center overflow-hidden"
               style={{
                 minHeight: 0,
-                justifyContent:
-                  mainVerticalAlign === 'top'
-                    ? 'flex-start'
-                    : mainVerticalAlign === 'bottom'
-                    ? 'flex-end'
-                    : 'center'
+                flex: groupedBands ? '0 1 auto' : '1 1 0%',
+                maxHeight: groupedBands ? '68%' : undefined,
+                justifyContent: groupedBands
+                  ? 'flex-start'
+                  : mainVerticalAlign === 'top'
+                  ? 'flex-start'
+                  : mainVerticalAlign === 'bottom'
+                  ? 'flex-end'
+                  : 'center'
               }}
             >
               <div

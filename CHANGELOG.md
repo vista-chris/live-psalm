@@ -5,6 +5,17 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.3.0] - 2026-12-17
+
+### Added
+
+- Slide settings → Sections now offers two top/bottom band placements, each
+  shown as a clickable skeleton preview:
+  - **Close to main** groups the top and bottom bands around the main text.
+  - **Screen edges** is the current/default edge layout.
+  The setting is stored per theme like the other slide settings and applies to
+  Preview, Program and Audience output.
+
 ## [1.2.3] - 2026-12-17
 
 ### Fixed
@@ -102,7 +113,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.2.3]: https://github.com/vista-chris/live-psalm/compare/v1.2.2...v1.2.3
+[1.3.0]: https://github.com/vista-chris/live-psalm/compare/v1.2.3...v1.3.0
+[1.2.3]: https://github.com/vista-chris/live-psalm/releases/tag/v1.2.3
 [1.2.2]: https://github.com/vista-chris/live-psalm/releases/tag/v1.2.2
 [1.2.1]: https://github.com/vista-chris/live-psalm/releases/tag/v1.2.1
 [1.2.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.2.0

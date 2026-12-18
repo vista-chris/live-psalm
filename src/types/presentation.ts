@@ -233,6 +233,12 @@ export interface Theme {
   showTopZone?: boolean;
   showBottomZone?: boolean;
   /**
+   * Where the top/bottom bands sit relative to the main text.
+   * `edges` is the historical layout; `grouped` keeps them close to the main
+   * section as one compact stack.
+   */
+  bandPlacement?: 'edges' | 'grouped';
+  /**
    * Where the main band text sits inside the band it is given.
    * `middle` is the historical behaviour and the default.
    */
