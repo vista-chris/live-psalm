@@ -610,7 +610,8 @@ The theme/background corrections in 3.20 are released as the **1.2.1** patch;
 restart so custom backgrounds are not lost. **1.3.0** adds the selectable
 close-to-main/band-at-edges placement in 3.21. **1.4.0** adds the display
 polish and scene editor effects in 3.22. **1.5.0** adds the direct scene
-canvas interactions and stage redesign correction in 3.23.
+canvas interactions and stage redesign correction in 3.23. **1.5.1** corrects
+the stage design match, context menu pointer layer and crop colour in 3.24.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -707,8 +708,18 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   surfaces rather than only continuous loop presets showing motion. Ordinary
   text edits do not restart the animation.
 - Stage display now uses the first shadcn/ui stage redesign after the original
-  design (`e7d21de`), rather than the pre-shadcn dark dashboard.
+  design (`a6b59b0`), rather than the pre-shadcn dark dashboard.
   Tests: `scene-effects.test.ts` (5).
+
+### 3.24 Scene canvas interaction corrections
+
+- The scene-canvas context menu is rendered inside the editor dialog layer so
+  its options receive pointer events and dismiss correctly.
+- Alt-drag cropping now overlays every trimmed side in amber and changes the
+  selection border to amber while cropping, making the cropped region clear.
+- Stage display matches the screenshots from the initial shadcn redesign
+  (`a6b59b0`): black stage-confidence surface, STAGE reference rail with
+  translation/subtitle and right-aligned timer, plus NEXT and Notes panels.
 
 ---
 

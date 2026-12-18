@@ -5,6 +5,18 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.1] - 2026-12-18
+
+### Fixed
+
+- Restored the exact initial shadcn/ui stage display matching the supplied
+  screenshots: STAGE reference rail, NKJV/subtitle metadata, right-aligned
+  timer, NEXT panel and Notes panel.
+- Scene canvas right-click actions now work: the menu is mounted inside the
+  dialog layer, so options are clickable and dismiss correctly.
+- Alt-drag cropping now shades each trimmed side in amber and switches the
+  selection border to amber while cropping.
+
 ## [1.5.0] - 2026-12-18
 
 ### Added
@@ -164,7 +176,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.0]: https://github.com/vista-chris/live-psalm/compare/v1.4.0...v1.5.0
+[1.5.1]: https://github.com/vista-chris/live-psalm/compare/v1.5.0...v1.5.1
+[1.5.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.0
 [1.4.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.4.0
 [1.3.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.3.0
 [1.2.3]: https://github.com/vista-chris/live-psalm/releases/tag/v1.2.3

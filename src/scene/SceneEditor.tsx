@@ -1,5 +1,4 @@
 import React from 'react';
-import { createPortal } from 'react-dom';
 import { cn } from '../lib/utils';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../components/ui/dialog';
@@ -93,6 +92,10 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
   const [snapEnabled, setSnapEnabled] = React.useState(true);
   const [guides, setGuides] = React.useState<{ x?: number; y?: number }>({});
   const [marquee, setMarquee] = React.useState<{ x: number; y: number; width: number; height: number } | null>(null);
+  const [cropPreview, setCropPreview] = React.useState<{
+    elementId: string;
+    startFrame: SceneFrame;
+  } | null>(null);
   const [contextMenu, setContextMenu] = React.useState<{
     x: number;
     y: number;
@@ -109,6 +112,7 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
   const [ndiError, setNdiError] = React.useState('');
   const stageRef = React.useRef<HTMLDivElement>(null);
   const stageContainerRef = React.useRef<HTMLDivElement>(null);
+  const dialogContentRef = React.useRef<HTMLDivElement>(null);
   const dragRef = React.useRef<{
     handle: Handle;
     startX: number;
@@ -396,9 +400,14 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
     }
     const menuWidth = 224;
     const menuHeight = 356;
+    const bounds = dialogContentRef.current?.getBoundingClientRect();
+    const anchorX = bounds ? event.clientX - bounds.left : event.clientX;
+    const anchorY = bounds ? event.clientY - bounds.top : event.clientY;
+    const maxX = bounds ? bounds.width - menuWidth - 8 : window.innerWidth - menuWidth - 8;
+    const maxY = bounds ? bounds.height - menuHeight - 8 : window.innerHeight - menuHeight - 8;
     setContextMenu({
-      x: Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth - 8)),
-      y: Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight - 8)),
+      x: Math.max(8, Math.min(anchorX, maxX)),
+      y: Math.max(8, Math.min(anchorY, maxY)),
       elementId: hit?.id || null
     });
   };
@@ -428,6 +437,7 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
       startAngle: Math.atan2(y - (selected.frame.y + selected.frame.height / 2), x - (selected.frame.x + selected.frame.width / 2))
     };
     const cropMode = event.altKey && handle !== 'rotate' && canCropElement(selected);
+    setCropPreview(cropMode ? { elementId: selected.id, startFrame: { ...selected.frame } } : null);
     moveState.current = {
       mode: cropMode ? 'crop' : handle === 'rotate' ? 'rotate' : 'resize',
       elementId: selected.id
@@ -648,6 +658,7 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
       if (!dragRef.current) return;
       dragRef.current = null;
       moveState.current = null;
+      setCropPreview(null);
       setGuides({});
       if (draft) apply(draft, true);
     };
@@ -867,6 +878,9 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
   const contextElement = contextMenu?.elementId
     ? draft.elements.find(element => element.id === contextMenu.elementId) || null
     : null;
+  const cropPreviewElement = cropPreview
+    ? draft.elements.find(element => element.id === cropPreview.elementId) || null
+    : null;
   const menuButton = (
     label: string,
     action: () => void,
@@ -891,9 +905,8 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
   );
 
   return (
-    <>
     <Dialog open={Boolean(scene)} onOpenChange={next => !next && onClose()}>
-      <DialogContent className="h-[min(92vh,52rem)] max-w-[76rem]">
+      <DialogContent ref={dialogContentRef} className="h-[min(92vh,52rem)] max-w-[76rem]">
         <DialogHeader>
           <DialogTitle>Edit scene</DialogTitle>
           <DialogDescription>{draft.name}</DialogDescription>
@@ -1183,7 +1196,9 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
 
                 {selected && !editingTextElement && (
                   <div
-                    className="pointer-events-none absolute border border-live/80"
+                    className={`pointer-events-none absolute border ${
+                      cropPreview ? 'border-amber-300' : 'border-live/80'
+                    }`}
                     style={{
                       left: selected.frame.x * zoom,
                       top: selected.frame.y * zoom,
@@ -1213,6 +1228,73 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
                     />
                   </div>
                 )}
+
+                {cropPreview && cropPreviewElement && (() => {
+                  const original = cropPreview.startFrame;
+                  const current = cropPreviewElement.frame;
+                  const originalRight = original.x + original.width;
+                  const originalBottom = original.y + original.height;
+                  const currentRight = current.x + current.width;
+                  const currentBottom = current.y + current.height;
+                  const strips = [
+                    {
+                      key: 'left',
+                      left: 0,
+                      top: 0,
+                      width: Math.max(0, current.x - original.x),
+                      height: original.height
+                    },
+                    {
+                      key: 'right',
+                      left: Math.max(0, currentRight - original.x),
+                      top: 0,
+                      width: Math.max(0, originalRight - currentRight),
+                      height: original.height
+                    },
+                    {
+                      key: 'top',
+                      left: 0,
+                      top: 0,
+                      width: original.width,
+                      height: Math.max(0, current.y - original.y)
+                    },
+                    {
+                      key: 'bottom',
+                      left: 0,
+                      top: Math.max(0, currentBottom - original.y),
+                      width: original.width,
+                      height: Math.max(0, originalBottom - currentBottom)
+                    }
+                  ];
+                  return (
+                    <div
+                      className="pointer-events-none absolute overflow-hidden"
+                      style={{
+                        left: original.x * zoom,
+                        top: original.y * zoom,
+                        width: original.width * zoom,
+                        height: original.height * zoom,
+                        transform: original.rotation ? `rotate(${original.rotation}deg)` : undefined,
+                        transformOrigin: 'center'
+                      }}
+                    >
+                      {strips
+                        .filter(strip => strip.width > 0.01 || strip.height > 0.01)
+                        .map(strip => (
+                          <div
+                            key={strip.key}
+                            className="absolute border border-amber-300/80 bg-amber-400/30"
+                            style={{
+                              left: strip.left * zoom,
+                              top: strip.top * zoom,
+                              width: strip.width * zoom,
+                              height: strip.height * zoom
+                            }}
+                          />
+                        ))}
+                    </div>
+                  );
+                })()}
 
                 {guides.x !== undefined && (
                   <div className="pointer-events-none absolute inset-y-0 w-px bg-live/50" style={{ left: guides.x * zoom }} />
@@ -1450,89 +1532,86 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
             </Button>
           </div>
         </DialogFooter>
+        {contextMenu && (
+          <>
+            <div
+              className="absolute inset-0 z-[80]"
+              onPointerDown={() => setContextMenu(null)}
+              onContextMenu={event => {
+                event.preventDefault();
+                setContextMenu(null);
+              }}
+            />
+            <div
+              role="menu"
+              aria-label="Scene canvas actions"
+              className="absolute z-[81] min-w-[13.5rem] overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-xl"
+              style={{ left: contextMenu.x, top: contextMenu.y }}
+              onPointerDown={event => event.stopPropagation()}
+              onContextMenu={event => event.preventDefault()}
+            >
+              {contextElement ? (
+                <>
+                  <div className="truncate px-2 py-1 text-2xs text-muted-foreground">
+                    {contextElement.name}
+                  </div>
+                  {contextElement.type === 'text' && !contextElement.binding &&
+                    menuButton('Edit text', () => {
+                      selectSingle(contextElement.id);
+                      setEditingTextId(contextElement.id);
+                    })}
+                  {menuButton('Cut', cutSelected)}
+                  {menuButton('Copy', copySelected)}
+                  {menuButton('Paste', pasteClipboard, { disabled: !clipboard })}
+                  {menuButton('Duplicate', () => duplicateElement(contextElement))}
+                  <div className="my-1 h-px bg-border" />
+                  {menuButton('Group selected', groupSelection, { disabled: selectedIds.length < 2 })}
+                  {menuButton('Ungroup', ungroupSelection, { disabled: !contextElement.groupId })}
+                  <div className="my-1 h-px bg-border" />
+                  {menuButton('Bring forward', () => reorderElement(contextElement.id, 'up'))}
+                  {menuButton('Send backward', () => reorderElement(contextElement.id, 'down'))}
+                  {menuButton(contextElement.locked ? 'Unlock' : 'Lock', () =>
+                    patchElement(contextElement.id, { locked: !contextElement.locked })
+                  )}
+                  {menuButton(contextElement.visible ? 'Hide' : 'Show', () =>
+                    patchElement(contextElement.id, { visible: !contextElement.visible })
+                  )}
+                  <div className="my-1 h-px bg-border" />
+                  {menuButton(
+                    'Delete',
+                    () => {
+                      const ids = selectedIds.length > 0 ? selectedIds : [contextElement.id];
+                      apply({
+                        ...draft,
+                        elements: draft.elements.filter(element => !ids.includes(element.id))
+                      });
+                      selectSingle(null);
+                    },
+                    { destructive: true }
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="px-2 py-1 text-2xs text-muted-foreground">Canvas</div>
+                  {menuButton('Paste', pasteClipboard, { disabled: !clipboard })}
+                  {menuButton('Select all', () => {
+                    const allIds = draft.elements.map(element => element.id);
+                    setSelectedIds(allIds);
+                    setSelectedId(allIds[allIds.length - 1] || null);
+                  })}
+                  <div className="my-1 h-px bg-border" />
+                  {menuButton('Add text', () => addElement(createTextElement()))}
+                  {menuButton('Add shape', () => addElement(createShapeElement()))}
+                  {menuButton('Add image', () => addElement(createImageElement()))}
+                  <div className="my-1 h-px bg-border" />
+                  {menuButton('Fit to view', fitToView)}
+                </>
+              )}
+            </div>
+          </>
+        )}
       </DialogContent>
     </Dialog>
-    {contextMenu &&
-      createPortal(
-        <>
-          <div
-            className="fixed inset-0 z-[80]"
-            onPointerDown={() => setContextMenu(null)}
-            onContextMenu={event => {
-              event.preventDefault();
-              setContextMenu(null);
-            }}
-          />
-          <div
-            role="menu"
-            aria-label="Scene canvas actions"
-            className="fixed z-[81] min-w-[13.5rem] overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-xl"
-            style={{ left: contextMenu.x, top: contextMenu.y }}
-            onPointerDown={event => event.stopPropagation()}
-            onContextMenu={event => event.preventDefault()}
-          >
-            {contextElement ? (
-              <>
-                <div className="truncate px-2 py-1 text-2xs text-muted-foreground">
-                  {contextElement.name}
-                </div>
-                {contextElement.type === 'text' && !contextElement.binding &&
-                  menuButton('Edit text', () => {
-                    selectSingle(contextElement.id);
-                    setEditingTextId(contextElement.id);
-                  })}
-                {menuButton('Cut', cutSelected)}
-                {menuButton('Copy', copySelected)}
-                {menuButton('Paste', pasteClipboard, { disabled: !clipboard })}
-                {menuButton('Duplicate', () => duplicateElement(contextElement))}
-                <div className="my-1 h-px bg-border" />
-                {menuButton('Group selected', groupSelection, { disabled: selectedIds.length < 2 })}
-                {menuButton('Ungroup', ungroupSelection, { disabled: !contextElement.groupId })}
-                <div className="my-1 h-px bg-border" />
-                {menuButton('Bring forward', () => reorderElement(contextElement.id, 'up'))}
-                {menuButton('Send backward', () => reorderElement(contextElement.id, 'down'))}
-                {menuButton(contextElement.locked ? 'Unlock' : 'Lock', () =>
-                  patchElement(contextElement.id, { locked: !contextElement.locked })
-                )}
-                {menuButton(contextElement.visible ? 'Hide' : 'Show', () =>
-                  patchElement(contextElement.id, { visible: !contextElement.visible })
-                )}
-                <div className="my-1 h-px bg-border" />
-                {menuButton(
-                  'Delete',
-                  () => {
-                    const ids = selectedIds.length > 0 ? selectedIds : [contextElement.id];
-                    apply({
-                      ...draft,
-                      elements: draft.elements.filter(element => !ids.includes(element.id))
-                    });
-                    selectSingle(null);
-                  },
-                  { destructive: true }
-                )}
-              </>
-            ) : (
-              <>
-                <div className="px-2 py-1 text-2xs text-muted-foreground">Canvas</div>
-                {menuButton('Paste', pasteClipboard, { disabled: !clipboard })}
-                {menuButton('Select all', () => {
-                  const allIds = draft.elements.map(element => element.id);
-                  setSelectedIds(allIds);
-                  setSelectedId(allIds[allIds.length - 1] || null);
-                })}
-                <div className="my-1 h-px bg-border" />
-                {menuButton('Add text', () => addElement(createTextElement()))}
-                {menuButton('Add shape', () => addElement(createShapeElement()))}
-                {menuButton('Add image', () => addElement(createImageElement()))}
-                <div className="my-1 h-px bg-border" />
-                {menuButton('Fit to view', fitToView)}
-              </>
-            )}
-          </div>
-        </>,
-        document.body
-      )}
-    </>
   );
 };
 
