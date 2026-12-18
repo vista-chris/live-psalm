@@ -5,6 +5,13 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.7] - 2026-12-18
+
+### Changed
+
+- Removed the **Crop source** section from scene-element properties. Canvas
+  Alt-drag cropping remains available.
+
 ## [1.5.6] - 2026-12-18
 
 ### Fixed
@@ -221,7 +228,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.6]: https://github.com/vista-chris/live-psalm/compare/v1.5.5...v1.5.6
+[1.5.7]: https://github.com/vista-chris/live-psalm/compare/v1.5.6...v1.5.7
+[1.5.6]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.6
 [1.5.5]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.5
 [1.5.4]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.4
 [1.5.3]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.3

@@ -617,6 +617,7 @@ the stage design match, context menu pointer layer and crop colour in 3.24.
 3.26. **1.5.5** restores the visible Bible library and makes the Program
 monitor mirror the broadcast canvas in 3.27. **1.5.6** removes audience
 fullscreen/reload flashes and scopes transitions to slide content in 3.28.
+**1.5.7** removes the scene-element crop-source fields in 3.29.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -766,6 +767,12 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   audience output). The canvas/background stays static, with transparent
   content snapshots and the root snapshot animation disabled. In mirrored
   broadcast mode the Program feed canvas no longer transitions as a whole.
+
+### 3.29 Remove scene-element crop-source fields
+
+- The **Crop source** section (Left/Right/Top/Bottom percentage inputs) is
+  removed from the scene element inspector. Alt-drag handle cropping remains
+  available in the canvas interaction as before.
 
 ---
 

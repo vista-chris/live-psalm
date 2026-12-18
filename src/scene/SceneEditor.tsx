@@ -1465,13 +1465,6 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
                     />
                   )}
 
-                  {canCropElement(selected) && (
-                    <CropProperties
-                      crop={selected.crop}
-                      onChange={crop => patchElement(selected.id, { crop }, false)}
-                    />
-                  )}
-
                   <AnimationProperties
                     label="Element animation"
                     value={selected.animation}
@@ -1884,46 +1877,6 @@ const PresentationProperties: React.FC<{
     </div>
   </>
 );
-const CropProperties: React.FC<{
-  crop?: SceneCrop;
-  onChange: (crop: SceneCrop) => void;
-}> = ({ crop, onChange }) => {
-  const value = crop || { left: 0, top: 0, right: 0, bottom: 0 };
-  const update = (edge: keyof SceneCrop, percent: number) => {
-    const fraction = Math.min(45, Math.max(0, Number.isFinite(percent) ? percent : 0)) / 100;
-    const next = { ...value, [edge]: fraction };
-    const horizontal = next.left + next.right;
-    const vertical = next.top + next.bottom;
-    if (horizontal > 0.9) next[edge] = Math.max(0, 0.9 - (edge === 'left' ? next.right : next.left));
-    if (vertical > 0.9) next[edge] = Math.max(0, 0.9 - (edge === 'top' ? next.bottom : next.top));
-    onChange(next);
-  };
-  return (
-    <div className="space-y-1.5 rounded-md border border-border bg-background/40 p-2">
-      <span className="field-label">Crop source</span>
-      <div className="grid grid-cols-2 gap-1.5">
-        {(['left', 'right', 'top', 'bottom'] as const).map(edge => (
-          <Field key={edge} label={edge[0].toUpperCase() + edge.slice(1)}>
-            <Input
-              type="number"
-              min={0}
-              max={45}
-              step={1}
-              value={Math.round(value[edge] * 100)}
-              onChange={event => update(edge, Number(event.target.value))}
-              className="h-7 text-2xs"
-              aria-label={`Crop ${edge}`}
-            />
-          </Field>
-        ))}
-      </div>
-      <p className="text-2xs text-muted-foreground">
-        Trim from each edge in percent of the source, or hold Alt while dragging a selected handle.
-      </p>
-    </div>
-  );
-};
-
 const ANIMATION_PRESETS: { id: ElementAnimation['preset']; label: string }[] = [
   { id: 'none', label: 'None' },
   { id: 'fade-in', label: 'Fade in' },
