@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { cn } from '../lib/utils';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../components/ui/dialog';
@@ -64,6 +65,16 @@ const HANDLES: { id: Handle; x: number; y: number; cursor: string }[] = [
 const MIN_SIZE = 24;
 /** Magnetism reach in *screen* pixels; converted to scene units per zoom. */
 const SNAP_SCREEN_PX = 8;
+const CROPPABLE_TYPES = new Set<SceneElement['type']>([
+  'image',
+  'media',
+  'camera',
+  'display',
+  'window',
+  'videoDevice',
+  'browser'
+]);
+const canCropElement = (element: SceneElement) => CROPPABLE_TYPES.has(element.type);
 
 interface SceneEditorProps {
   scene: SceneDocument | null;
@@ -81,6 +92,12 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
   const [zoom, setZoom] = React.useState(0.5);
   const [snapEnabled, setSnapEnabled] = React.useState(true);
   const [guides, setGuides] = React.useState<{ x?: number; y?: number }>({});
+  const [marquee, setMarquee] = React.useState<{ x: number; y: number; width: number; height: number } | null>(null);
+  const [contextMenu, setContextMenu] = React.useState<{
+    x: number;
+    y: number;
+    elementId: string | null;
+  } | null>(null);
   const [history, setHistory] = React.useState<SceneDocument[]>(scene ? [scene] : []);
   const [historyIndex, setHistoryIndex] = React.useState(0);
   const [layerDragId, setLayerDragId] = React.useState<string | null>(null);
@@ -101,6 +118,13 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
     centerY: number;
     startAngle: number;
     initialFrames?: Record<string, SceneFrame>;
+    crop?: SceneCrop;
+  } | null>(null);
+  const marqueeRef = React.useRef<{
+    startX: number;
+    startY: number;
+    additive: boolean;
+    initial: string[];
   } | null>(null);
 
   React.useEffect(() => {
@@ -290,23 +314,43 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
   };
 
   const onStagePointerDown = (event: React.PointerEvent) => {
-    if (!draft) return;
+    if (!draft || event.button !== 0) return;
     const { x, y } = scenePoint(event);
     const hit = hitTest(x, y);
+    const additive = event.shiftKey || event.ctrlKey || event.metaKey;
+    setContextMenu(null);
     if (!hit) {
-      selectSingle(null);
+      if (!additive) selectSingle(null);
+      event.currentTarget.setPointerCapture(event.pointerId);
+      marqueeRef.current = {
+        startX: x,
+        startY: y,
+        additive,
+        initial: additive ? [...selectedIds] : []
+      };
+      setMarquee({ x, y, width: 0, height: 0 });
       return;
     }
-    if (event.shiftKey || event.ctrlKey || event.metaKey) {
-      toggleSelection(hit.id);
+    setMarquee(null);
+    marqueeRef.current = null;
+    let effectiveSelection = selectedIds;
+    if (additive) {
+      if (selectedIds.includes(hit.id)) {
+        toggleSelection(hit.id);
+        return;
+      }
+      effectiveSelection = [...selectedIds, hit.id];
+      setSelectedIds(effectiveSelection);
+      setSelectedId(hit.id);
     } else if (!selectedIds.includes(hit.id)) {
       selectSingle(hit.id);
+      effectiveSelection = [hit.id];
     }
     if (hit.locked) return;
     const affectedIds = hit.groupId
       ? draft.elements.filter(element => element.groupId === hit.groupId && !element.locked).map(element => element.id)
-      : selectedIds.includes(hit.id) && selectedIds.length > 1
-      ? selectedIds.filter(id => !draft.elements.find(element => element.id === id)?.locked)
+      : effectiveSelection.length > 1
+      ? effectiveSelection.filter(id => !draft.elements.find(element => element.id === id)?.locked)
       : [hit.id];
     const initialFrames: Record<string, SceneFrame> = {};
     for (const id of affectedIds) {
@@ -337,14 +381,37 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
     }
   };
 
+  const onStageContextMenu = (event: React.MouseEvent) => {
+    if (!draft) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const { x, y } = scenePoint(event);
+    const hit = hitTest(x, y);
+    if (hit) {
+      if (!selectedIds.includes(hit.id)) {
+        selectSingle(hit.id);
+      } else {
+        setSelectedId(hit.id);
+      }
+    }
+    const menuWidth = 224;
+    const menuHeight = 356;
+    setContextMenu({
+      x: Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth - 8)),
+      y: Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight - 8)),
+      elementId: hit?.id || null
+    });
+  };
+
   const moveState = React.useRef<{
-    mode: 'move' | 'resize' | 'rotate';
+    mode: 'move' | 'resize' | 'rotate' | 'crop';
     elementId: string;
     elementIds?: string[];
   } | null>(null);
 
   const onHandlePointerDown = (event: React.PointerEvent, handle: Handle) => {
     if (!selected || selected.locked) return;
+    if (event.button !== 0) return;
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     const { x, y } = scenePoint(event);
@@ -353,11 +420,18 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
       startX: x,
       startY: y,
       frame: { ...selected.frame },
+      crop: selected.crop
+        ? { ...selected.crop }
+        : { left: 0, top: 0, right: 0, bottom: 0 },
       centerX: selected.frame.x + selected.frame.width / 2,
       centerY: selected.frame.y + selected.frame.height / 2,
       startAngle: Math.atan2(y - (selected.frame.y + selected.frame.height / 2), x - (selected.frame.x + selected.frame.width / 2))
     };
-    moveState.current = { mode: handle === 'rotate' ? 'rotate' : 'resize', elementId: selected.id };
+    const cropMode = event.altKey && handle !== 'rotate' && canCropElement(selected);
+    moveState.current = {
+      mode: cropMode ? 'crop' : handle === 'rotate' ? 'rotate' : 'resize',
+      elementId: selected.id
+    };
   };
 
   React.useEffect(() => {
@@ -366,6 +440,36 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
     // appear to do nothing.
     const snapThreshold = SNAP_SCREEN_PX / Math.max(zoom, 0.05);
     const onMove = (event: PointerEvent) => {
+      if (!draft) return;
+      const marqueeStart = marqueeRef.current;
+      if (marqueeStart) {
+        const { x, y } = scenePoint(event);
+        const x1 = Math.min(marqueeStart.startX, x);
+        const y1 = Math.min(marqueeStart.startY, y);
+        const width = Math.abs(x - marqueeStart.startX);
+        const height = Math.abs(y - marqueeStart.startY);
+        setMarquee({ x: x1, y: y1, width, height });
+        if (width > 0.5 || height > 0.5) {
+          const hits = draft.elements
+            .filter(element => {
+              if (!element.visible || element.locked) return false;
+              const frame = element.frame;
+              return (
+                frame.x < x1 + width &&
+                frame.x + frame.width > x1 &&
+                frame.y < y1 + height &&
+                frame.y + frame.height > y1
+              );
+            })
+            .map(element => element.id);
+          const next = marqueeStart.additive
+            ? Array.from(new Set([...marqueeStart.initial, ...hits]))
+            : hits;
+          setSelectedIds(next);
+          setSelectedId(next[next.length - 1] || null);
+        }
+        return;
+      }
       const drag = dragRef.current;
       const state = moveState.current;
       if (!drag || !state || !draft) return;
@@ -417,6 +521,80 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
         return;
       }
 
+      if (state.mode === 'crop') {
+        const startCrop = drag.crop || { left: 0, top: 0, right: 0, bottom: 0 };
+        let { left, top, right, bottom } = startCrop;
+        let x = drag.frame.x;
+        let y = drag.frame.y;
+        let width = drag.frame.width;
+        let height = drag.frame.height;
+
+        if (drag.handle.includes('w') || drag.handle.includes('e')) {
+          const edge = drag.handle.includes('w') ? 'left' : 'right';
+          const startWidth = drag.frame.width;
+          const remaining = Math.max(0.001, 1 - startCrop.left - startCrop.right);
+          const oldCrop = edge === 'left' ? startCrop.left : startCrop.right;
+          const rawChange = edge === 'left' ? dx : -dx;
+          const minChange = -(oldCrop / remaining) * startWidth;
+          const maxChange = Math.min(
+            startWidth - MIN_SIZE,
+            ((0.9 - startCrop.left - startCrop.right) / remaining) * startWidth
+          );
+          const change = Math.min(maxChange, Math.max(minChange, rawChange));
+          const nextCrop = Math.min(1, Math.max(0, oldCrop + (change / startWidth) * remaining));
+          width = startWidth - change;
+          if (edge === 'left') {
+            x = drag.frame.x + change;
+            left = nextCrop;
+          } else {
+            right = nextCrop;
+          }
+        }
+
+        if (drag.handle.includes('n') || drag.handle.includes('s')) {
+          const edge = drag.handle.includes('n') ? 'top' : 'bottom';
+          const startHeight = drag.frame.height;
+          const remaining = Math.max(0.001, 1 - startCrop.top - startCrop.bottom);
+          const oldCrop = edge === 'top' ? startCrop.top : startCrop.bottom;
+          const rawChange = edge === 'top' ? dy : -dy;
+          const minChange = -(oldCrop / remaining) * startHeight;
+          const maxChange = Math.min(
+            startHeight - MIN_SIZE,
+            ((0.9 - startCrop.top - startCrop.bottom) / remaining) * startHeight
+          );
+          const change = Math.min(maxChange, Math.max(minChange, rawChange));
+          const nextCrop = Math.min(1, Math.max(0, oldCrop + (change / startHeight) * remaining));
+          height = startHeight - change;
+          if (edge === 'top') {
+            y = drag.frame.y + change;
+            top = nextCrop;
+          } else {
+            bottom = nextCrop;
+          }
+        }
+
+        patchElement(
+          state.elementId,
+          {
+            frame: {
+              ...drag.frame,
+              x: Math.round(x),
+              y: Math.round(y),
+              width: Math.max(MIN_SIZE, Math.round(width)),
+              height: Math.max(MIN_SIZE, Math.round(height))
+            },
+            crop: {
+              left: Number(left.toFixed(6)),
+              top: Number(top.toFixed(6)),
+              right: Number(right.toFixed(6)),
+              bottom: Number(bottom.toFixed(6))
+            }
+          },
+          false
+        );
+        return;
+      }
+
       const frame = { ...drag.frame };
       let { x: left, y: top, width, height } = frame;
       const right = left + width;
@@ -462,6 +640,11 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
     };
 
     const onUp = () => {
+      if (marqueeRef.current) {
+        marqueeRef.current = null;
+        setMarquee(null);
+        return;
+      }
       if (!dragRef.current) return;
       dragRef.current = null;
       moveState.current = null;
@@ -475,12 +658,16 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
-  }, [apply, draft, patchFrame, patchFrames, snapEnabled, zoom]);
+  }, [apply, draft, patchElement, patchFrame, patchFrames, snapEnabled, zoom]);
 
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (event.key === 'Escape' && contextMenu) {
+        setContextMenu(null);
+        return;
+      }
       if (event.key === 'Escape') {
         selectSingle(null);
         return;
@@ -677,8 +864,34 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
   if (!scene || !draft) return null;
 
   const ordered = [...draft.elements].sort((a, b) => b.zIndex - a.zIndex);
+  const contextElement = contextMenu?.elementId
+    ? draft.elements.find(element => element.id === contextMenu.elementId) || null
+    : null;
+  const menuButton = (
+    label: string,
+    action: () => void,
+    options: { disabled?: boolean; destructive?: boolean } = {}
+  ) => (
+    <button
+      key={label}
+      type="button"
+      role="menuitem"
+      disabled={options.disabled}
+      onClick={() => {
+        action();
+        setContextMenu(null);
+      }}
+      className={cn(
+        'flex w-full items-center rounded px-2 py-1 text-left text-2xs hover:bg-accent disabled:pointer-events-none disabled:opacity-40',
+        options.destructive && 'text-destructive'
+      )}
+    >
+      {label}
+    </button>
+  );
 
   return (
+    <>
     <Dialog open={Boolean(scene)} onOpenChange={next => !next && onClose()}>
       <DialogContent className="h-[min(92vh,52rem)] max-w-[76rem]">
         <DialogHeader>
@@ -882,12 +1095,32 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
                 style={{ width: draft.canvas.width * zoom, height: draft.canvas.height * zoom }}
                 onPointerDown={onStagePointerDown}
                 onDoubleClick={onStageDoubleClick}
+                onContextMenu={onStageContextMenu}
               >
-                <SceneCanvas scene={draft} slide={slide} theme={theme} mediaList={mediaList} className="absolute inset-0" />
+                <SceneCanvas
+                  scene={
+                    editingTextElement
+                      ? {
+                          ...draft,
+                          elements: draft.elements.map(element =>
+                            element.id === editingTextElement.id
+                              ? { ...element, visible: false }
+                              : element
+                          )
+                        }
+                      : draft
+                  }
+                  slide={slide}
+                  theme={theme}
+                  mediaList={mediaList}
+                  className="absolute inset-0"
+                />
 
                 {editingTextElement && editingTextElement.type === 'text' && (
                   <textarea
                     autoFocus
+                    key={editingTextElement.id}
+                    spellCheck={false}
                     aria-label="Edit static text on canvas"
                     value={editingTextElement.content}
                     onChange={event =>
@@ -902,7 +1135,8 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
                     }}
                     onPointerDown={event => event.stopPropagation()}
                     onDoubleClick={event => event.stopPropagation()}
-                    className="absolute z-30 resize-none rounded border border-live bg-black/75 p-1 text-center outline-none"
+                    onContextMenu={event => event.stopPropagation()}
+                    className="absolute z-30 resize-none overflow-hidden outline-none"
                     style={{
                       left: editingTextElement.frame.x * zoom,
                       top: editingTextElement.frame.y * zoom,
@@ -911,12 +1145,43 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
                       color: editingTextElement.color,
                       fontFamily: editingTextElement.fontFamily,
                       fontSize: Math.max(12, editingTextElement.fontSize * zoom),
-                      fontWeight: editingTextElement.fontWeight
+                      fontWeight: editingTextElement.fontWeight,
+                      fontStyle: editingTextElement.italic ? 'italic' : 'normal',
+                      lineHeight: editingTextElement.lineHeight,
+                      letterSpacing: editingTextElement.letterSpacing * zoom,
+                      textAlign: editingTextElement.align,
+                      textTransform: editingTextElement.uppercase ? 'uppercase' : 'none',
+                      padding: editingTextElement.padding * zoom,
+                      background: 'rgba(8,8,12,0.18)',
+                      border: '1px dashed rgba(96,165,250,0.9)',
+                      boxSizing: 'border-box',
+                      caretColor: '#93c5fd',
+                      whiteSpace: 'pre-wrap'
                     }}
                   />
                 )}
 
-                {selected && (
+                {!editingTextElement &&
+                  selectedElements
+                    .filter(element => element.id !== selected?.id)
+                    .map(element => (
+                      <div
+                        key={element.id}
+                        className="pointer-events-none absolute border border-dashed border-live/60"
+                        style={{
+                          left: element.frame.x * zoom,
+                          top: element.frame.y * zoom,
+                          width: element.frame.width * zoom,
+                          height: element.frame.height * zoom,
+                          transform: element.frame.rotation
+                            ? `rotate(${element.frame.rotation}deg)`
+                            : undefined,
+                          transformOrigin: 'center'
+                        }}
+                      />
+                    ))}
+
+                {selected && !editingTextElement && (
                   <div
                     className="pointer-events-none absolute border border-live/80"
                     style={{
@@ -934,6 +1199,11 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
                         className="pointer-events-auto absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-[1px] border border-live bg-background"
                         style={{ left: `${handle.x * 100}%`, top: `${handle.y * 100}%`, cursor: handle.cursor }}
                         onPointerDown={event => onHandlePointerDown(event, handle.id)}
+                        title={
+                          canCropElement(selected)
+                            ? 'Drag to resize · Alt-drag to crop'
+                            : 'Drag to resize'
+                        }
                       />
                     ))}
                     <div
@@ -949,6 +1219,17 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
                 )}
                 {guides.y !== undefined && (
                   <div className="pointer-events-none absolute inset-x-0 h-px bg-live/50" style={{ top: guides.y * zoom }} />
+                )}
+                {marquee && (
+                  <div
+                    className="pointer-events-none absolute border border-live bg-live/15"
+                    style={{
+                      left: marquee.x * zoom,
+                      top: marquee.y * zoom,
+                      width: marquee.width * zoom,
+                      height: marquee.height * zoom
+                    }}
+                  />
                 )}
               </div>
             </div>
@@ -1102,9 +1383,7 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
                     />
                   )}
 
-                  {(['image', 'media', 'camera', 'display', 'window', 'videoDevice', 'browser'] as const).includes(
-                    selected.type as never
-                  ) && (
+                  {canCropElement(selected) && (
                     <CropProperties
                       crop={selected.crop}
                       onChange={crop => patchElement(selected.id, { crop }, false)}
@@ -1160,7 +1439,7 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
 
         <DialogFooter className="justify-between gap-3">
           <p className="text-2xs text-muted-foreground">
-            Drag to move · handles resize · top handle rotates · arrows nudge · Ctrl+C/X/V copy, cut, paste · Ctrl+Z undo · Ctrl+D duplicate
+            Drag to move · Shift/Ctrl-click or drag on empty canvas to multi-select · Group selected · Alt-drag a handle to crop · right-click for actions
           </p>
           <div className="flex gap-2">
             <Button variant="ghost" size="sm" onClick={onClose}>
@@ -1173,6 +1452,87 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    {contextMenu &&
+      createPortal(
+        <>
+          <div
+            className="fixed inset-0 z-[80]"
+            onPointerDown={() => setContextMenu(null)}
+            onContextMenu={event => {
+              event.preventDefault();
+              setContextMenu(null);
+            }}
+          />
+          <div
+            role="menu"
+            aria-label="Scene canvas actions"
+            className="fixed z-[81] min-w-[13.5rem] overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-xl"
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            onPointerDown={event => event.stopPropagation()}
+            onContextMenu={event => event.preventDefault()}
+          >
+            {contextElement ? (
+              <>
+                <div className="truncate px-2 py-1 text-2xs text-muted-foreground">
+                  {contextElement.name}
+                </div>
+                {contextElement.type === 'text' && !contextElement.binding &&
+                  menuButton('Edit text', () => {
+                    selectSingle(contextElement.id);
+                    setEditingTextId(contextElement.id);
+                  })}
+                {menuButton('Cut', cutSelected)}
+                {menuButton('Copy', copySelected)}
+                {menuButton('Paste', pasteClipboard, { disabled: !clipboard })}
+                {menuButton('Duplicate', () => duplicateElement(contextElement))}
+                <div className="my-1 h-px bg-border" />
+                {menuButton('Group selected', groupSelection, { disabled: selectedIds.length < 2 })}
+                {menuButton('Ungroup', ungroupSelection, { disabled: !contextElement.groupId })}
+                <div className="my-1 h-px bg-border" />
+                {menuButton('Bring forward', () => reorderElement(contextElement.id, 'up'))}
+                {menuButton('Send backward', () => reorderElement(contextElement.id, 'down'))}
+                {menuButton(contextElement.locked ? 'Unlock' : 'Lock', () =>
+                  patchElement(contextElement.id, { locked: !contextElement.locked })
+                )}
+                {menuButton(contextElement.visible ? 'Hide' : 'Show', () =>
+                  patchElement(contextElement.id, { visible: !contextElement.visible })
+                )}
+                <div className="my-1 h-px bg-border" />
+                {menuButton(
+                  'Delete',
+                  () => {
+                    const ids = selectedIds.length > 0 ? selectedIds : [contextElement.id];
+                    apply({
+                      ...draft,
+                      elements: draft.elements.filter(element => !ids.includes(element.id))
+                    });
+                    selectSingle(null);
+                  },
+                  { destructive: true }
+                )}
+              </>
+            ) : (
+              <>
+                <div className="px-2 py-1 text-2xs text-muted-foreground">Canvas</div>
+                {menuButton('Paste', pasteClipboard, { disabled: !clipboard })}
+                {menuButton('Select all', () => {
+                  const allIds = draft.elements.map(element => element.id);
+                  setSelectedIds(allIds);
+                  setSelectedId(allIds[allIds.length - 1] || null);
+                })}
+                <div className="my-1 h-px bg-border" />
+                {menuButton('Add text', () => addElement(createTextElement()))}
+                {menuButton('Add shape', () => addElement(createShapeElement()))}
+                {menuButton('Add image', () => addElement(createImageElement()))}
+                <div className="my-1 h-px bg-border" />
+                {menuButton('Fit to view', fitToView)}
+              </>
+            )}
+          </div>
+        </>,
+        document.body
+      )}
+    </>
   );
 };
 
@@ -1478,7 +1838,9 @@ const CropProperties: React.FC<{
           </Field>
         ))}
       </div>
-      <p className="text-2xs text-muted-foreground">Trim from each edge in percent of the source.</p>
+      <p className="text-2xs text-muted-foreground">
+        Trim from each edge in percent of the source, or hold Alt while dragging a selected handle.
+      </p>
     </div>
   );
 };

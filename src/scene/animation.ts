@@ -1,4 +1,4 @@
-import type { ElementAnimation, SceneElement, SceneGroup } from './types';
+import type { ElementAnimation, SceneDocument, SceneElement, SceneGroup } from './types';
 
 export interface AnimationState {
   opacity: number;
@@ -67,4 +67,21 @@ export function resolveElementAnimation(
   if (element.animation && element.animation.preset !== 'none') return element.animation;
   if (!element.groupId) return null;
   return groups?.find(group => group.id === element.groupId)?.animation || null;
+}
+
+/**
+ * Changes whenever an animation should restart (scene activation, animation
+ * selection or scene update). Ordinary text edits keep the same signature so
+ * typing does not replay entrance motion.
+ */
+export function sceneAnimationSignature(
+  scene: Pick<SceneDocument, 'id' | 'updatedAt' | 'elements' | 'groups'>
+): string {
+  const elementPart = scene.elements
+    .map(element => `${element.id}:${JSON.stringify(element.animation ?? null)}`)
+    .join(';');
+  const groupPart = (scene.groups || [])
+    .map(group => `${group.id}:${JSON.stringify(group.animation ?? null)}`)
+    .join(';');
+  return `${scene.id}:${scene.updatedAt}:${elementPart}|${groupPart}`;
 }

@@ -5,6 +5,30 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.0] - 2026-12-18
+
+### Added
+
+- Scene canvas multi-selection: Shift/Ctrl-click objects or drag a marquee on
+  an empty canvas, with selection outlines for every chosen element.
+- OBS-style direct cropping: hold **Alt** and drag a crop-capable element's
+  selection handle; percentage crop fields remain available in Properties.
+- Scene canvas right-click context menu: Edit text, Cut/Copy/Paste, Duplicate,
+  Group/Ungroup, layer ordering, Lock/Hide, Delete, Select all, Add and Fit.
+
+### Fixed
+
+- Inline static-text editing no longer shows a black block or mirrored text;
+  the canvas copy is hidden while a translucent editor overlay is active.
+- Scene animations now restart on scene activation or animation changes and
+  play for non-loop presets in the editor, preview and live surfaces; ordinary
+  text edits do not restart them.
+
+### Changed
+
+- Stage display uses the first shadcn/ui stage redesign after the original
+  design.
+
 ## [1.4.0] - 2026-12-18
 
 ### Added
@@ -140,7 +164,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.4.0]: https://github.com/vista-chris/live-psalm/compare/v1.3.0...v1.4.0
+[1.5.0]: https://github.com/vista-chris/live-psalm/compare/v1.4.0...v1.5.0
+[1.4.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.4.0
 [1.3.0]: https://github.com/vista-chris/live-psalm/releases/tag/v1.3.0
 [1.2.3]: https://github.com/vista-chris/live-psalm/releases/tag/v1.2.3
 [1.2.2]: https://github.com/vista-chris/live-psalm/releases/tag/v1.2.2

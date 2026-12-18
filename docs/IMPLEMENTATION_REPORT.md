@@ -609,7 +609,8 @@ The theme/background corrections in 3.20 are released as the **1.2.1** patch;
 **1.2.3** rebinds vault-backed background URLs in per-theme overrides after a
 restart so custom backgrounds are not lost. **1.3.0** adds the selectable
 close-to-main/band-at-edges placement in 3.21. **1.4.0** adds the display
-polish and scene editor effects in 3.22.
+polish and scene editor effects in 3.22. **1.5.0** adds the direct scene
+canvas interactions and stage redesign correction in 3.23.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -689,6 +690,26 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   pulse, float, spin, shake) with duration, delay, easing and loop controls.
   Tests: `scene-effects.test.ts` (4).
 
+### 3.23 Scene canvas direct manipulation and stage choice
+
+- Static-text inline editing now hides the canvas copy while the textarea is
+  open and uses a translucent presentation-style overlay, so there is no
+  opaque black block or mirrored text while typing.
+- Applicable scene elements can be cropped directly on the canvas by holding
+  **Alt** while dragging a selection handle; the existing percentage controls
+  remain available in Properties.
+- The scene canvas supports Shift/Ctrl-click toggling, empty-canvas marquee
+  selection, grouped movement, selection outlines, and a right-click context
+  menu (Edit text, Cut/Copy/Paste, Duplicate, Group/Ungroup, layer ordering,
+  Lock/Hide, Delete, plus canvas actions such as Select all/Add/Fit).
+- Scene animation time now restarts on scene activation or animation-setting
+  changes, so one-shot animations play in the editor, preview and live
+  surfaces rather than only continuous loop presets showing motion. Ordinary
+  text edits do not restart the animation.
+- Stage display now uses the first shadcn/ui stage redesign after the original
+  design (`e7d21de`), rather than the pre-shadcn dark dashboard.
+  Tests: `scene-effects.test.ts` (5).
+
 ---
 
 ## 4. Tests and results
@@ -699,7 +720,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (36 files) | `npx vitest run` | **296 passed** (includes band-placement, scene-effects, theme-scope, background-resolution/rehydration and saved-data migration cases) |
+| Unit (36 files) | `npx vitest run` | **297 passed** (includes band-placement, scene-effects, theme-scope, background-resolution/rehydration and saved-data migration cases) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |

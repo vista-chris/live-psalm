@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateElementAnimation, resolveElementAnimation } from '../src/scene/animation';
+import {
+  evaluateElementAnimation,
+  resolveElementAnimation,
+  sceneAnimationSignature
+} from '../src/scene/animation';
 import { normaliseScene } from '../src/scene/types';
 import type { ElementAnimation, SceneGroup } from '../src/scene/types';
 
@@ -75,5 +79,52 @@ describe('scene element animations', () => {
       animation: fade,
       groupId: 'group-a'
     });
+  });
+
+  it('restarts on activation or animation changes but not on ordinary text edits', () => {
+    const base = normaliseScene({
+      name: 'Signature',
+      elements: [
+        {
+          id: 'text-1',
+          type: 'text',
+          name: 'Text',
+          content: 'Original',
+          fontFamily: 'Inter',
+          fontSize: 48,
+          fontWeight: '600',
+          color: '#fff',
+          align: 'center',
+          lineHeight: 1.2,
+          letterSpacing: 0,
+          shadow: false,
+          padding: 0,
+          radius: 0,
+          visible: true,
+          locked: false,
+          zIndex: 1,
+          frame: { x: 0, y: 0, width: 300, height: 120 },
+          animation: fade
+        }
+      ]
+    });
+    const original = sceneAnimationSignature(base);
+    const contentEdited = {
+      ...base,
+      elements: base.elements.map(element =>
+        element.type === 'text' ? { ...element, content: 'Edited text' } : element
+      )
+    };
+    expect(sceneAnimationSignature(contentEdited)).toBe(original);
+    const animationChanged = {
+      ...base,
+      elements: base.elements.map(element =>
+        element.type === 'text'
+          ? { ...element, animation: { ...fade, preset: 'slide-up' as const } }
+          : element
+      )
+    };
+    expect(sceneAnimationSignature(animationChanged)).not.toBe(original);
+    expect(sceneAnimationSignature({ ...base, updatedAt: base.updatedAt + 1 })).not.toBe(original);
   });
 });

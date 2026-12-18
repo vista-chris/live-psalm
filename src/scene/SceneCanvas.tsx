@@ -1,6 +1,7 @@
 import React from 'react';
 import { Slide, Theme } from '../types/presentation';
 import { drawScene } from './render';
+import { sceneAnimationSignature } from './animation';
 import { MediaElement, SceneDocument } from './types';
 import type { MediaAsset } from '../types/presentation';
 import { captureDesktop } from './sources';
@@ -543,6 +544,8 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     globalVideoBgType
   });
   const dirtyRef = React.useRef(true);
+  const animationSignatureRef = React.useRef('');
+  const animationStartedAtRef = React.useRef(0);
   renderPropsRef.current = {
     scene,
     slide,
@@ -578,12 +581,19 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
       const canvas = canvasRef.current;
       const context = canvas?.getContext('2d');
       if (canvas && context) {
+        const signature = sceneAnimationSignature(current.scene);
+        if (signature !== animationSignatureRef.current) {
+          animationSignatureRef.current = signature;
+          animationStartedAtRef.current = now;
+        }
+        const animationTimeMs = Math.max(0, now - animationStartedAtRef.current);
         drawScene(
           context,
           current.scene,
           {
             slide: current.slide,
             theme: current.theme,
+            timeMs: animationTimeMs,
             videos: videosRef.current,
             media: mediaRef.current,
             browsers: browsersRef.current,
