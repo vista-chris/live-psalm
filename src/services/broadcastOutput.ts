@@ -23,27 +23,6 @@ const QUALITY_RESOLUTIONS: Record<string, BroadcastResolution> = {
 
 const DEFAULT_RESOLUTION: BroadcastResolution = { width: 1920, height: 1080, fps: 30 };
 
-/**
- * The shared program canvas normally follows the stream encoder's output
- * resolution. When the livestream feed is mirrored to Audience displays it
- * must stay sharp even if the stream is 720p or 480p, so the canvas is raised
- * to at least 1080p while mirroring is active. The encoder still receives its
- * own target resolution and scales the captured canvas as needed.
- */
-export function getBroadcastCanvasResolution(
-  resolution: BroadcastResolution,
-  mirrorProgram: boolean
-): BroadcastResolution {
-  if (!mirrorProgram) return { ...resolution };
-  const scale = Math.max(1, 1920 / resolution.width, 1080 / resolution.height);
-  const even = (value: number) => Math.max(2, Math.round(value / 2) * 2);
-  return {
-    ...resolution,
-    width: even(resolution.width * scale),
-    height: even(resolution.height * scale)
-  };
-}
-
 export function getBroadcastResolution(): BroadcastResolution {
   try {
     const keys = JSON.parse(localStorage.getItem('live_psalms_stream_keys_v1') || '{}');

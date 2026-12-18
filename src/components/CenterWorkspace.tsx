@@ -43,7 +43,7 @@ import { AudioMeter } from './AudioMeter';
 import { AudienceCameraLayer } from './AudienceCameraLayer';
 import { useAudioLevels, useAudioSettings, useStreamStatus } from '../hooks/useAudio';
 import { audioMonitor } from '../services/audioMonitor';
-import { getBroadcastCanvasResolution, useBroadcastResolution } from '../services/broadcastOutput';
+import { useBroadcastResolution } from '../services/broadcastOutput';
 import { SceneCanvas } from '../scene/SceneCanvas';
 import { ScenePanel } from '../scene/ScenePanel';
 import { SceneMultiview } from '../scene/SceneMultiview';
@@ -401,7 +401,6 @@ const BroadcastMonitor: React.FC<{
   countdownSeconds?: number;
   mediaList?: MediaAsset[];
   onOpenStreamSettings?: () => void;
-  mirrorProgram?: boolean;
 }> = React.memo(({
   liveSlide,
   theme,
@@ -412,17 +411,12 @@ const BroadcastMonitor: React.FC<{
   activeAlert,
   lowerThird,
   mediaList = [],
-  onOpenStreamSettings,
-  mirrorProgram = false
+  onOpenStreamSettings
 }) => {
   const [audio] = useAudioSettings();
   const status = useStreamStatus();
   const library = useSceneLibrary();
   const broadcastResolution = useBroadcastResolution();
-  const broadcastCanvasResolution = React.useMemo(
-    () => getBroadcastCanvasResolution(broadcastResolution, mirrorProgram),
-    [broadcastResolution, mirrorProgram]
-  );
   const activeScene = getActiveScene(library) || library.scenes[0];
   const handleCanvasReady = React.useCallback((canvas: HTMLCanvasElement | null) => {
     setSceneCanvas(canvas);
@@ -497,9 +491,8 @@ const BroadcastMonitor: React.FC<{
             globalVideoBgUrl={globalVideoBgUrl}
             globalVideoBgType={globalVideoBgType}
             onCanvasReady={handleCanvasReady}
-            outputWidth={broadcastCanvasResolution.width}
-            outputHeight={broadcastCanvasResolution.height}
-            targetFps={broadcastResolution.fps}
+            outputWidth={broadcastResolution.width}
+            outputHeight={broadcastResolution.height}
             className="absolute inset-0"
           />
         )}
@@ -1278,7 +1271,6 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
           countdownSeconds={countdownSeconds}
           mediaList={mediaList}
           onOpenStreamSettings={onOpenStreamSettings}
-          mirrorProgram={audienceShowBroadcast}
         />
       </div>
 

@@ -612,7 +612,6 @@ close-to-main/band-at-edges placement in 3.21. **1.4.0** adds the display
 polish and scene editor effects in 3.22. **1.5.0** adds the direct scene
 canvas interactions and stage redesign correction in 3.23. **1.5.1** corrects
 the stage design match, context menu pointer layer and crop colour in 3.24.
-**1.5.2** improves mirrored Audience feed quality in 3.25.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -722,17 +721,6 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   (`a6b59b0`): black stage-confidence surface, STAGE reference rail with
   translation/subtitle and right-aligned timer, plus NEXT and Notes panels.
 
-### 3.25 Higher-quality mirrored program feed
-
-- Mirrored Audience output now captures the shared program canvas at a
-  minimum 1920×1080 even when the stream encoder is set to 720p/480p; the
-  broadcast canvas follows the stream quality again when mirroring is off.
-- The shared program feed JPEG quality is raised from 0.75 to 0.95, its frame
-  width cap from 1920 to 2560, and its frame-rate cap from 30 to 60 fps.
-- The broadcast canvas now paints at the selected stream frame rate (30/60),
-  and the publisher follows broadcast-quality changes dynamically.
-  Tests: `broadcast-feed-quality.test.ts` (3).
-
 ---
 
 ## 4. Tests and results
@@ -743,7 +731,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (37 files) | `npx vitest run` | **300 passed** (includes band-placement, scene-effects, feed-quality, theme-scope, background-resolution/rehydration and saved-data migration cases) |
+| Unit (36 files) | `npx vitest run` | **297 passed** (includes band-placement, scene-effects, theme-scope, background-resolution/rehydration and saved-data migration cases) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |
