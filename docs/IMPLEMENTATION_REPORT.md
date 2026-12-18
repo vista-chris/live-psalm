@@ -624,9 +624,9 @@ temporarily rolled back phase 8 NDI after field reliability issues;
 restore-defaults button. **1.5.11** makes hardware acceleration, framesync,
 audio routing/sync and timeout detection effective, removes the inaccurate
 YUV colour controls, and adds discovery caching, unique receiver names and
-idle-process cleanup in 3.31. **1.5.12** begins the GPU/color-managed
-compositor pipeline, closed-loop dynamic bitrate, resilient reconnect and
-explicit scene activation graph in 3.32.
+idle-process cleanup in 3.31. **1.5.12** adds closed-loop dynamic bitrate,
+resilient reconnect and the explicit scene activation graph in 3.32, together
+with an initial GPU compositor that was removed again in **1.5.13**.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -837,18 +837,7 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   removed because our BGRX receive path lets the NDI runtime perform the
   conversion; the remaining controls are real. Bandwidth defaults to Highest.
 
-### 3.32 GPU/color-managed compositor, adaptive bitrate and activation graph
-
-- **GPU compositing:** added `src/scene/gpuCompositor.ts`. Full-size canvases
-  use a WebGL2 linear-light pipeline when available: video-like layers
-  (camera/capture/video device/media/browser/NDI) are uploaded directly as
-  textures and transformed/masked/blended on the GPU; text, shapes, slides and
-  nested scenes are rasterized into cached transparent layer textures. Output
-  is encoded sRGB once at the final pass. Canvas2D remains the fallback and
-  small multiview tiles stay on Canvas2D to conserve WebGL contexts. Set
-  `localStorage.live_psalms_disable_webgl_compositor = '1'` to force the
-  fallback. HDR is deliberately not enabled yet; the float linear target leaves
-  the presentation pass ready for later HLG/PQ work.
+### 3.32 Adaptive bitrate, resilient reconnect and activation graph
 - **Closed-loop adaptive bitrate:** added `src/services/streamRecovery.ts`.
   The WebCodecs resize path uses `WebCodecsStreamer.setBitrate` in response to
   transport queue pressure, latency, dropped packets, and newly entered
@@ -864,6 +853,14 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   sources and no longer join the audio mix. Visible nested scenes are walked
   with depth/cycle protection; `activeSourceKeys` exposes the logical capture
   dependencies for tests/diagnostics.
+
+### 3.33 Remove GPU compositing and color management
+
+- Removed the GPU/color-managed compositor experiment. `SceneCanvas` uses the
+  original Canvas2D `drawScene` path again; the GPU-only layer exports were
+  removed from `render.ts` and `gpuCompositor.ts` is deleted.
+- The closed-loop adaptive bitrate, resilient reconnect and scene/source
+  activation graph from 3.32 remain in place.
 
 ---
 

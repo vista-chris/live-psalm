@@ -8,7 +8,6 @@ import { captureDesktop } from './sources';
 import { acquireStream, releaseStream } from './sourceStreams';
 import { acquireMjpegStream, resolveDirectMjpegUrls } from './mjpegStreams';
 import { createNdiAudioStream } from './ndiAudio';
-import { GpuSceneCompositor, isGpuCompositorSupported } from './gpuCompositor';
 import { sceneActivation } from './sceneActivation';
 import { StorageService } from '../services/storage';
 import { getElectronIpc } from '../services/electronBridge';
@@ -657,9 +656,6 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     let frame = 0;
     let running = true;
     let lastPaint = 0;
-    let gpu: GpuSceneCompositor | null = null;
-    let context2d: CanvasRenderingContext2D | null = null;
-    let backendChecked = false;
 
     const paint = (now: number) => {
       if (!running) return;
@@ -676,54 +672,36 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
       lastPaint = now;
 
       const canvas = canvasRef.current;
-      if (canvas) {
-        if (!backendChecked) {
-          backendChecked = true;
-          // Small multiview tiles stay on Canvas2D to avoid exhausting the
-          // browser's WebGL context budget with a context per thumbnail.
-          if (canvas.width >= 960 && canvas.height >= 540 && isGpuCompositorSupported()) {
-            try {
-              gpu = new GpuSceneCompositor(canvas);
-            } catch {
-              gpu = null;
-            }
-          }
-          if (!gpu) context2d = canvas.getContext('2d');
-          try {
-            canvas.dataset.renderBackend = gpu ? 'webgl2-linear' : 'canvas2d';
-          } catch {}
-        }
-        if (gpu) {
-          try {
-            gpu.resize(canvas.width, canvas.height);
-          } catch {
-            /* a resize during teardown must not break the paint loop */
-          }
-        }
+      const context = canvas?.getContext('2d');
+      if (canvas && context) {
         const signature = sceneAnimationSignature(current.scene);
         if (signature !== animationSignatureRef.current) {
           animationSignatureRef.current = signature;
           animationStartedAtRef.current = now;
         }
         const animationTimeMs = Math.max(0, now - animationStartedAtRef.current);
-        const renderContext = {
-          slide: current.slide,
-          theme: current.theme,
-          timeMs: animationTimeMs,
-          videos: videosRef.current,
-          media: mediaRef.current,
-          browsers: browsersRef.current,
-          assets: current.assets,
-          scenes: current.scenesById,
-          itemBackground: current.itemVideoBgUrl
-            ? { url: current.itemVideoBgUrl, type: current.itemVideoBgType }
-            : null,
-          globalBackground: current.globalVideoBgUrl
-            ? { url: current.globalVideoBgUrl, type: current.globalVideoBgType }
-            : null
-        };
-        if (gpu) gpu.render(current.scene, renderContext, canvas.width, canvas.height);
-        else if (context2d) drawScene(context2d, current.scene, renderContext, canvas.width, canvas.height);
+        drawScene(
+          context,
+          current.scene,
+          {
+            slide: current.slide,
+            theme: current.theme,
+            timeMs: animationTimeMs,
+            videos: videosRef.current,
+            media: mediaRef.current,
+            browsers: browsersRef.current,
+            assets: current.assets,
+            scenes: current.scenesById,
+            itemBackground: current.itemVideoBgUrl
+              ? { url: current.itemVideoBgUrl, type: current.itemVideoBgType }
+              : null,
+            globalBackground: current.globalVideoBgUrl
+              ? { url: current.globalVideoBgUrl, type: current.globalVideoBgType }
+              : null
+          },
+          canvas.width,
+          canvas.height
+        );
       }
     };
 
@@ -731,8 +709,6 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     return () => {
       running = false;
       cancelAnimationFrame(frame);
-      gpu?.dispose();
-      gpu = null;
     };
   }, []);
 

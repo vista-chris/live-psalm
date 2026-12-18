@@ -5,6 +5,14 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.13] - 2026-12-18
+
+### Removed
+
+- Removed the WebGL2 GPU compositor and color-managed layer pipeline. Scene
+  rendering is back on the Canvas2D `drawScene` path. Adaptive bitrate,
+  resilient reconnect and the explicit scene/source activation graph remain.
+
 ## [1.5.12] - 2026-12-18
 
 ### Added
@@ -295,7 +303,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.12]: https://github.com/vista-chris/live-psalm/compare/v1.5.11...v1.5.12
+[1.5.13]: https://github.com/vista-chris/live-psalm/compare/v1.5.12...v1.5.13
+[1.5.12]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.12
 [1.5.11]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.11
 [1.5.10]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.10
 [1.5.9]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.9

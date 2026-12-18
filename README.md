@@ -158,14 +158,7 @@ Network displays can consume the same stream at
 **Settings → OBS and network** carry `feed=1` automatically while the setting is
 on. `?output=program` opens a bare feed window for an extra display.
 
-## GPU compositing and stream resilience
-
-Full-size scene canvases use a color-managed WebGL2 compositor where available:
-cameras, capture devices, media and browser/NDI feeds are uploaded as textures,
-transformed and alpha-blended in linear light, then encoded to sRGB at
-presentation. Text, shapes, slides and nested scenes use cached transparent
-layers; Canvas2D is the automatic fallback (and small multiview tiles stay on
-Canvas2D to conserve WebGL contexts). HDR output is intentionally deferred.
+## Stream resilience and scene activation
 
 The WebCodecs stream path adapts its bitrate live from transport queue pressure,
 latency, dropped packets and keyframe-recovery state, then probes back up when
