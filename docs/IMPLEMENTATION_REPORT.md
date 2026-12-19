@@ -639,7 +639,9 @@ NDI sources in 3.38. **1.5.19** removes NDI frame pacing/repaint jitter in 3.39.
 for NDI canvases in 3.40. **1.5.21** replaces the NDI display path with raw
 RGBA frame transport (OBS-like direct pixels, no JPEG round trip) in 3.41.
 **1.5.22** updates the NDI settings wording; **1.5.23** uses the same raw
-frame approach for the shared program feed to Electron output windows in 3.42.
+frame approach for the shared program feed to Electron output windows in 3.42;
+**1.5.24** tunes that raw feed to 30 fps / 1920 px max and CPU-backed readback
+in 3.43.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -1015,6 +1017,18 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   JPEG round trip, including browser/NDI scenes.
 - `electron/preload.cjs` allows `program-frame-raw` in both send and receive
   whitelists.
+
+### 3.43 Tune raw program feed to 30 fps / max 1920 px
+
+- The v1.5.23 raw IPC settings (60 fps, 1280 px) increased control-window main
+  thread load enough to lag all displays while Show Livestream on Audience was
+  active. `ProgramFeedPublisher` now runs at up to **30 fps** and scales the raw
+  feed to at most **1920 px wide**, while keeping raw-only output windows free
+  of JPEG encode/decode.
+- The raw scratch canvas is created with `willReadFrequently: true` so
+  `getImageData` uses a CPU-backed canvas instead of repeatedly forcing GPU
+  readback stalls. App requests `fps: 30`; legacy HTTP MJPEG remains capped at
+  30 fps.
 
 ---
 

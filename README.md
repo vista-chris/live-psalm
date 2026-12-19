@@ -156,7 +156,7 @@ of a full re-composite, and the camera is pulled once instead of once per screen
 
 The feed follows the program canvas up to 1920 px wide, so a 1080p output gets it
 1:1 for browser/network MJPEG. Electron Audience/LED/Program windows instead
-receive raw RGBA IPC frames up to 60 fps (1280 px wide), so no JPEG round trip
+receive raw RGBA IPC frames up to 30 fps (max 1920 px wide), so no JPEG round trip
 is involved there. It is only produced while something is watching, so it is
 free when unused.
 Network displays can consume the same stream at

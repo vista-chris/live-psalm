@@ -5,6 +5,19 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.24] - 2026-12-19
+
+### Changed / Fixed
+
+- Updated the raw program feed for Electron output windows to **up to 30 fps
+  and max 1920 px wide** (from 60 fps / 1280 px). The 60 fps readback/IPC path
+  overloaded the control window's main thread and could make all displays lag
+  while Show Livestream on Audience was active.
+- The raw capture scratch canvas now uses `willReadFrequently: true` (CPU-backed
+  readback) so per-frame `getImageData` does not stall the GPU canvas pipeline.
+- Raw-only Electron output subscribers still avoid JPEG encode/decode; network
+  HTTP MJPEG remains up to 30 fps.
+
 ## [1.5.23] - 2026-12-19
 
 ### Changed — smooth Show Livestream on Audience
@@ -443,7 +456,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.23]: https://github.com/vista-chris/live-psalm/compare/v1.5.22...v1.5.23
+[1.5.24]: https://github.com/vista-chris/live-psalm/compare/v1.5.23...v1.5.24
+[1.5.23]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.23
 [1.5.22]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.22
 [1.5.21]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.21
 [1.5.20]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.20

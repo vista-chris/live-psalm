@@ -15,8 +15,8 @@
 import { getElectronIpc } from './electronBridge';
 
 const MAX_FRAME_WIDTH = 1920;
-const MAX_RAW_WIDTH = 1280;
-const MAX_FEED_FPS = 60;
+const MAX_RAW_WIDTH = 1920;
+const MAX_FEED_FPS = 30;
 const MAX_JPEG_FPS = 30;
 const JPEG_QUALITY = 0.75;
 
@@ -175,7 +175,12 @@ export class ProgramFeedPublisher {
     const height = Math.max(2, Math.round(source.height * scale) & ~1);
     if (!this.rawScratch) {
       this.rawScratch = document.createElement('canvas');
-      this.rawContext = this.rawScratch.getContext('2d', { alpha: false });
+      // Readback-heavy: keep the scratch canvas CPU-backed so getImageData
+      // does not repeatedly stall the GPU pipeline in the control window.
+      this.rawContext = this.rawScratch.getContext('2d', {
+        alpha: false,
+        willReadFrequently: true
+      });
     }
     if (!this.rawContext) return null;
     if (this.rawScratch.width !== width || this.rawScratch.height !== height) {
