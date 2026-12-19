@@ -10,10 +10,8 @@ import { Flame, Megaphone, Bell } from 'lucide-react';
 import { SlideTextBands } from './SlideTextBands';
 import { useAutoFitFontSize } from '../utils/useAutoFitFontSize';
 import { FullscreenVideoPlayer } from './FullscreenVideoPlayer';
-import { ProgramFeedView } from './ProgramFeedView';
 import { AudienceCameraLayer } from './AudienceCameraLayer';
 import { PresentationLiveView } from '../presentation/PresentationSlideView';
-import { SlideCanvas } from './CenterWorkspace';
 function isVideoUrl(url?: string | null, bgType?: Slide['backgroundType']): boolean {
   if (!url) return false;
   if (bgType === 'video') return true;
@@ -116,14 +114,6 @@ export const AudienceOutputWindow: React.FC = () => {
   const [audienceMinFontSize, setAudienceMinFontSize] = useState<number>(() => {
     return Math.max(100, StorageService.getSettings().audienceMinFontSize ?? 100);
   });
-  const [audienceShowBroadcast, setAudienceShowBroadcast] = useState<boolean>(
-    () => Boolean(StorageService.getSettings().audienceShowBroadcast)
-  );
-
-  // "Livestream on Audience" no longer renders a second composite here: the
-  // program feed (feed=1) replaces this whole window when it is on, so the
-  // audience sees exactly what the stream encodes.
-
   // ── Fullscreen video state ──
   // fullscreenVideoUrl is set when a pure-video slide goes live (no text)
   const [fullscreenVideoUrl, setFullscreenVideoUrl] = useState<string | null>(() => {
@@ -365,7 +355,6 @@ export const AudienceOutputWindow: React.FC = () => {
         setAudienceViewMode(payload.appSettings.audienceViewMode || 'near');
         setAudienceMinFontSize(Math.max(100, payload.appSettings.audienceMinFontSize ?? 100));
         setTickerTargets(normaliseTickerTargets(payload.appSettings.tickerTargets));
-        setAudienceShowBroadcast(Boolean(payload.appSettings.audienceShowBroadcast));
       }
       if (payload.type === 'COUNTDOWN_UPDATE') {
         setCountdownState(prev => ({
@@ -409,7 +398,6 @@ export const AudienceOutputWindow: React.FC = () => {
           setAudienceViewMode(parsed?.audienceViewMode || 'near');
           setAudienceMinFontSize(Math.max(100, parsed?.audienceMinFontSize ?? 100));
           setTickerTargets(normaliseTickerTargets(parsed?.tickerTargets));
-          setAudienceShowBroadcast(Boolean(parsed?.audienceShowBroadcast));
         } catch (err) {}
       }
     };
@@ -419,7 +407,6 @@ export const AudienceOutputWindow: React.FC = () => {
         setAudienceViewMode(detail.audienceViewMode || 'near');
         setAudienceMinFontSize(Math.max(100, detail.audienceMinFontSize ?? 100));
         setTickerTargets(normaliseTickerTargets(detail.tickerTargets));
-        setAudienceShowBroadcast(Boolean(detail.audienceShowBroadcast));
       }
     };
     window.addEventListener('storage', handleStorage);
@@ -638,29 +625,98 @@ export const AudienceOutputWindow: React.FC = () => {
         </div>
       )}
 
-      {/* NORMAL PRESENTATION MODE — exactly the same SlideCanvas the Program
-          monitor renders, plus audience-only overlays layered above it. */}
+      {/* ── NORMAL PRESENTATION MODE ── */}
       {!emergency.isBlack && !emergency.isLogo && (
         <>
-          <SlideCanvas
-            slide={liveSlide}
-            theme={theme}
-            label="Audience"
-            isLive={true}
-            audienceViewMode={audienceViewMode}
-            dimmed={false}
-            itemVideoBgUrl={itemVideoBgUrl}
-            itemVideoBgType={itemVideoBgType}
-            globalVideoBgUrl={globalVideoBgUrl}
-            globalVideoBgType={globalVideoBgType}
-            transitionName="lp-program"
-            hideText={Boolean(
-              emergency.isClear ||
-                showFullSlideCountdown ||
-                fullscreenVideoUrl ||
-                !liveSlide
+          {/* BACKGROUND — seamless looping video or image (suppressed when a foreground video is active) */}
+          {bgUrl && !fullscreenVideoUrl && !isPureVideoSlide && !emergency.isStopMedia && (
+            isVideoBg ? (
+              <video
+                ref={bgVideoRef}
+                key={bgUrl}
+                src={bgUrl}
+                autoPlay
+                loop
+                muted
+                playsInline
+                onLoadedMetadata={e => {
+                  e.currentTarget.muted = true;
+                  e.currentTarget.play().catch(() => {});
+                }}
+                style={backgroundBlurStyle}
+                className="absolute inset-0 w-full h-full object-cover"
+              />
+            ) : (
+              <img
+                src={bgUrl}
+                alt="Background"
+                style={backgroundBlurStyle}
+                className={`absolute inset-0 w-full h-full ${
+                  isPureImageSlide ? 'object-contain bg-black opacity-100 z-20' : 'object-cover opacity-60'
+                }`}
+              />
+            )
+          )}
+
+          {/* LIVE CAMERA LAYER ON AUDIENCE SCREEN (Blackmagic PGM: CAM or CAM + DSK) */}
+          {theme.audienceCameraEnabled && (theme.audienceCameraMode === 'camera_only' || (!fullscreenVideoUrl && !isPureVideoSlide)) && (
+            <AudienceCameraLayer
+              enabled={Boolean(theme.audienceCameraEnabled)}
+              deviceId={theme.audienceCameraDeviceId}
+              mirror={theme.audienceCameraMirror !== false}
+              layout={theme.projectorLayout || (theme.lowerThirdStyle ? 'lower_third' : 'centered')}
+              hasSlideContent={Boolean(!emergency.isClear && !showFullSlideCountdown && liveSlide && !isPureMediaSlide)}
+              cameraOnly={theme.audienceCameraMode === 'camera_only'}
+            />
+          )}
+
+          {/* SCRIM (skip for pure foreground video/image slides or Camera Only mode) */}
+          {!isPureMediaSlide && !fullscreenVideoUrl && !(theme.audienceCameraEnabled && theme.audienceCameraMode === 'camera_only') && (() => {
+            const activeLayout = theme.projectorLayout || (theme.lowerThirdStyle ? 'lower_third' : 'centered');
+            const isFullFrameCamera =
+              Boolean(theme.audienceCameraEnabled) &&
+              !(
+                (activeLayout === 'split_left' || activeLayout === 'split_right') &&
+                !emergency.isClear &&
+                !showFullSlideCountdown &&
+                liveSlide
+              );
+            if (
+              isFullFrameCamera &&
+              (activeLayout === 'lower_third' ||
+                activeLayout === 'top_banner' ||
+                activeLayout === 'boxed_card' ||
+                emergency.isClear ||
+                !liveSlide)
+            ) {
+              return null;
+            }
+            const scrimAlpha = isFullFrameCamera ? Math.min(effectiveScrimOpacity, 0.2) : effectiveScrimOpacity;
+            return (
+              <div
+                className="absolute inset-0 z-10"
+                style={{
+                  backgroundColor: `rgba(0,0,0,${scrimAlpha})`,
+                  backgroundImage: isFarMode && !isFullFrameCamera
+                    ? 'radial-gradient(circle at center, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0.68) 100%)'
+                    : undefined,
+                  backdropFilter: undefined
+                }}
+              />
+            );
+          })()}
+
+          {/* ── PRESENTATION EDITOR SLIDE ── */}
+          {liveSlide?.presentation &&
+            !emergency.isClear &&
+            !showFullSlideCountdown &&
+            !fullscreenVideoUrl &&
+            !(theme.audienceCameraEnabled && theme.audienceCameraMode === 'camera_only') && (
+              <div className="absolute inset-0 z-20">
+                <PresentationLiveView payload={liveSlide.presentation} className="absolute inset-0" />
+              </div>
             )}
-          />
+
           {/* ── FULL-SLIDE COUNTDOWN MODE ── */}
           {showFullSlideCountdown && (
             <div className="absolute inset-0 z-30 flex flex-col items-center justify-center text-center px-[6vw] animate-slide-fade">
@@ -702,6 +758,91 @@ export const AudienceOutputWindow: React.FC = () => {
               )}
             </div>
           )}
+
+          {/* MAIN CONTENT — only shown for text slides (hidden in Camera Only mode) */}
+          {!emergency.isClear && !showFullSlideCountdown && !(theme.audienceCameraEnabled && theme.audienceCameraMode === 'camera_only') && liveSlide && !isPureMediaSlide && !liveSlide.presentation && (() => {
+            const layout = theme.projectorLayout || (theme.lowerThirdStyle ? 'lower_third' : 'centered');
+            const isBanner = layout === 'lower_third' || layout === 'top_banner';
+            const isSplit = layout === 'split_left' || layout === 'split_right';
+            const isBoxed = layout === 'boxed_card';
+            const isMinimal = layout === 'minimal';
+
+            return (
+            <div
+              key={liveSlide.id}
+              style={{
+                animationDuration: `${transition.durationMs}ms`,
+                viewTransitionName: 'lp-audience-slide'
+              }}
+              className={`absolute inset-0 z-20 flex flex-col ${contentPadding} ${
+                showTicker ? 'pb-[11vh]' : ''
+              } ${getTransitionClass()}`}
+            >
+
+              {/* ── LOWER-THIRD / TOP BANNER MODE ── */}
+              {isBanner ? (
+                <div
+                  className={`${layout === 'top_banner' ? 'mb-auto' : 'mt-auto'} flex w-full max-h-[38vh] flex-col pr-[4vw] rounded-r-[1vw] shadow-2xl text-left ${
+                    isFarMode
+                      ? 'bg-black/80 border-l-[1vw] border-amber-400 pl-[3.5vw] py-[2.8vh]'
+                      : 'bg-slate-950/50 border-l-[0.6vw] border-emerald-500 pl-[3vw] py-[2.2vh] backdrop-blur-md'
+                  }`}
+                >
+                  {liveSlide.sectionLabel && (
+                    <span
+                      className={`font-black uppercase tracking-widest block shrink-0 mb-[0.8vh] ${isFarMode ? 'text-amber-300' : 'text-emerald-400'}`}
+                      style={{ fontSize: isFarMode ? 'clamp(1rem, 1.9vw, 2rem)' : 'clamp(0.6rem, 1.2vw, 1.2rem)' }}
+                    >
+                      {liveSlide.sectionLabel}
+                    </span>
+                  )}
+                  <div
+                    ref={bannerContainerRef}
+                    className="min-h-0 flex-1 overflow-hidden"
+                  >
+                    <div
+                      ref={bannerTextRef}
+                      className="text-white leading-snug whitespace-pre-line"
+                      style={{
+                        fontFamily: theme.fontFamily,
+                        fontWeight: theme.fontWeight || (isFarMode ? '900' : '800'),
+                        fontStyle: theme.italic ? 'italic' : 'normal',
+                        fontSize: bannerFittedPx
+                          ? `${bannerFittedPx}px`
+                          : isFarMode
+                          ? 'clamp(1.5rem, 4.2vw, 4.8rem)'
+                          : 'clamp(1rem, 3vw, 3.5rem)',
+                        color: theme.textColor,
+                        textShadow: isFarMode
+                          ? '0 6px 22px rgba(0,0,0,1), 0 2px 4px rgba(0,0,0,1)'
+                          : undefined,
+                        WebkitTextStroke: isFarMode ? '0.016em rgba(0,0,0,0.75)' : undefined
+                      }}
+                    >
+                      {liveSlide.content}
+                    </div>
+                  </div>
+                  {liveSlide.subtitle && (
+                    <div
+                      className={`${isFarMode ? 'text-amber-300 font-black' : 'text-slate-400 font-semibold'} mt-[1vh] shrink-0`}
+                      style={{ fontSize: isFarMode ? 'clamp(1rem, 1.8vw, 1.9rem)' : 'clamp(0.6rem, 1.2vw, 1.1rem)' }}
+                    >
+                      {liveSlide.subtitle}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                /* Same band renderer as the monitors, so the screens match exactly */
+                <SlideTextBands
+                  slide={liveSlide}
+                  theme={theme}
+                  farMode={isFarMode}
+                  emptyLabel="Output clear"
+                />
+              )}
+            </div>
+            );
+          })()}
 
           {/* ── PROPRESENTER NURSERY PAGER / AUDIENCE ALERT PROP ── */}
           {audienceAlert && (
@@ -778,14 +919,6 @@ export const AudienceOutputWindow: React.FC = () => {
         </>
       )}
 
-      {/* The shared stream frame is overlaid in-place on the still-current
-          audience render. It stays transparent until its first decoded frame,
-          so toggling Livestream-on-Audience never blanks or reloads the window. */}
-      {audienceShowBroadcast && (
-        <div className="absolute inset-0 z-[100]">
-          <ProgramFeedView hideWaiting />
-        </div>
-      )}
     </div>
   );
 };

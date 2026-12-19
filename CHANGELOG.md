@@ -5,6 +5,22 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.25] - 2026-12-19
+
+### Changed — restore independent Audience output
+
+- Restored the Audience output to its own independent renderer (the
+  pre-v1.5.17 `AudienceOutputWindow` rendering tree: background, camera,
+  scrim, text/presentation foreground and audience ticker/alerts/countdown).
+  It no longer uses the shared Program `SlideCanvas` component.
+- Removed the Program-feed overlay/state (`audienceShowBroadcast`) from the
+  Audience window. Audience now always renders its own picture like the LED
+  wall, even if Show Livestream on Audience was previously enabled.
+- Removed the now-unused `hideText` prop from the shared `SlideCanvas`.
+- Raw NDI transport, Countdown text binding, pure-media blur handling, Scene
+  Editor performance work and the LED/network program-feed infrastructure
+  remain intact.
+
 ## [1.5.24] - 2026-12-19
 
 ### Changed / Fixed
@@ -456,7 +472,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.24]: https://github.com/vista-chris/live-psalm/compare/v1.5.23...v1.5.24
+[1.5.25]: https://github.com/vista-chris/live-psalm/compare/v1.5.24...v1.5.25
+[1.5.24]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.24
 [1.5.23]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.23
 [1.5.22]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.22
 [1.5.21]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.21

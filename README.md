@@ -146,16 +146,14 @@ keep the Chromium sandbox on Ubuntu 23.10+.
 
 ### Shared program feed
 
-By default the Audience output renders the same `SlideCanvas` component as the
-Program monitor (with audience-only countdown, alert and ticker overlays), so
-its picture matches Program. **Program → Livestream on Audience** is
-the single switch: instead of rendering a second composite, the audience and LED
-outputs show the one composite the control window already renders — the same
-picture the live stream is encoded from. Each display then costs a decode instead
-of a full re-composite, and the camera is pulled once instead of once per screen.
+The Audience output renders independently, like the LED wall: its own
+background, camera, scrim, text/presentation foreground and audience-only
+ticker, alert and countdown overlays. It does not consume the shared program
+feed. The program-feed infrastructure remains for LED/network outputs and
+compatibility with the Show Livestream setting.
 
 The feed follows the program canvas up to 1920 px wide, so a 1080p output gets it
-1:1 for browser/network MJPEG. Electron Audience/LED/Program windows instead
+1:1 for browser/network MJPEG. Electron LED/Program feed windows instead
 receive raw RGBA IPC frames up to 30 fps (max 1920 px wide), so no JPEG round trip
 is involved there. It is only produced while something is watching, so it is
 free when unused.

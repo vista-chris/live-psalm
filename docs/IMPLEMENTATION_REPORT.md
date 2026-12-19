@@ -641,7 +641,8 @@ RGBA frame transport (OBS-like direct pixels, no JPEG round trip) in 3.41.
 **1.5.22** updates the NDI settings wording; **1.5.23** uses the same raw
 frame approach for the shared program feed to Electron output windows in 3.42;
 **1.5.24** tunes that raw feed to 30 fps / 1920 px max and CPU-backed readback
-in 3.43.
+in 3.43. **1.5.25** restores the Audience window to its own independent renderer
+and removes its program-feed overlay in 3.44.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -1029,6 +1030,20 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   `getImageData` uses a CPU-backed canvas instead of repeatedly forcing GPU
   readback stalls. App requests `fps: 30`; legacy HTTP MJPEG remains capped at
   30 fps.
+
+### 3.44 Restore independent Audience renderer
+
+- Restored `AudienceOutputWindow.tsx` to the pre-v1.5.17 independent rendering
+  tree (own background, camera, scrim, main content / SlideTextBands,
+  presentation view and audience overlays), removing the shared Program
+  `SlideCanvas` import and usage introduced in 3.17.
+- Removed the Audience program-feed overlay and its `audienceShowBroadcast`
+  state/listener updates. The Audience window now always renders its own
+  independent picture like the LED wall, regardless of any previously enabled
+  Show Livestream on Audience setting. Raw NDI, Countdown binding, blur rules
+  and Scene Editor performance fixes remain.
+- Removed the now-unused `hideText` prop from the shared SlideCanvas. The raw
+  program-feed infrastructure remains for LED/network outputs.
 
 ---
 
