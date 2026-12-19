@@ -44,6 +44,8 @@ interface SceneCanvasProps {
   outputHeight?: number;
   /** Optional paint cadence cap for editor previews; defaults to 60. */
   maxFps?: number;
+  /** Formatted active countdown text for the Countdown text binding. */
+  countdownText?: string;
 }
 
 interface WebviewImage {
@@ -79,7 +81,8 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
   globalVideoBgType,
   outputWidth,
   outputHeight,
-  maxFps = 60
+  maxFps = 60,
+  countdownText
 }) => {
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const videosRef = React.useRef<Record<string, HTMLVideoElement>>({});
@@ -638,7 +641,8 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     itemVideoBgUrl,
     itemVideoBgType,
     globalVideoBgUrl,
-    globalVideoBgType
+    globalVideoBgType,
+    countdownText
   });
   const dirtyRef = React.useRef(true);
   const animationSignatureRef = React.useRef('');
@@ -652,7 +656,8 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     itemVideoBgUrl,
     itemVideoBgType,
     globalVideoBgUrl,
-    globalVideoBgType
+    globalVideoBgType,
+    countdownText
   };
   dirtyRef.current = true;
 
@@ -688,6 +693,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
           {
             slide: current.slide,
             theme: current.theme,
+            countdownText: current.countdownText,
             timeMs: animationTimeMs,
             videos: videosRef.current,
             media: mediaRef.current,

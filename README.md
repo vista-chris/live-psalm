@@ -29,6 +29,8 @@ monitor previews the same motion. Choose the type and duration in the footer.
 **Build scenes faster.** The scene editor now copies/cuts/pastes elements,
 snaps to the canvas and to other elements, aligns to any edge or centre, and
 offers 16:9, 9:16, 1:1 and 4:3 canvas presets. Locked elements stay put.
+Text elements can bind to **Countdown** to show the active countdown timer
+(including `+` overtime) in scenes.
 
 **Watch every scene at once.** **Multiview** beside the Slides/Scenes switch
 shows all scenes in a full-screen grid with PGM/PVW markers; click to preview,
@@ -258,6 +260,8 @@ Tools 6.x or the NDI SDK runtime); the runtime is not bundled with the app.
 2. Build the native bridge: `make -C native` (or `npm run build:native`).
 3. Open the scene in the **scene editor**, click **NDI**, click **Discover**,
    pick a source and click **Add NDI**. The source is added to that scene.
+   Discover listens for the full discovery window and bypasses the short
+   source cache, so all active NDI sources are listed.
 
 The receiver bridges the NDI video feed to the existing MJPEG scene-source
 pipeline. NDI audio is not routed yet. NDI input is currently enabled on Linux;

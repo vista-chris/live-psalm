@@ -5,6 +5,22 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.18] - 2026-12-19
+
+### Added
+
+- Scene editor text elements now have a **Countdown** binding
+  (`countdown.text`). It renders the active countdown timer text (including
+  `+` overtime formatting) in the editor preview, Preview/Broadcast scenes and
+  scene multiview, updating as the countdown changes.
+
+### Fixed
+
+- NDI **Discover** no longer returns after the first source arrives: the
+  native receiver now keeps the finder running for the full 3-second discovery
+  window and reads the accumulated source list. Manual Discover bypasses the
+  5-second source cache so newly activated NDI sources appear immediately.
+
 ## [1.5.17] - 2026-12-19
 
 ### Changed
@@ -356,7 +372,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.17]: https://github.com/vista-chris/live-psalm/compare/v1.5.16...v1.5.17
+[1.5.18]: https://github.com/vista-chris/live-psalm/compare/v1.5.17...v1.5.18
+[1.5.17]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.17
 [1.5.16]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.16
 [1.5.15]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.15
 [1.5.14]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.14

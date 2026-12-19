@@ -633,6 +633,8 @@ apply only to decorative backgrounds, keeping pure presented media sharp in
 3.35. **1.5.16** reverts the 3.34 Broadcast background fallback while keeping
 the 3.35 blur exemption. **1.5.17** reduces Scene Editor modal lag and makes
 the Audience output reuse the shared Program SlideCanvas component in 3.37.
+**1.5.18** adds the Countdown scene text binding and preserves all discovered
+NDI sources in 3.38.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -917,6 +919,23 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   Audience-only countdown/alert/ticker overlays remain above, and the explicit
   Livestream-on-Audience feed overlay is unchanged.
 
+### 3.38 Countdown text binding and complete NDI discovery
+
+- **Countdown text binding:** `TextElement.binding` accepts
+  `countdown.text`; the scene editor's Binding dropdown shows **Countdown**.
+  `resolveText` reads `SceneRenderContext.countdownText`, which comes from
+  `formatCountdownText(countdownSeconds)` (the same HH:MM / H:MM:SS /
+  Dd HH:MM:SS format with `+` for overtime). The formatted text reaches the
+  editor preview, Preview scene, Broadcast scene, audience overlay, and scene
+  multiview through SceneCanvas props, so the binding updates when the timer
+  ticks.
+- **NDI discovery:** `native/ndi_receiver.c` now polls the NDI finder across
+  the full discovery window (3 s from the Electron caller) instead of waiting
+  only when the first list is empty. This accumulates sources that are
+  announced progressively. Manual **Discover** sends `{ force: true }` and
+  bypasses the 5-second IPC source cache. The native receiver was rebuilt and
+  smoke-tested (`--list 3000` waits the full window).
+
 ---
 
 ## 4. Tests and results
@@ -927,7 +946,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (40 files) | `npx vitest run` | **317 passed** (includes band-placement, scene-effects, bible-storage recovery, NDI manager audio/timeout/idle options, stream recovery/adaptive bitrate, scene activation, scene paint cadence, theme-scope, background-resolution/rehydration and saved-data migration cases) |
+| Unit (41 files) | `npx vitest run` | **319 passed** (includes band-placement, scene-effects, bible-storage recovery, NDI manager audio/timeout/idle options, stream recovery/adaptive bitrate, scene activation, scene paint cadence, countdown binding/formatting, theme-scope, background-resolution/rehydration and saved-data migration cases) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |

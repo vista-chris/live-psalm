@@ -2579,7 +2579,7 @@ function lookupNdiSources() {
   ndiSourceLookup = new Promise((resolve) => {
     execFile(
       bin,
-      ['--list'],
+      ['--list', '3000'],
       { timeout: 15000, maxBuffer: 4 * 1024 * 1024 },
       (error, stdout = '', stderr = '') => {
         const lines = String(stdout || '').trim().split(/\r?\n/).filter(Boolean);
@@ -2608,8 +2608,10 @@ function lookupNdiSources() {
   return ndiSourceLookup;
 }
 
-registerHandle('ndi-list-sources', async () => {
-  if (ndiSourceCache && Date.now() - ndiSourceCache.at < NDI_SOURCE_CACHE_MS) {
+registerHandle('ndi-list-sources', async (_event, options) => {
+  // A manual Discover must not return a stale cached list while new NDI
+  // sources are still coming online.
+  if (!options?.force && ndiSourceCache && Date.now() - ndiSourceCache.at < NDI_SOURCE_CACHE_MS) {
     return ndiSourceCache.result;
   }
   return lookupNdiSources();

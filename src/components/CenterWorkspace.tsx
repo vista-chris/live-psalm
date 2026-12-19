@@ -116,6 +116,8 @@ interface CenterWorkspaceProps {
   onUpdateTheme?: (updated: Partial<Theme>) => void;
   /** Countdown seconds, mirrored into the broadcast scene. */
   countdownSeconds?: number;
+  /** Formatted active countdown text for the Countdown scene text binding. */
+  countdownText?: string;
   /** Opens the editor for the service item's presentation, when it has one. */
   onEditActivePresentation?: (presentationId: string) => void;
 }
@@ -407,6 +409,7 @@ const BroadcastMonitor: React.FC<{
   activeAlert?: AudienceAlert | null;
   lowerThird?: { title?: string; content?: string; speed?: string } | null;
   countdownSeconds?: number;
+  countdownText?: string;
   mediaList?: MediaAsset[];
   onOpenStreamSettings?: () => void;
 }> = React.memo(({
@@ -418,6 +421,7 @@ const BroadcastMonitor: React.FC<{
   globalVideoBgType,
   activeAlert,
   lowerThird,
+  countdownText,
   mediaList = [],
   onOpenStreamSettings
 }) => {
@@ -501,6 +505,7 @@ const BroadcastMonitor: React.FC<{
             onCanvasReady={handleCanvasReady}
             outputWidth={broadcastResolution.width}
             outputHeight={broadcastResolution.height}
+            countdownText={countdownText}
             className="absolute inset-0"
           />
         )}
@@ -623,6 +628,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
   onOpenStreamSettings,
   onUpdateTheme,
   countdownSeconds = 0,
+  countdownText = '',
   onEditActivePresentation
 }) => {
   const slideGridContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1025,6 +1031,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
                   itemVideoBgType={activeItem?.videoBackgroundType}
                   globalVideoBgUrl={globalVideoBgUrl}
                   globalVideoBgType={globalVideoBgType}
+                  countdownText={countdownText}
                   className="absolute inset-0"
                 />
               ) : (
@@ -1303,6 +1310,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
           activeAlert={activeAlert}
           lowerThird={showBroadcastTicker ? activeLowerThirdText : null}
           countdownSeconds={countdownSeconds}
+          countdownText={countdownText}
           mediaList={mediaList}
           onOpenStreamSettings={onOpenStreamSettings}
         />
@@ -1391,6 +1399,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
             slide={liveSlide}
             theme={liveTheme}
             mediaList={mediaList}
+            countdownText={countdownText}
             onPreviewScene={() => setPreviewKind('scene')}
           />
         </div>
@@ -2077,6 +2086,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
         previewSlide={previewSlide}
         theme={liveTheme}
         mediaList={mediaList}
+        countdownText={countdownText}
       />
     </main>
   );

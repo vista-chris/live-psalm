@@ -65,6 +65,7 @@ import { MediaPlayerBar } from './components/MediaPlayerBar';
 import { AudienceOutputWindow } from './components/AudienceOutputWindow';
 import { ProgramFeedView } from './components/ProgramFeedView';
 import { ProgramFeedPublisher } from './services/programFeed';
+import { formatCountdownText } from './utils/countdownText';
 import { StageDisplayWindow } from './components/StageDisplayWindow';
 import { LedWallOutputWindow } from './components/LedWallOutputWindow';
 import { ObsOutputWindow } from './components/ObsOutputWindow';
@@ -3091,6 +3092,7 @@ export const App: React.FC = () => {
             }
           }}
           countdownSeconds={countdownSeconds}
+          countdownText={formatCountdownText(countdownSeconds)}
         />
 
         {/* Right rail: service order */}

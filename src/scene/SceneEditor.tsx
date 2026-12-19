@@ -81,9 +81,17 @@ interface SceneEditorProps {
   slide: Slide | null;
   theme: Theme;
   mediaList?: MediaAsset[];
+  countdownText?: string;
 }
 
-export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide, theme, mediaList = [] }) => {
+export const SceneEditor: React.FC<SceneEditorProps> = ({
+  scene,
+  onClose,
+  slide,
+  theme,
+  mediaList = [],
+  countdownText
+}) => {
   const [draft, setDraft] = React.useState<SceneDocument | null>(scene);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
@@ -793,7 +801,7 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
         setNdiError('NDI discovery requires the Live Psalms desktop app.');
         return;
       }
-      const result = await ipc.invoke('ndi-list-sources');
+      const result = await ipc.invoke('ndi-list-sources', { force: true });
       if (result?.ok && Array.isArray(result.sources)) {
         setNdiSources(result.sources);
         if (result.sources.length === 0) {
@@ -1130,6 +1138,7 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
                   slide={slide}
                   theme={theme}
                   mediaList={mediaList}
+                  countdownText={countdownText}
                   outputWidth={960}
                   outputHeight={540}
                   maxFps={20}
@@ -2042,6 +2051,7 @@ const TextProperties: React.FC<{ element: TextElement; onChange: (patch: Partial
           <SelectItem value="slide.subtitle">Slide subtitle</SelectItem>
           <SelectItem value="slide.reference">Scripture reference</SelectItem>
           <SelectItem value="theme.name">Theme name</SelectItem>
+          <SelectItem value="countdown.text">Countdown</SelectItem>
         </SelectContent>
       </Select>
     </Field>

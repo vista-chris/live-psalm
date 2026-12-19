@@ -53,6 +53,8 @@ function croppedSource(
 export interface SceneRenderContext {
   slide: Slide | null;
   theme: Theme;
+  /** Formatted active countdown text (e.g. 05:00 or +01:20). */
+  countdownText?: string;
   /** Optional shared clock for deterministic animation tests. */
   timeMs?: number;
   videos?: Record<string, HTMLVideoElement | null>;
@@ -87,6 +89,8 @@ export function resolveText(element: TextElement, context: SceneRenderContext): 
         : '';
     case 'theme.name':
       return theme.name;
+    case 'countdown.text':
+      return context.countdownText ?? '';
     default:
       return element.content;
   }

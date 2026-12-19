@@ -673,12 +673,26 @@ static int cmd_list(int timeout_ms) {
     return 2;
   }
 
+  /*
+   * NDI discovery reports sources progressively: the first source can arrive
+   * long before the others.  Waiting only when the list is empty therefore
+   * returned a single source while more were still being discovered.  Keep
+   * the finder running for the full discovery window and read the accumulated
+   * list, polling in short slices so new source announcements are collected.
+   */
+  const uint32_t discovery_ms = (uint32_t)(timeout_ms > 0 ? timeout_ms : 3000);
+  const double deadline = now_ms() + (double)discovery_ms;
   uint32_t source_count = 0;
-  const NDIlib_source_t* sources = g_ndi->find_get_current_sources(finder, &source_count);
-  if (source_count == 0) {
-    g_ndi->find_wait_for_sources(finder, (uint32_t)(timeout_ms > 0 ? timeout_ms : 2000));
+  const NDIlib_source_t* sources = NULL;
+  for (;;) {
     sources = g_ndi->find_get_current_sources(finder, &source_count);
+    const double now = now_ms();
+    if (now >= deadline) break;
+    const double remaining = deadline - now;
+    const uint32_t slice = remaining < 100.0 ? (uint32_t)remaining : 100u;
+    g_ndi->find_wait_for_sources(finder, slice > 0 ? slice : 1);
   }
+  sources = g_ndi->find_get_current_sources(finder, &source_count);
 
   printf("{\"ok\":true,\"available\":true,\"version\":");
   json_string(g_ndi->version());

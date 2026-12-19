@@ -23,6 +23,7 @@ interface ScenePanelProps {
   slide: Slide | null;
   theme: Theme;
   mediaList?: MediaAsset[];
+  countdownText?: string;
   /** Switches the preview monitor to scene mode. */
   onPreviewScene?: () => void;
 }
@@ -31,7 +32,14 @@ interface ScenePanelProps {
  * Scene library as a grid. Click a card to prepare it on the preview monitor;
  * send it to programme with the Take button, a double click, or the row menu.
  */
-export const ScenePanel: React.FC<ScenePanelProps> = ({ className, slide, theme, mediaList = [], onPreviewScene }) => {
+export const ScenePanel: React.FC<ScenePanelProps> = ({
+  className,
+  slide,
+  theme,
+  mediaList = [],
+  countdownText,
+  onPreviewScene
+}) => {
   const library = useSceneLibrary();
   const savedInputs = useVideoInputs();
   const [renamingId, setRenamingId] = React.useState<string | null>(null);
@@ -303,6 +311,7 @@ export const ScenePanel: React.FC<ScenePanelProps> = ({ className, slide, theme,
           slide={slide}
           theme={theme}
           mediaList={mediaList}
+          countdownText={countdownText}
           onClose={() => setEditingId(null)}
         />
       )}

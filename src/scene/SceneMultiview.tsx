@@ -13,6 +13,7 @@ interface SceneMultiviewProps {
   previewSlide: Slide | null;
   theme: Theme;
   mediaList?: MediaAsset[];
+  countdownText?: string;
 }
 
 /**
@@ -26,7 +27,8 @@ export const SceneMultiview: React.FC<SceneMultiviewProps> = ({
   liveSlide,
   previewSlide,
   theme,
-  mediaList = []
+  mediaList = [],
+  countdownText
 }) => {
   const { scenes, activeSceneId, previewSceneId } = useSceneLibrary();
 
@@ -91,6 +93,7 @@ export const SceneMultiview: React.FC<SceneMultiviewProps> = ({
                   slide={isProgram ? liveSlide : isPreview ? previewSlide : liveSlide}
                   theme={theme}
                   mediaList={mediaList}
+                  countdownText={countdownText}
                   className="absolute inset-0"
                   enableAudio={false}
                   enableCamera={isProgram || isPreview}

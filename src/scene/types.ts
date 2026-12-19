@@ -87,7 +87,14 @@ export interface TextElement extends BaseElement {
   type: 'text';
   content: string;
   /** When set, content comes from the live presentation instead of the literal text. */
-  binding?: 'slide.title' | 'slide.content' | 'slide.subtitle' | 'slide.reference' | 'theme.name' | null;
+  binding?:
+    | 'slide.title'
+    | 'slide.content'
+    | 'slide.subtitle'
+    | 'slide.reference'
+    | 'theme.name'
+    | 'countdown.text'
+    | null;
   fontFamily: string;
   fontSize: number;
   fontWeight: string;
