@@ -205,6 +205,8 @@ export const SlideCanvas: React.FC<{
   globalVideoBgUrl?: string | null;
   globalVideoBgType?: 'image' | 'video' | null;
   transitionName?: string;
+  /** Hide only the text/presentation foreground (screen overlays still show). */
+  hideText?: boolean;
 }> = ({
   slide,
   theme,
@@ -214,7 +216,8 @@ export const SlideCanvas: React.FC<{
   itemVideoBgType,
   globalVideoBgUrl,
   globalVideoBgType,
-  transitionName
+  transitionName,
+  hideText = false
 }) => {
   const isFarPreview = isLive && audienceViewMode === 'far';
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -281,7 +284,7 @@ export const SlideCanvas: React.FC<{
   // Presentation Editor slides are self-contained documents. They render with
   // the same shared component used by the editor and the audience screen, so
   // the monitor is a true representation of the designed slide.
-  if (slide?.presentation) {
+  if (slide?.presentation && !hideText) {
     return (
       <div className="absolute inset-0 flex items-center justify-center overflow-hidden bg-black">
         <PresentationLiveView payload={slide.presentation} className="absolute inset-0" />
@@ -357,7 +360,7 @@ export const SlideCanvas: React.FC<{
       )}
 
       {/* Slide text — one shared band renderer, identical on every screen (hidden in Camera Only mode) */}
-      {!(theme.audienceCameraEnabled && theme.audienceCameraMode === 'camera_only') && (
+      {!hideText && !(theme.audienceCameraEnabled && theme.audienceCameraMode === 'camera_only') && (
         <SlideTextBands
           slide={slide}
           theme={theme}

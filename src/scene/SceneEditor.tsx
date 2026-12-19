@@ -111,6 +111,7 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
   const [ndiLoading, setNdiLoading] = React.useState(false);
   const [ndiError, setNdiError] = React.useState('');
   const stageRef = React.useRef<HTMLDivElement>(null);
+  const lastMoveAtRef = React.useRef(0);
   const stageContainerRef = React.useRef<HTMLDivElement>(null);
   const dialogContentRef = React.useRef<HTMLDivElement>(null);
   const dragRef = React.useRef<{
@@ -451,6 +452,9 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
     const snapThreshold = SNAP_SCREEN_PX / Math.max(zoom, 0.05);
     const onMove = (event: PointerEvent) => {
       if (!draft) return;
+      const now = performance.now();
+      if (now - lastMoveAtRef.current < 16) return;
+      lastMoveAtRef.current = now;
       const marqueeStart = marqueeRef.current;
       if (marqueeStart) {
         const { x, y } = scenePoint(event);
@@ -1126,6 +1130,9 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({ scene, onClose, slide,
                   slide={slide}
                   theme={theme}
                   mediaList={mediaList}
+                  outputWidth={960}
+                  outputHeight={540}
+                  maxFps={20}
                   className="absolute inset-0"
                 />
 

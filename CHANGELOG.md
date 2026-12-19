@@ -5,6 +5,27 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.17] - 2026-12-19
+
+### Changed
+
+- The Audience output now renders the same `SlideCanvas` component as the
+  Program monitor, so its background, camera, scrim, main text and
+  presentation-slide foreground match Program. Audience-only overlays
+  (full-slide countdown, nursery alert, ticker, emergency/logo/fullscreen
+  video) remain layered above; the explicit Livestream-on-Audience overlay is
+  unchanged.
+
+### Performance
+
+- Reduced Scene Editor modal lag:
+  - editor preview canvas is capped at 960x540 and 20 fps;
+  - drag/rotate/crop pointer updates are coalesced to at most ~60 Hz;
+  - `SceneCanvas` now skips idle repainting for static scenes (2 fps refresh
+    only), while sources with cameras/media/browsers/nested scenes or active
+    animations keep their configured cadence. React changes still paint
+    immediately.
+
 ## [1.5.16] - 2026-12-19
 
 ### Reverted
@@ -335,7 +356,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.16]: https://github.com/vista-chris/live-psalm/compare/v1.5.15...v1.5.16
+[1.5.17]: https://github.com/vista-chris/live-psalm/compare/v1.5.16...v1.5.17
+[1.5.16]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.16
 [1.5.15]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.15
 [1.5.14]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.14
 [1.5.13]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.13

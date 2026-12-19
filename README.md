@@ -144,8 +144,9 @@ keep the Chromium sandbox on Ubuntu 23.10+.
 
 ### Shared program feed
 
-By default every output lays out the slides itself, which is what gives the
-audience screen its projector layouts. **Program → Livestream on Audience** is
+By default the Audience output renders the same `SlideCanvas` component as the
+Program monitor (with audience-only countdown, alert and ticker overlays), so
+its picture matches Program. **Program → Livestream on Audience** is
 the single switch: instead of rendering a second composite, the audience and LED
 outputs show the one composite the control window already renders — the same
 picture the live stream is encoded from. Each display then costs a decode instead
@@ -157,6 +158,10 @@ Network displays can consume the same stream at
 `/api/program-feed?token=<display token>` (multipart MJPEG); the display links in
 **Settings → OBS and network** carry `feed=1` automatically while the setting is
 on. `?output=program` opens a bare feed window for an extra display.
+
+The Scene Editor preview is capped to 960x540 at 20 fps and drag updates are
+coalesced; static SceneCanvas surfaces otherwise skip idle repainting, while
+live camera/media/browser/NDI and animated scenes retain their cadence.
 
 ## Stream resilience and scene activation
 

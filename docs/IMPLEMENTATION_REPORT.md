@@ -631,7 +631,8 @@ with an initial GPU compositor that was removed again in **1.5.13**.
 backgrounds and theme blur in 3.34. **1.5.15** makes theme Background blur
 apply only to decorative backgrounds, keeping pure presented media sharp in
 3.35. **1.5.16** reverts the 3.34 Broadcast background fallback while keeping
-the 3.35 blur exemption.
+the 3.35 blur exemption. **1.5.17** reduces Scene Editor modal lag and makes
+the Audience output reuse the shared Program SlideCanvas component in 3.37.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -898,6 +899,24 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
 - The v1.5.15 theme blur rule remains: pure media foregrounds stay sharp while
   decorative backgrounds behind text still use the theme blur.
 
+### 3.37 Scene Editor lag reduction and Audience mirrors Program
+
+- **Scene editor lag:** the editor preview canvas is capped to 960x540 and
+  `maxFps={20}`. Pointer-move drag/rotate/crop updates are coalesced to at most
+  once per ~16 ms.
+- **Idle paint cadence:** `scenePaintTargetFps()` (in
+  `src/scene/scenePaintCadence.ts`) gives static scenes a 2 fps background
+  refresh only, while scenes with cameras/capture/media/browser/NDI/nested
+  scenes or active animations keep their configured cadence. React content
+  changes still set dirty and paint immediately. Unit tests cover both paths.
+- **Audience mirrors Program:** `AudienceOutputWindow` now renders the same
+  exported `SlideCanvas` component used by the Program monitor for its normal
+  picture. Backgrounds, camera layer, scrim, slide text and
+  presentation-slide foreground therefore match Program; `hideText` is used
+  when emergency-clear/countdown/fullscreen-state overlays hide the foreground.
+  Audience-only countdown/alert/ticker overlays remain above, and the explicit
+  Livestream-on-Audience feed overlay is unchanged.
+
 ---
 
 ## 4. Tests and results
@@ -908,7 +927,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (39 files) | `npx vitest run` | **315 passed** (includes band-placement, scene-effects, bible-storage recovery, NDI manager audio/timeout/idle options, stream recovery/adaptive bitrate, scene activation, theme-scope, background-resolution/rehydration and saved-data migration cases) |
+| Unit (40 files) | `npx vitest run` | **317 passed** (includes band-placement, scene-effects, bible-storage recovery, NDI manager audio/timeout/idle options, stream recovery/adaptive bitrate, scene activation, scene paint cadence, theme-scope, background-resolution/rehydration and saved-data migration cases) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |

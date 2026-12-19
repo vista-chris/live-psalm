@@ -2,6 +2,7 @@ import React from 'react';
 import { Slide, Theme } from '../types/presentation';
 import { drawScene } from './render';
 import { sceneAnimationSignature } from './animation';
+import { scenePaintTargetFps } from './scenePaintCadence';
 import { MediaElement, SceneDocument } from './types';
 import type { MediaAsset } from '../types/presentation';
 import { captureDesktop } from './sources';
@@ -41,6 +42,8 @@ interface SceneCanvasProps {
   /** Cap the canvas backing store to the broadcast output (e.g. 1280x720). */
   outputWidth?: number;
   outputHeight?: number;
+  /** Optional paint cadence cap for editor previews; defaults to 60. */
+  maxFps?: number;
 }
 
 interface WebviewImage {
@@ -75,7 +78,8 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
   globalVideoBgUrl,
   globalVideoBgType,
   outputWidth,
-  outputHeight
+  outputHeight,
+  maxFps = 60
 }) => {
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const videosRef = React.useRef<Record<string, HTMLVideoElement>>({});
@@ -661,13 +665,11 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
       if (!running) return;
       frame = requestAnimationFrame(paint);
       const current = renderPropsRef.current;
-      const requestedFps = current.scene.elements.reduce(
-        (max, element) => (element.type === 'browser' ? Math.max(max, element.frameRate || 30) : max),
-        30
-      );
       // Paint immediately when content changes; otherwise pace at the highest
-      // browser frame rate (30–60) so a 60fps browser source is not halved.
-      if (!dirtyRef.current && now - lastPaint < 1000 / Math.min(60, Math.max(30, requestedFps))) return;
+      // browser frame rate (30–60), capped for editor previews. Static scenes
+      // only need an occasional refresh to pick up async image loads.
+      const targetFps = scenePaintTargetFps(current.scene, maxFps);
+      if (!dirtyRef.current && now - lastPaint < 1000 / targetFps) return;
       dirtyRef.current = false;
       lastPaint = now;
 
