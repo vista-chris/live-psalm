@@ -3,7 +3,8 @@ import type { Slide, Theme } from '../src/types/presentation';
 import {
   isVideoBackground,
   rebindThemeSlideOverrides,
-  resolveEffectiveBackground
+  resolveEffectiveBackground,
+  themeBackgroundBlur
 } from '../src/services/slideBackground';
 
 const theme: Pick<Theme, 'backgroundUrl' | 'backgroundType'> = {
@@ -89,6 +90,31 @@ describe('slide background resolution', () => {
   it('returns no background when neither the slide nor any layer has one', () => {
     expect(resolveEffectiveBackground({ slide: slide(), theme: {} })).toBeNull();
     expect(resolveEffectiveBackground({})).toBeNull();
+  });
+
+  it('does not apply theme background blur to a pure image/media foreground', () => {
+    const pureImage = resolveEffectiveBackground({
+      slide: slide({ content: '', backgroundUrl: 'blob:presented-image', backgroundType: 'image' }),
+      theme
+    });
+    const pureVideo = resolveEffectiveBackground({
+      slide: slide({ content: '', backgroundUrl: 'blob:presented-video', backgroundType: 'video' }),
+      theme
+    });
+    expect(pureImage?.isPureMedia).toBe(true);
+    expect(pureVideo?.isPureMedia).toBe(true);
+    expect(themeBackgroundBlur({ blurAmount: 12 }, pureImage)).toBe(0);
+    expect(themeBackgroundBlur({ blurAmount: 12 }, pureVideo)).toBe(0);
+
+    // Decorative backgrounds behind text keep the theme blur, clamped to 0–40.
+    const decorative = resolveEffectiveBackground({
+      slide: slide({ content: 'Amazing grace', backgroundUrl: undefined }),
+      theme
+    });
+    expect(decorative?.isPureMedia).toBe(false);
+    expect(themeBackgroundBlur({ blurAmount: 12 }, decorative)).toBe(12);
+    expect(themeBackgroundBlur({ blurAmount: 99 }, decorative)).toBe(40);
+    expect(themeBackgroundBlur({ blurAmount: -4 }, decorative)).toBe(0);
   });
 });
 

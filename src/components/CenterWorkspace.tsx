@@ -50,7 +50,7 @@ import { SceneMultiview } from '../scene/SceneMultiview';
 import { getActiveScene, getPreviewScene, sceneLibrary, useSceneLibrary } from '../scene/store';
 import { setSceneCanvas } from '../services/sceneCanvas';
 import { PresentationLiveView } from '../presentation/PresentationSlideView';
-import { resolveEffectiveBackground } from '../services/slideBackground';
+import { resolveEffectiveBackground, themeBackgroundBlur } from '../services/slideBackground';
 
 const WORKSPACE_QUICK_BIBLE_VERSIONS = [
   { id: 'bible-eng-nkjv', abbr: 'NKJV' },
@@ -235,7 +235,9 @@ export const SlideCanvas: React.FC<{
   const isPureMediaSlide = resolvedBackground?.isPureMedia ?? false;
   const isPureForegroundVideo = isPureMediaSlide && isVideo;
   const isPureImageSlide = isPureMediaSlide && !isVideo;
-  const backgroundBlur = Math.min(40, Math.max(0, theme.blurAmount ?? 0));
+  // Theme blur belongs to decorative backgrounds behind text. A pure media
+  // slide is the foreground content itself, so it must stay sharp.
+  const backgroundBlur = themeBackgroundBlur(theme, resolvedBackground);
   const backgroundBlurStyle = backgroundBlur > 0
     ? { filter: `blur(${backgroundBlur}px)`, transform: 'scale(1.04)' }
     : undefined;
@@ -1738,7 +1740,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
                       ? { url: globalVideoBgUrl, type: globalVideoBgType }
                       : null
                   });
-                  const cardBackgroundBlur = Math.min(40, Math.max(0, previewTheme.blurAmount ?? 0));
+                  const cardBackgroundBlur = themeBackgroundBlur(previewTheme, cardBackground);
                   const cardBackgroundStyle = cardBackgroundBlur > 0
                     ? { filter: `blur(${cardBackgroundBlur}px)`, transform: 'scale(1.04)' }
                     : undefined;

@@ -5,6 +5,16 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.15] - 2026-12-19
+
+### Fixed
+
+- Theme **Background blur** now applies only to decorative backgrounds behind
+  text. Pure image/video media slides (textless foreground media) stay sharp
+  on Preview, Program, Audience, LED wall, the Broadcast SceneCanvas and slide
+  thumbnails, regardless of the theme's blur level. Blurring a decorative
+  background no longer requires setting the theme blur to 0.
+
 ## [1.5.14] - 2026-12-18
 
 ### Fixed
@@ -314,7 +324,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.14]: https://github.com/vista-chris/live-psalm/compare/v1.5.13...v1.5.14
+[1.5.15]: https://github.com/vista-chris/live-psalm/compare/v1.5.14...v1.5.15
+[1.5.14]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.14
 [1.5.13]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.13
 [1.5.12]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.12
 [1.5.11]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.11

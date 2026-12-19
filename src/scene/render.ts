@@ -1,7 +1,7 @@
 import { Slide, Theme } from '../types/presentation';
 import { resolveSource } from './assetUrls';
 import { drawPresentationSlideIntoFrame } from '../presentation/raster';
-import { resolveEffectiveBackground } from '../services/slideBackground';
+import { resolveEffectiveBackground, themeBackgroundBlur } from '../services/slideBackground';
 import type { BackgroundLayer } from '../services/slideBackground';
 import { evaluateElementAnimation, resolveElementAnimation } from './animation';
 import {
@@ -437,7 +437,7 @@ function drawPresentationElement(
       const scale = Math.max(frame.width / image.naturalWidth, frame.height / image.naturalHeight);
       const width = image.naturalWidth * scale;
       const height = image.naturalHeight * scale;
-      const blur = Math.min(40, Math.max(0, context.theme.blurAmount ?? 0));
+      const blur = themeBackgroundBlur(context.theme, background);
       ctx.save();
       if (blur > 0) ctx.filter = `blur(${blur}px)`;
       ctx.drawImage(image, frame.x + (frame.width - width) / 2, frame.y + (frame.height - height) / 2, width, height);
@@ -603,7 +603,7 @@ function drawLiveSlideBackground(
   ctx.save();
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, width, height);
-  const blur = Math.min(40, Math.max(0, context.theme.blurAmount ?? 0));
+  const blur = themeBackgroundBlur(context.theme, background);
   const source = background.isVideo ? context.backgroundVideo : getImage(background.url);
   if (source) {
     const sourceWidth = background.isVideo

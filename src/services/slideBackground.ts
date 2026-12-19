@@ -68,6 +68,19 @@ export function resolveEffectiveBackground(args: {
   return null;
 }
 
+/**
+ * Theme Background blur softens decorative backgrounds behind text. A pure
+ * media slide's background is the foreground content itself (image/video the
+ * operator is presenting), so it must never inherit the theme blur.
+ */
+export function themeBackgroundBlur(
+  theme?: Pick<Theme, 'blurAmount'> | null,
+  background?: Pick<EffectiveBackground, 'isPureMedia'> | null
+): number {
+  if (background?.isPureMedia) return 0;
+  return Math.min(40, Math.max(0, Number(theme?.blurAmount) || 0));
+}
+
 export interface BackgroundBinding {
   url?: string;
   type?: 'image' | 'video';

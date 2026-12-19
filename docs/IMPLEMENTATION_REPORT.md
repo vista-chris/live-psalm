@@ -628,7 +628,9 @@ idle-process cleanup in 3.31. **1.5.12** adds closed-loop dynamic bitrate,
 resilient reconnect and the explicit scene activation graph in 3.32, together
 with an initial GPU compositor that was removed again in **1.5.13**.
 **1.5.14** fixes the Broadcast scene canvas masking live image/media
-backgrounds and theme blur in 3.34.
+backgrounds and theme blur in 3.34. **1.5.15** makes theme Background blur
+apply only to decorative backgrounds, keeping pure presented media sharp in
+3.35.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -875,6 +877,17 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   video element for non-pure slides and play once for pure foreground video.
   Presentation fallback and nested scene rendering are unchanged.
 
+### 3.35 Do not blur pure image/media foregrounds
+
+- Theme **Background blur** now uses `themeBackgroundBlur(theme, background)`
+  from `slideBackground.ts`: pure media slides (`content` empty with a
+  slide-level foreground background) always receive blur `0`, while decorative
+  backgrounds behind text keep the clamped 0–40px theme value.
+- Applied consistently to SlideCanvas (Preview/Program), Audience window, LED
+  wall, slide thumbnails and the Broadcast SceneCanvas (legacy slide fallback
+  and presentation background). Presenting an image/video no longer requires
+  setting the theme blur to 0 to get a clear picture.
+
 ---
 
 ## 4. Tests and results
@@ -885,7 +898,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (39 files) | `npx vitest run` | **314 passed** (includes band-placement, scene-effects, bible-storage recovery, NDI manager audio/timeout/idle options, stream recovery/adaptive bitrate, scene activation, theme-scope, background-resolution/rehydration and saved-data migration cases) |
+| Unit (39 files) | `npx vitest run` | **315 passed** (includes band-placement, scene-effects, bible-storage recovery, NDI manager audio/timeout/idle options, stream recovery/adaptive bitrate, scene activation, theme-scope, background-resolution/rehydration and saved-data migration cases) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |

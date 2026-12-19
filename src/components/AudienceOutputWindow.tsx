@@ -5,7 +5,7 @@ import { runViewTransition, supportsViewTransitions } from '../services/transiti
 import { StorageService } from '../services/storage';
 import { normaliseTickerTargets, tickerTargetsFromSettings } from '../services/tickerTargets';
 import { resolveThemeForSlide } from '../services/themeScope';
-import { resolveEffectiveBackground } from '../services/slideBackground';
+import { resolveEffectiveBackground, themeBackgroundBlur } from '../services/slideBackground';
 import { Flame, Megaphone, Bell } from 'lucide-react';
 import { SlideTextBands } from './SlideTextBands';
 import { useAutoFitFontSize } from '../utils/useAutoFitFontSize';
@@ -479,7 +479,7 @@ export const AudienceOutputWindow: React.FC = () => {
   const isPureMediaSlide = resolvedBackground?.isPureMedia ?? false;
   const isPureVideoSlide = isPureMediaSlide && isVideoBg;
   const isPureImageSlide = isPureMediaSlide && !isVideoBg;
-  const backgroundBlur = Math.min(40, Math.max(0, theme.blurAmount ?? 0));
+  const backgroundBlur = themeBackgroundBlur(theme, resolvedBackground);
   const backgroundBlurStyle = backgroundBlur > 0
     ? { filter: `blur(${backgroundBlur}px)`, transform: 'scale(1.04)' }
     : undefined;
