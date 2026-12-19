@@ -30,3 +30,36 @@ export function scenePaintTargetFps(scene: SceneDocument, maxFps = 60): number {
   const cap = Math.min(60, Math.max(1, maxFps));
   return hasDynamicContent ? Math.min(cap, Math.max(30, requestedFps)) : Math.min(cap, 2);
 }
+
+/**
+ * MJPEG sources deliver frames on their own schedule (native NDI loopback or
+ * an HTTP camera). If those are the only dynamic elements, repaint when a
+ * frame arrives instead of polling the canvas at a fixed rate; a fixed timer
+ * can skip/delay frames and makes the source look stuttery or behind.
+ */
+export function sceneWaitsForMjpegFrames(
+  scene: SceneDocument,
+  eventDrivenElementIds: ReadonlySet<string>
+): boolean {
+  let hasEventDrivenFrameSource = false;
+  for (const element of scene.elements) {
+    if (!element.visible) continue;
+    if (element.type === 'browser' && eventDrivenElementIds.has(element.id)) {
+      hasEventDrivenFrameSource = true;
+      continue;
+    }
+    if (
+      element.type === 'browser' ||
+      element.type === 'camera' ||
+      element.type === 'videoDevice' ||
+      element.type === 'display' ||
+      element.type === 'window' ||
+      element.type === 'media' ||
+      element.type === 'scene' ||
+      Boolean(resolveElementAnimation(element, scene.groups))
+    ) {
+      return false;
+    }
+  }
+  return hasEventDrivenFrameSource;
+}

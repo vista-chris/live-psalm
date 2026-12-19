@@ -634,7 +634,7 @@ apply only to decorative backgrounds, keeping pure presented media sharp in
 the 3.35 blur exemption. **1.5.17** reduces Scene Editor modal lag and makes
 the Audience output reuse the shared Program SlideCanvas component in 3.37.
 **1.5.18** adds the Countdown scene text binding and preserves all discovered
-NDI sources in 3.38.
+NDI sources in 3.38. **1.5.19** removes NDI frame pacing/repaint jitter in 3.39.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -936,6 +936,21 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   bypasses the 5-second IPC source cache. The native receiver was rebuilt and
   smoke-tested (`--list 3000` waits the full window).
 
+### 3.39 NDI frame pacing and event-driven repaint
+
+- `SceneCanvas` now marks its dirty flag when an MJPEG/NDI frame arrives from
+  `acquireMjpegStream`, so the next animation frame paints immediately.
+  `sceneWaitsForMjpegFrames()` identifies scenes whose only dynamic sources
+  are event-driven MJPEG elements; they no longer run a fixed polling timer
+  that could skip or delay frames. Scenes with cameras/video/webviews/nested
+  scenes/animations keep their continuous cadence.
+- Native NDI pacing uses `video.frame_rate_N/D`: if the configured cap is at
+  or above the source rate, no frame is dropped due to wall-clock jitter. When
+  decimating faster sources, the interval allows 10% tolerance. Capped frames
+  are rejected before RGB conversion, resize or JPEG encoding.
+- With NDI audio disabled, `recv_capture_v3` is called with a NULL audio
+  buffer so the SDK does not capture audio frames at all.
+
 ---
 
 ## 4. Tests and results
@@ -946,7 +961,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (41 files) | `npx vitest run` | **319 passed** (includes band-placement, scene-effects, bible-storage recovery, NDI manager audio/timeout/idle options, stream recovery/adaptive bitrate, scene activation, scene paint cadence, countdown binding/formatting, theme-scope, background-resolution/rehydration and saved-data migration cases) |
+| Unit (41 files) | `npx vitest run` | **320 passed** (includes band-placement, scene-effects, bible-storage recovery, NDI manager audio/timeout/idle options, stream recovery/adaptive bitrate, scene activation, scene paint cadence/event-driven MJPEG, countdown binding/formatting, theme-scope, background-resolution/rehydration and saved-data migration cases) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |

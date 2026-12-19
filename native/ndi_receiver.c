@@ -911,8 +911,13 @@ static int cmd_serve(
     } else {
       NDIlib_audio_frame_v3_t audio;
       memset(&audio, 0, sizeof(audio));
-      frame_type =
-        g_ndi->recv_capture_v3(receiver, &video, &audio, NULL, capture_timeout_ms);
+      frame_type = g_ndi->recv_capture_v3(
+        receiver,
+        &video,
+        enable_audio ? &audio : NULL,
+        NULL,
+        capture_timeout_ms
+      );
       if (frame_type == NDIlib_frame_type_audio) {
         if (enable_audio) publish_audio_event(&audio);
         g_ndi->recv_free_audio_v3(receiver, &audio);
@@ -940,22 +945,40 @@ static int cmd_serve(
          * but a source with no MJPEG viewers needs no RGB conversion, resize,
          * JPEG encoding or fan-out work.  The latest frame is simply freed. */
         if (clients_now > 0 || keepalive) {
-          size_t needed = (size_t)width * (size_t)height * 3;
-          if (needed > rgb_capacity) {
-            uint8_t* next = (uint8_t*)realloc(rgb, needed);
-            if (next) {
-              rgb = next;
-              rgb_capacity = needed;
-            }
+          double now = now_ms();
+          const double source_fps =
+            video.frame_rate_N > 0 && video.frame_rate_D > 0
+              ? (double)video.frame_rate_N / (double)video.frame_rate_D
+              : 0.0;
+          /*
+           * A fixed wall-clock gate drops frames accidentally when a source
+           * runs at (or just below) the configured cap and its arrivals
+           * jitter around the interval.  Never rate-limit when the source
+           * already matches the cap; when decimating a faster source, allow
+           * a small tolerance so the drop pattern stays regular.  Decide
+           * before RGB conversion/resize/JPEG so capped frames cost almost
+           * nothing.
+           */
+          double publish_interval = min_publish_interval_ms;
+          if (source_fps > 0.0 && (double)target_fps >= source_fps - 0.5) {
+            publish_interval = 0.0;
+          } else if (publish_interval > 0.0) {
+            publish_interval *= 0.9;
           }
-          if (rgb && needed <= rgb_capacity) {
-            frame_to_rgb(&video, rgb, fix_alpha_blending);
-
-            double now = now_ms();
-            if (last_publish > 0 && now - last_publish < min_publish_interval_ms) {
-              frames_dropped += 1;
-            } else {
-              last_publish = now;
+          if (last_publish > 0 && publish_interval > 0.0 && now - last_publish < publish_interval) {
+            frames_dropped += 1;
+          } else {
+            last_publish = now;
+            size_t needed = (size_t)width * (size_t)height * 3;
+            if (needed > rgb_capacity) {
+              uint8_t* next = (uint8_t*)realloc(rgb, needed);
+              if (next) {
+                rgb = next;
+                rgb_capacity = needed;
+              }
+            }
+            if (rgb && needed <= rgb_capacity) {
+              frame_to_rgb(&video, rgb, fix_alpha_blending);
               /* Downscale before JPEG: the renderer shows NDI in a tile or a
                * 1080p scene, so encoding the camera's full 4K raster would burn
                * CPU for pixels that are never displayed. */
