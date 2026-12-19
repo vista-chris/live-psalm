@@ -148,9 +148,9 @@ keep the Chromium sandbox on Ubuntu 23.10+.
 
 The Audience output renders independently, like the LED wall: its own
 background, camera, scrim, text/presentation foreground and audience-only
-ticker, alert and countdown overlays. It does not consume the shared program
-feed. The program-feed infrastructure remains for LED/network outputs and
-compatibility with the Show Livestream setting.
+ticker, alert and countdown overlays. When **Show Livestream on Audience** is
+enabled, the shared program feed overlays that picture (the same feed the LED
+wall uses); otherwise Audience stays fully independent.
 
 The feed follows the program canvas up to 1920 px wide, so a 1080p output gets it
 1:1 for browser/network MJPEG. Electron LED/Program feed windows instead

@@ -10,6 +10,7 @@ import { Flame, Megaphone, Bell } from 'lucide-react';
 import { SlideTextBands } from './SlideTextBands';
 import { useAutoFitFontSize } from '../utils/useAutoFitFontSize';
 import { FullscreenVideoPlayer } from './FullscreenVideoPlayer';
+import { ProgramFeedView } from './ProgramFeedView';
 import { AudienceCameraLayer } from './AudienceCameraLayer';
 import { PresentationLiveView } from '../presentation/PresentationSlideView';
 function isVideoUrl(url?: string | null, bgType?: Slide['backgroundType']): boolean {
@@ -114,6 +115,9 @@ export const AudienceOutputWindow: React.FC = () => {
   const [audienceMinFontSize, setAudienceMinFontSize] = useState<number>(() => {
     return Math.max(100, StorageService.getSettings().audienceMinFontSize ?? 100);
   });
+  const [audienceShowBroadcast, setAudienceShowBroadcast] = useState<boolean>(
+    () => Boolean(StorageService.getSettings().audienceShowBroadcast)
+  );
   // ── Fullscreen video state ──
   // fullscreenVideoUrl is set when a pure-video slide goes live (no text)
   const [fullscreenVideoUrl, setFullscreenVideoUrl] = useState<string | null>(() => {
@@ -355,6 +359,7 @@ export const AudienceOutputWindow: React.FC = () => {
         setAudienceViewMode(payload.appSettings.audienceViewMode || 'near');
         setAudienceMinFontSize(Math.max(100, payload.appSettings.audienceMinFontSize ?? 100));
         setTickerTargets(normaliseTickerTargets(payload.appSettings.tickerTargets));
+        setAudienceShowBroadcast(Boolean(payload.appSettings.audienceShowBroadcast));
       }
       if (payload.type === 'COUNTDOWN_UPDATE') {
         setCountdownState(prev => ({
@@ -398,6 +403,7 @@ export const AudienceOutputWindow: React.FC = () => {
           setAudienceViewMode(parsed?.audienceViewMode || 'near');
           setAudienceMinFontSize(Math.max(100, parsed?.audienceMinFontSize ?? 100));
           setTickerTargets(normaliseTickerTargets(parsed?.tickerTargets));
+          setAudienceShowBroadcast(Boolean(parsed?.audienceShowBroadcast));
         } catch (err) {}
       }
     };
@@ -407,6 +413,7 @@ export const AudienceOutputWindow: React.FC = () => {
         setAudienceViewMode(detail.audienceViewMode || 'near');
         setAudienceMinFontSize(Math.max(100, detail.audienceMinFontSize ?? 100));
         setTickerTargets(normaliseTickerTargets(detail.tickerTargets));
+        setAudienceShowBroadcast(Boolean(detail.audienceShowBroadcast));
       }
     };
     window.addEventListener('storage', handleStorage);
@@ -755,8 +762,18 @@ export const AudienceOutputWindow: React.FC = () => {
                 >
                   {churchProfile.name}
                 </div>
-              )}
-            </div>
+      )}
+
+      {/* The shared stream frame is overlaid in-place on the independently
+          rendered Audience picture. It stays transparent until the first raw
+          program frame arrives, so toggling Livestream-on-Audience never
+          blanks or reloads the window. */}
+      {audienceShowBroadcast && (
+        <div className="absolute inset-0 z-[100]">
+          <ProgramFeedView hideWaiting />
+        </div>
+      )}
+    </div>
           )}
 
           {/* MAIN CONTENT — only shown for text slides (hidden in Camera Only mode) */}

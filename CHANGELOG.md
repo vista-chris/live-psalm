@@ -5,6 +5,16 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.26] - 2026-12-19
+
+### Fixed
+
+- Restored **Show Livestream on Audience** on the Audience display. The
+  independent Audience renderer remains the base picture; when the setting is
+  enabled, the shared program feed overlays it (same `ProgramFeedView` raw IPC
+  path the LED wall uses, now 30 fps / max 1920 px). Turning the setting off
+  returns to the independent Audience picture.
+
 ## [1.5.25] - 2026-12-19
 
 ### Changed — restore independent Audience output
@@ -472,7 +482,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.25]: https://github.com/vista-chris/live-psalm/compare/v1.5.24...v1.5.25
+[1.5.26]: https://github.com/vista-chris/live-psalm/compare/v1.5.25...v1.5.26
+[1.5.25]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.25
 [1.5.24]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.24
 [1.5.23]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.23
 [1.5.22]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.22

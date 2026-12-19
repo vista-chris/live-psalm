@@ -3,7 +3,7 @@
   "description": "Live Psalms - offline worship presentation and Bible study",
   "author": "Live Psalms",
   "private": true,
-  "version": "1.5.25",
+  "version": "1.5.26",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {

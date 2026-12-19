@@ -642,7 +642,8 @@ RGBA frame transport (OBS-like direct pixels, no JPEG round trip) in 3.41.
 frame approach for the shared program feed to Electron output windows in 3.42;
 **1.5.24** tunes that raw feed to 30 fps / 1920 px max and CPU-backed readback
 in 3.43. **1.5.25** restores the Audience window to its own independent renderer
-and removes its program-feed overlay in 3.44.
+and removes its program-feed overlay in 3.44. **1.5.26** restores the optional
+Show Livestream on Audience overlay over that independent renderer in 3.45.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -1044,6 +1045,15 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   and Scene Editor performance fixes remain.
 - Removed the now-unused `hideText` prop from the shared SlideCanvas. The raw
   program-feed infrastructure remains for LED/network outputs.
+
+### 3.45 Restore Show Livestream on Audience overlay
+
+- Re-added the `audienceShowBroadcast` state/listeners and the transparent
+  `ProgramFeedView` overlay to `AudienceOutputWindow`, while keeping the
+  independent Audience rendering tree from 3.44 as the base picture.
+- The overlay consumes the same shared raw program-feed path as the LED wall
+  (30 fps, max 1920 px, no JPEG round trip for Electron windows). When the
+  setting is off, the Audience window remains fully independent.
 
 ---
 
