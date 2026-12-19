@@ -287,9 +287,12 @@ higher frame rate, motion or audio load. Set **Frame rate cap** to 60 for a
 60 fps source, keep **Bandwidth** on Highest, and try a lower **Max width**
 (1280) or **JPEG quality** (60–80). Leave **Framesync** off unless needed; it is
 experimental and adds buffering. Disable **Enable audio** if NDI audio is not
-used. The NDI pipeline is CPU-based (receive → RGB conversion → resize → MJPEG);
-NDI canvases paint at the configured receiver frame rate, and matching-rate
-frames are no longer dropped by wall-clock jitter.
+used. The NDI display path is now OBS-like raw pixels: the native receiver
+converts to RGBA, resizes to Max width and streams RGBA8 over loopback `/raw`
+directly to a shared canvas — no JPEG encode/decode round trip. NDI canvases
+paint at the configured receiver frame rate, and matching-rate frames are no
+longer dropped by wall-clock jitter. Legacy MJPEG remains for HTTP cameras and
+as a fallback.
 Pause/Keepalive receivers stay available while hidden; Reset stops and restarts
 them on the next view. Receivers are shared per source and owned per window,
 terminated if the window or last viewer goes away before startup completes,

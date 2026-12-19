@@ -11,7 +11,7 @@ import { getElectronIpc as getElectronIpcBridge } from '../services/electronBrid
 import { StorageService } from '../services/storage';
 
 interface Subscriber {
-  onFrame: (source: HTMLImageElement | ImageBitmap) => void;
+  onFrame: (source: HTMLImageElement | ImageBitmap | HTMLCanvasElement) => void;
   onError: (message?: string) => void;
 }
 
@@ -20,6 +20,8 @@ interface SharedMjpegStream {
   refCount: number;
   subscribers: Set<Subscriber>;
   img: HTMLImageElement | null;
+  frame: HTMLImageElement | ImageBitmap | HTMLCanvasElement | null;
+  rawAbort: AbortController | null;
   loaded: boolean;
   errored: boolean;
   errorMessage?: string;
@@ -63,12 +65,18 @@ function getElectronIpc(): any {
 }
 
 function clearStreamImage(entry: SharedMjpegStream) {
-  if (!entry.img) return;
-  entry.img.onload = null;
-  entry.img.onerror = null;
-  entry.img.src = '';
-  entry.img.remove();
-  entry.img = null;
+  if (entry.rawAbort) {
+    entry.rawAbort.abort();
+    entry.rawAbort = null;
+  }
+  if (entry.img) {
+    entry.img.onload = null;
+    entry.img.onerror = null;
+    entry.img.src = '';
+    entry.img.remove();
+    entry.img = null;
+  }
+  entry.frame = null;
   entry.loaded = false;
 }
 
@@ -174,7 +182,7 @@ function bindNdiReceiverEvents(ipc: any) {
       entry.errored = false;
       entry.errorMessage = undefined;
       entry.loaded = false;
-      mountNativeMjpegImage(entry, [payload.streamUrl]);
+      mountNativeRawStream(entry, payload.streamUrl);
       return;
     }
 
@@ -194,7 +202,7 @@ function bindNdiReceiverEvents(ipc: any) {
     }
 
     if (payload.state === 'error') {
-      if (entry.img) {
+      if (entry.frame) {
         // Keep the last successfully decoded image until the timeout setting
         // asks us to clear it, even if recovery attempts are exhausted.
         entry.nativeActive = false;
@@ -232,6 +240,7 @@ function mountNativeMjpegImage(entry: SharedMjpegStream, candidateUrls: string[]
       return;
     }
     cancelNdiClearTimer(entry);
+    entry.frame = img;
     entry.loaded = true;
     entry.subscribers.forEach(sub => sub.onFrame(img));
   };
@@ -247,6 +256,126 @@ function mountNativeMjpegImage(entry: SharedMjpegStream, candidateUrls: string[]
   entry.img = img;
   document.body.appendChild(img);
   img.src = candidateUrls[index];
+}
+
+function rawStreamUrl(streamUrl: string): string {
+  try {
+    const url = new URL(streamUrl);
+    url.pathname = url.pathname.replace(/\/videofeed\/?$/i, '/raw');
+    return url.toString();
+  } catch {
+    return streamUrl.replace(/\/videofeed(?=$|\?)/i, '/raw');
+  }
+}
+
+/**
+ * NDI display path (OBS-like): receive raw RGBA8 frames from the native
+ * receiver over its loopback binary stream. This bypasses JPEG encoding and
+ * decoding entirely. Frames are painted into one shared offscreen canvas;
+ * SceneCanvas instances draw that canvas as their browser frame.
+ */
+function mountNativeRawStream(entry: SharedMjpegStream, streamUrl: string) {
+  if (entry.disposed) return;
+  clearStreamImage(entry);
+  cancelNdiClearTimer(entry);
+
+  const controller = new AbortController();
+  entry.rawAbort = controller;
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d', { alpha: true });
+  if (!context) {
+    entry.rawAbort = null;
+    mountNativeMjpegImage(entry, [streamUrl]);
+    return;
+  }
+
+  const pump = async () => {
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    let leftover: Uint8Array<ArrayBuffer> = new Uint8Array(0);
+    try {
+      const response = await fetch(rawStreamUrl(streamUrl), {
+        signal: controller.signal,
+        cache: 'no-store'
+      });
+      if (!response.ok || !response.body) throw new Error(`NDI raw stream unavailable (${response.status})`);
+      reader = response.body.getReader();
+
+      const readExact = async (length: number): Promise<Uint8Array<ArrayBuffer> | null> => {
+        const output = new Uint8Array(length);
+        let offset = 0;
+        while (offset < length) {
+          if (leftover.byteLength > 0) {
+            const take = Math.min(leftover.byteLength, length - offset);
+            output.set(leftover.subarray(0, take), offset);
+            leftover = leftover.subarray(take);
+            offset += take;
+            continue;
+          }
+          const { done, value } = await reader!.read();
+          if (done) return null;
+          if (!value || value.byteLength === 0) continue;
+          leftover = new Uint8Array(value);
+        }
+        return output;
+      };
+
+      while (!entry.disposed && entry.rawAbort === controller) {
+        const header = await readExact(24);
+        if (!header) break;
+        const data = new DataView(header.buffer, header.byteOffset, header.byteLength);
+        const magic = data.getUint32(0, true);
+        const width = data.getUint32(4, true);
+        const height = data.getUint32(8, true);
+        const format = data.getUint32(12, true);
+        const payloadLength = data.getUint32(16, true);
+        if (magic !== 0x3152504c || format !== 1 || width < 1 || height < 1) {
+          throw new Error('Invalid NDI raw frame header.');
+        }
+        if (width > 7680 || height > 4320 || payloadLength !== width * height * 4) {
+          throw new Error('Unsupported NDI raw frame size.');
+        }
+        const pixels = await readExact(payloadLength);
+        if (!pixels) break;
+        if (canvas.width !== width || canvas.height !== height) {
+          canvas.width = width;
+          canvas.height = height;
+        }
+        context.putImageData(
+          new ImageData(new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength), width, height),
+          0,
+          0
+        );
+        entry.frame = canvas;
+        entry.loaded = true;
+        entry.errored = false;
+        entry.errorMessage = undefined;
+        entry.nativeActive = true;
+        cancelNdiClearTimer(entry);
+        entry.subscribers.forEach(subscriber => {
+          try {
+            subscriber.onFrame(canvas);
+          } catch {
+            /* one canvas consumer must not stop the raw-frame pump */
+          }
+        });
+      }
+    } catch (error) {
+      if (controller.signal.aborted || entry.disposed || entry.rawAbort !== controller) return;
+      // If the optimized path cannot start, keep the legacy MJPEG path working
+      // so the source is not lost. A later recovery notification retries raw.
+      entry.rawAbort = null;
+      mountNativeMjpegImage(entry, [streamUrl]);
+    } finally {
+      if (entry.rawAbort === controller) entry.rawAbort = null;
+      try {
+        await reader?.cancel();
+      } catch {
+        /* stream already closed */
+      }
+    }
+  };
+
+  void pump();
 }
 
 export function resolveDirectMjpegUrls(rawUrl: string): string[] {
@@ -288,7 +417,7 @@ export function resolveDirectMjpegUrls(rawUrl: string): string[] {
 
 export function acquireMjpegStream(
   urls: string[],
-  onFrame: (source: HTMLImageElement | ImageBitmap) => void,
+  onFrame: (source: HTMLImageElement | ImageBitmap | HTMLCanvasElement) => void,
   onError: (message?: string) => void
 ): () => void {
   const key = urls[0];
@@ -304,6 +433,8 @@ export function acquireMjpegStream(
       refCount: 0,
       subscribers: new Set(),
       img: null,
+      frame: null,
+      rawAbort: null,
       loaded: false,
       errored: false,
       disposed: false,
@@ -324,7 +455,8 @@ export function acquireMjpegStream(
           const current = activeStreams.get(key);
           if (!current || current.disposed) return;
           if (res?.native && res.streamUrl) {
-            mountNativeMjpegImage(current, [res.streamUrl, ...httpUrls]);
+            if (isNdi) mountNativeRawStream(current, res.streamUrl);
+            else mountNativeMjpegImage(current, [res.streamUrl, ...httpUrls]);
           } else if (isNdi && httpUrls.length === 0) {
             failNdiStream(current, res?.error);
           } else {
@@ -354,8 +486,8 @@ export function acquireMjpegStream(
   entry.refCount += 1;
   entry.subscribers.add(sub);
 
-  if (entry.loaded && entry.img) {
-    onFrame(entry.img);
+  if (entry.loaded && entry.frame) {
+    onFrame(entry.frame);
   } else if (entry.errored) {
     onError(entry.errorMessage);
   }

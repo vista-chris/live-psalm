@@ -87,11 +87,15 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const videosRef = React.useRef<Record<string, HTMLVideoElement>>({});
   const mediaRef = React.useRef<Record<string, HTMLVideoElement>>({});
-  const browsersRef = React.useRef<Record<string, HTMLImageElement | ImageBitmap>>({});
+  const browsersRef = React.useRef<
+    Record<string, HTMLImageElement | ImageBitmap | HTMLCanvasElement>
+  >({});
   const streamsRef = React.useRef<Record<string, MediaStream>>({});
   const webviewsRef = React.useRef<Record<string, WebviewElement>>({});
   const hostRef = React.useRef<HTMLDivElement>(null);
   const [sourceError, setSourceError] = React.useState<string | null>(null);
+  const sourceErrorRef = React.useRef<string | null>(null);
+  sourceErrorRef.current = sourceError;
   const [vaultAssets, setVaultAssets] = React.useState<Record<string, string>>({});
   const assets = React.useMemo(() => {
     const map: Record<string, string> = { ...vaultAssets };
@@ -577,7 +581,10 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
             dirtyRef.current = true;
             // A recovered NDI receiver (or a reconnected HTTP MJPEG source)
             // has delivered a fresh frame; clear the earlier unavailable note.
-            setSourceError(null);
+            if (sourceErrorRef.current !== null) {
+              sourceErrorRef.current = null;
+              setSourceError(null);
+            }
           }
         },
         (message) => {

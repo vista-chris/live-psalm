@@ -5,6 +5,24 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.21] - 2026-12-19
+
+### Changed — OBS-like raw NDI display path
+
+- NDI display frames now travel from the native receiver as raw **RGBA8**
+  over a loopback binary HTTP stream (`/raw`) instead of being JPEG-encoded by
+  WIC and JPEG-decoded again in Chromium. The renderer reads the binary frames
+  and paints a shared offscreen canvas that SceneCanvas draws directly.
+- The native receiver converts NDI frames straight to RGBA, downsizes to the
+  configured max width and publishes them to raw clients; JPEG encode/resize
+  only runs when a legacy MJPEG client is actually connected. The frame hub
+  tracks JPEG and raw clients separately and keeps the newest pending frame
+  per client (no queue buildup).
+- This mirrors the key OBS/DistroAV approach for the Electron architecture:
+  receive full-bandwidth NDI, hand decoded pixels to the compositor without an
+  intermediate MJPEG round trip, and use source-rate pacing. The existing
+  source-fps-aware pacing and continuous animation-frame repaint remain.
+
 ## [1.5.20] - 2026-12-19
 
 ### Fixed
@@ -399,7 +417,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.20]: https://github.com/vista-chris/live-psalm/compare/v1.5.19...v1.5.20
+[1.5.21]: https://github.com/vista-chris/live-psalm/compare/v1.5.20...v1.5.21
+[1.5.20]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.20
 [1.5.19]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.19
 [1.5.18]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.18
 [1.5.17]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.17

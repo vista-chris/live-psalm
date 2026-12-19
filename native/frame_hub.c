@@ -25,6 +25,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef struct hub_frame {
   uint8_t *data;      /* part header + JPEG body + CRLF, one contiguous blob */
@@ -39,6 +40,7 @@ typedef struct hub_client {
   pthread_mutex_t mu;
   pthread_cond_t cv;
   hub_frame_t *pending;
+  int raw_mode;          /* 1 = binary RGBA stream (/raw), 0 = MJPEG */
   int stop;
   int active;
   int joined;
@@ -57,6 +59,7 @@ struct frame_hub {
   unsigned long long frames_published;
   unsigned long long frames_dropped;
   unsigned long long clients_disconnected;
+  uint32_t raw_sequence;
 };
 
 static void frame_unref(hub_frame_t *frame) {
@@ -172,23 +175,43 @@ static void *accept_loop(void *arg) {
     lp_socket_set_int_opt(fd, SOL_SOCKET, SO_SNDBUF, 512 * 1024);
     lp_socket_set_recv_timeout(fd, 1000);
 
-    /* Read (and ignore) the request headers so the response is not swallowed
-     * by the client's TCP stack as a reset. */
+    /* Read the request so the response is not swallowed by the client's TCP
+     * stack as a reset, and select the MJPEG (/videofeed) or raw RGBA (/raw)
+     * response mode. */
     char request[1024];
-    (void)lp_socket_recv(fd, request, sizeof(request));
+    int request_len = (int)lp_socket_recv(fd, request, sizeof(request) - 1);
+    int raw_mode = 0;
+    if (request_len > 0) {
+      request[request_len] = '\0';
+      raw_mode = strstr(request, "/raw") != NULL;
+    }
 
     char response[512];
-    int response_len = snprintf(
-      response, sizeof(response),
-      "HTTP/1.1 200 OK\r\n"
-      "Content-Type: multipart/x-mixed-replace; boundary=%s\r\n"
-      "Cache-Control: no-cache, no-store, must-revalidate\r\n"
-      "Pragma: no-cache\r\n"
-      "Connection: close\r\n"
-      "Access-Control-Allow-Origin: %s\r\n\r\n",
-      hub->boundary,
-      hub->cors_origin
-    );
+    int response_len;
+    if (raw_mode) {
+      response_len = snprintf(
+        response, sizeof(response),
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: application/octet-stream\r\n"
+        "Cache-Control: no-cache, no-store, must-revalidate\r\n"
+        "Pragma: no-cache\r\n"
+        "Connection: close\r\n"
+        "Access-Control-Allow-Origin: %s\r\n\r\n",
+        hub->cors_origin
+      );
+    } else {
+      response_len = snprintf(
+        response, sizeof(response),
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: multipart/x-mixed-replace; boundary=%s\r\n"
+        "Cache-Control: no-cache, no-store, must-revalidate\r\n"
+        "Pragma: no-cache\r\n"
+        "Connection: close\r\n"
+        "Access-Control-Allow-Origin: %s\r\n\r\n",
+        hub->boundary,
+        hub->cors_origin
+      );
+    }
     if (response_len <= 0) {
       lp_socket_close(fd);
       continue;
@@ -224,6 +247,7 @@ static void *accept_loop(void *arg) {
     client->hub = hub;
     client->fd = fd;
     client->active = 1;
+    client->raw_mode = raw_mode;
     pthread_mutex_init(&client->mu, NULL);
     pthread_cond_init(&client->cv, NULL);
     if (pthread_create(&client->thread, NULL, client_sender_loop, client) != 0) {
@@ -321,7 +345,7 @@ void frame_hub_publish(frame_hub_t *hub, const uint8_t *jpeg, size_t len) {
   hub->frames_published += 1;
   for (int i = 0; i < FRAME_HUB_MAX_CLIENTS; ++i) {
     hub_client_t *client = hub->clients[i];
-    if (!client || !client->active) continue;
+    if (!client || !client->active || client->raw_mode) continue;
     pthread_mutex_lock(&client->mu);
     if (client->pending) {
       frame_unref(client->pending);
@@ -339,12 +363,90 @@ void frame_hub_publish(frame_hub_t *hub, const uint8_t *jpeg, size_t len) {
   frame_unref(frame); /* release the producer's own reference */
 }
 
+static void put_le32(uint8_t *out, uint32_t value) {
+  out[0] = (uint8_t)(value & 0xffu);
+  out[1] = (uint8_t)((value >> 8) & 0xffu);
+  out[2] = (uint8_t)((value >> 16) & 0xffu);
+  out[3] = (uint8_t)((value >> 24) & 0xffu);
+}
+
+void frame_hub_publish_raw(frame_hub_t *hub, const uint8_t *rgba,
+                           uint32_t width, uint32_t height) {
+  if (!hub || !rgba || width == 0 || height == 0) return;
+  const size_t payload = (size_t)width * (size_t)height * 4u;
+  if (payload > 0xffffffffu) return;
+
+  const size_t total = 24u + payload;
+  hub_frame_t *frame = (hub_frame_t *)malloc(sizeof(*frame));
+  if (!frame) return;
+  frame->data = (uint8_t *)malloc(total);
+  if (!frame->data) {
+    free(frame);
+    return;
+  }
+  uint32_t sequence = 0;
+  pthread_mutex_lock(&hub->mu);
+  sequence = ++hub->raw_sequence;
+  pthread_mutex_unlock(&hub->mu);
+  frame->data[0] = 'L'; frame->data[1] = 'P'; frame->data[2] = 'R'; frame->data[3] = '1';
+  put_le32(frame->data + 4, width);
+  put_le32(frame->data + 8, height);
+  put_le32(frame->data + 12, 1u); /* RGBA8 */
+  put_le32(frame->data + 16, (uint32_t)payload);
+  put_le32(frame->data + 20, sequence);
+  memcpy(frame->data + 24, rgba, payload);
+  frame->len = total;
+  frame->refs = 1;
+
+  pthread_mutex_lock(&hub->mu);
+  hub->frames_published += 1;
+  for (int i = 0; i < FRAME_HUB_MAX_CLIENTS; ++i) {
+    hub_client_t *client = hub->clients[i];
+    if (!client || !client->active || !client->raw_mode) continue;
+    pthread_mutex_lock(&client->mu);
+    if (client->pending) {
+      frame_unref(client->pending);
+      client->pending = NULL;
+      client->frames_dropped += 1;
+      hub->frames_dropped += 1;
+    }
+    frame_ref(frame);
+    client->pending = frame;
+    pthread_cond_signal(&client->cv);
+    pthread_mutex_unlock(&client->mu);
+  }
+  pthread_mutex_unlock(&hub->mu);
+  frame_unref(frame);
+}
+
 int frame_hub_client_count(frame_hub_t *hub) {
   if (!hub) return 0;
   int count = 0;
   pthread_mutex_lock(&hub->mu);
   for (int i = 0; i < FRAME_HUB_MAX_CLIENTS; ++i) {
     if (hub->clients[i] && hub->clients[i]->active) count += 1;
+  }
+  pthread_mutex_unlock(&hub->mu);
+  return count;
+}
+
+int frame_hub_raw_client_count(frame_hub_t *hub) {
+  if (!hub) return 0;
+  int count = 0;
+  pthread_mutex_lock(&hub->mu);
+  for (int i = 0; i < FRAME_HUB_MAX_CLIENTS; ++i) {
+    if (hub->clients[i] && hub->clients[i]->active && hub->clients[i]->raw_mode) count += 1;
+  }
+  pthread_mutex_unlock(&hub->mu);
+  return count;
+}
+
+int frame_hub_jpeg_client_count(frame_hub_t *hub) {
+  if (!hub) return 0;
+  int count = 0;
+  pthread_mutex_lock(&hub->mu);
+  for (int i = 0; i < FRAME_HUB_MAX_CLIENTS; ++i) {
+    if (hub->clients[i] && hub->clients[i]->active && !hub->clients[i]->raw_mode) count += 1;
   }
   pthread_mutex_unlock(&hub->mu);
   return count;

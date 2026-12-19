@@ -61,7 +61,7 @@ export interface SceneRenderContext {
   /** Media and capture videos, keyed by element id. */
   media?: Record<string, HTMLVideoElement | null>;
   /** Browser frames, keyed by element id. */
-  browsers?: Record<string, HTMLImageElement | ImageBitmap | null>;
+  browsers?: Record<string, HTMLImageElement | ImageBitmap | HTMLCanvasElement | null>;
   /** Scene documents available for nested scene sources. */
   scenes?: Record<string, SceneDocument>;
   /** Nested scene depth, to stop a scene referencing itself. */

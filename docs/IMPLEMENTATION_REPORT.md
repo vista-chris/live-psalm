@@ -636,7 +636,8 @@ the Audience output reuse the shared Program SlideCanvas component in 3.37.
 **1.5.18** adds the Countdown scene text binding and preserves all discovered
 NDI sources in 3.38. **1.5.19** removes NDI frame pacing/repaint jitter in 3.39.
 **1.5.20** restores continuous MJPEG repaint and uses the receiver frame rate
-for NDI canvases in 3.40.
+for NDI canvases in 3.40. **1.5.21** replaces the NDI display path with raw
+RGBA frame transport (OBS-like direct pixels, no JPEG round trip) in 3.41.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -965,6 +966,33 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
 - The native pacing improvements (no jitter drops at matching source rate,
   early skip of capped frames, audio NULL capture when disabled) remain.
 
+### 3.41 OBS-like raw RGBA NDI display transport
+
+- Studied DistroAV's NDI source (`ndi-source.cpp`): OBS asks the NDI SDK for
+  UYVY/BGRA (or fastest), then hands uncompressed pixels to the GPU
+  compositor; it does not JPEG-encode/re-decode between receive and render.
+  For the Electron architecture, the equivalent fix is a loopback binary
+  frame path instead of the multipart MJPEG `<img>` loop.
+- `frame_hub.c/.h`: `/raw` accepts a separate client mode. `frame_hub_publish_raw`
+  sends a 24-byte little-endian `LPR1` header (RGBA8 format 1, width, height,
+  payload length, sequence) followed by RGBA pixels. JPEG and raw clients are
+  tracked separately; each client still has one newest-frame pending slot, so
+  a slow consumer drops stale frames rather than accumulating latency.
+- `ndi_receiver.c`: `frame_to_rgba` + `resize_rgba_bilinear` produce/reduce
+  RGBA8 frames. When raw clients exist, publish raw and skip WIC JPEG encoding;
+  JPEG resize/encode only runs for actual legacy `/videofeed` clients. The
+  receive loop still polls NDI, handles audio, timeouts, audio NULL capture
+  and source-fps pacing.
+- `mjpegStreams.ts`: NDI now opens the native `/raw` stream with fetch/reader,
+  parses the binary frames, `putImageData`s into one shared offscreen canvas,
+  and hands that canvas to SceneCanvas as the browser frame
+  (`HTMLCanvasElement` added to browser-frame types). If raw setup fails it
+  falls back to the legacy MJPEG URL. Recovery notifications remount raw with
+  the new loopback port. Raw frame arrival settles source errors only when
+  needed (no per-frame React state update).
+- Native `--selftest` now publishes both JPEG and raw frames; a live `/raw`
+  smoke test verified header, dimensions and RGBA payload.
+
 ---
 
 ## 4. Tests and results
@@ -975,7 +1003,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (41 files) | `npx vitest run` | **320 passed** (includes band-placement, scene-effects, bible-storage recovery, NDI manager audio/timeout/idle options, stream recovery/adaptive bitrate, scene activation, scene paint cadence/event-driven MJPEG, countdown binding/formatting, theme-scope, background-resolution/rehydration and saved-data migration cases) |
+| Unit (41 files) | `npx vitest run` | **320 passed** (includes band-placement, scene-effects, bible-storage recovery, NDI manager audio/timeout/idle options, stream recovery/adaptive bitrate, scene activation, scene paint cadence/NDI frame target, countdown binding/formatting, theme-scope, background-resolution/rehydration and saved-data migration cases) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |
