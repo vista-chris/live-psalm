@@ -60,8 +60,6 @@ export interface SceneRenderContext {
   media?: Record<string, HTMLVideoElement | null>;
   /** Browser frames, keyed by element id. */
   browsers?: Record<string, HTMLImageElement | ImageBitmap | null>;
-  /** Decoded video for the current live slide/theme background, when that background is a video. */
-  backgroundVideo?: HTMLVideoElement | null;
   /** Scene documents available for nested scene sources. */
   scenes?: Record<string, SceneDocument>;
   /** Nested scene depth, to stop a scene referencing itself. */
@@ -578,66 +576,6 @@ function drawBackground(
   ctx.fillRect(0, 0, width, height);
 }
 
-/**
- * The SceneCanvas equivalent of SlideCanvas's blur-backed live background.
- * A saved broadcast scene with bound slide text must keep showing the live
- * slide's background image/video (and the theme's blur) instead of masking it
- * with the scene's static canvas background.
- */
-function drawLiveSlideBackground(
-  ctx: CanvasRenderingContext2D,
-  context: SceneRenderContext,
-  width: number,
-  height: number
-): boolean {
-  const slide = context.slide;
-  if (!slide) return false;
-  const background = resolveEffectiveBackground({
-    slide,
-    theme: context.theme,
-    item: context.itemBackground,
-    global: context.globalBackground
-  });
-  if (!background) return false;
-
-  ctx.save();
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 0, width, height);
-  const blur = themeBackgroundBlur(context.theme, background);
-  const source = background.isVideo ? context.backgroundVideo : getImage(background.url);
-  if (source) {
-    const sourceWidth = background.isVideo
-      ? (source as HTMLVideoElement).videoWidth
-      : (source as HTMLImageElement).naturalWidth;
-    const sourceHeight = background.isVideo
-      ? (source as HTMLVideoElement).videoHeight
-      : (source as HTMLImageElement).naturalHeight;
-    if (sourceWidth > 0 && sourceHeight > 0) {
-      const fit = background.isPureMedia ? 'contain' : 'cover';
-      const scale =
-        fit === 'contain'
-          ? Math.min(width / sourceWidth, height / sourceHeight)
-          : Math.max(width / sourceWidth, height / sourceHeight);
-      const coverScale = blur > 0 ? scale * 1.04 : scale;
-      const drawWidth = sourceWidth * coverScale;
-      const drawHeight = sourceHeight * coverScale;
-      const opacity = background.isPureMedia ? 1 : background.isVideo ? 0.7 : 0.65;
-      ctx.globalAlpha = opacity;
-      if (blur > 0) ctx.filter = `blur(${blur}px)`;
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(source, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
-      ctx.filter = 'none';
-      ctx.globalAlpha = 1;
-    }
-  }
-  if (!background.isPureMedia) {
-    ctx.fillStyle = `rgba(0,0,0,${context.theme.scrimOpacity ?? 0.45})`;
-    ctx.fillRect(0, 0, width, height);
-  }
-  ctx.restore();
-  return true;
-}
-
 /** Paints a scene into a 2D context at the requested output size. */
 export function drawScene(
   ctx: CanvasRenderingContext2D,
@@ -651,6 +589,8 @@ export function drawScene(
   ctx.save();
   ctx.scale(width / scene.canvas.width, height / scene.canvas.height);
 
+  drawBackground(ctx, scene, scene.canvas.width, scene.canvas.height);
+
   // Saved broadcast scenes commonly express the live slide as two bound text
   // elements. A presentation slide, however, is a complete design. When such a
   // slide is live and the scene has no explicit presentation element, paint the
@@ -659,18 +599,6 @@ export function drawScene(
   const presentation = context.slide?.presentation;
   const hasPresentationElement = scene.elements.some(element => element.type === 'presentation');
   const paintPresentationFallback = Boolean(presentation && !hasPresentationElement);
-  const paintLiveSlideBackground = Boolean(
-    (context.depth ?? 0) === 0 && context.slide && !presentation && !hasPresentationElement
-  );
-  if (paintLiveSlideBackground) {
-    // Pure media slides use a black letterbox like SlideCanvas; ordinary slides
-    // fall back to the scene canvas background only when the theme has no URL.
-    if (!drawLiveSlideBackground(ctx, context, scene.canvas.width, scene.canvas.height)) {
-      drawBackground(ctx, scene, scene.canvas.width, scene.canvas.height);
-    }
-  } else {
-    drawBackground(ctx, scene, scene.canvas.width, scene.canvas.height);
-  }
   if (paintPresentationFallback && presentation) {
     drawPresentationSlideIntoFrame(
       ctx,

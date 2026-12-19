@@ -16,7 +16,6 @@ import { setSceneAudioTracks } from './sceneAudio';
 import { SceneAudioMixer } from './sceneAudioMix';
 import { rawAudioConstraints } from '../services/audioConstraints';
 import { loadAssetUrls, resolveSource } from './assetUrls';
-import { resolveEffectiveBackground } from '../services/slideBackground';
 
 let nextSceneSurfaceId = 1;
 
@@ -84,7 +83,6 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
   const browsersRef = React.useRef<Record<string, HTMLImageElement | ImageBitmap>>({});
   const streamsRef = React.useRef<Record<string, MediaStream>>({});
   const webviewsRef = React.useRef<Record<string, WebviewElement>>({});
-  const backgroundVideoRef = React.useRef<HTMLVideoElement | null>(null);
   const hostRef = React.useRef<HTMLDivElement>(null);
   const [sourceError, setSourceError] = React.useState<string | null>(null);
   const [vaultAssets, setVaultAssets] = React.useState<Record<string, string>>({});
@@ -109,43 +107,6 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     });
     return map;
   }, [library]);
-
-  const liveBackground = React.useMemo(
-    () =>
-      resolveEffectiveBackground({
-        slide,
-        theme,
-        item: itemVideoBgUrl ? { url: itemVideoBgUrl, type: itemVideoBgType } : null,
-        global: globalVideoBgUrl ? { url: globalVideoBgUrl, type: globalVideoBgType } : null
-      }),
-    [slide, theme, itemVideoBgUrl, itemVideoBgType, globalVideoBgUrl, globalVideoBgType]
-  );
-  const backgroundVideoUrl = liveBackground?.isVideo ? liveBackground.url : null;
-  React.useEffect(() => {
-    let video: HTMLVideoElement | null = null;
-    if (backgroundVideoUrl) {
-      video = document.createElement('video');
-      video.muted = true;
-      video.loop = !liveBackground?.isPureMedia;
-      video.playsInline = true;
-      video.autoplay = true;
-      video.preload = 'auto';
-      video.src = backgroundVideoUrl;
-      backgroundVideoRef.current = video;
-      video.addEventListener('loadeddata', () => {
-        if (backgroundVideoRef.current === video) void video?.play().catch(() => {});
-      });
-      void video.play().catch(() => {});
-    }
-    return () => {
-      if (backgroundVideoRef.current === video) backgroundVideoRef.current = null;
-      if (video) {
-        video.pause();
-        video.removeAttribute('src');
-        video.load();
-      }
-    };
-  }, [backgroundVideoUrl, liveBackground?.isPureMedia]);
 
   const activationSnapshot = React.useSyncExternalStore(
     sceneActivation.subscribe,
@@ -729,7 +690,6 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
             videos: videosRef.current,
             media: mediaRef.current,
             browsers: browsersRef.current,
-            backgroundVideo: backgroundVideoRef.current,
             assets: current.assets,
             scenes: current.scenesById,
             itemBackground: current.itemVideoBgUrl

@@ -630,7 +630,8 @@ with an initial GPU compositor that was removed again in **1.5.13**.
 **1.5.14** fixes the Broadcast scene canvas masking live image/media
 backgrounds and theme blur in 3.34. **1.5.15** makes theme Background blur
 apply only to decorative backgrounds, keeping pure presented media sharp in
-3.35.
+3.35. **1.5.16** reverts the 3.34 Broadcast background fallback while keeping
+the 3.35 blur exemption.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -866,7 +867,7 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
 - The closed-loop adaptive bitrate, resilient reconnect and scene/source
   activation graph from 3.32 remain in place.
 
-### 3.34 Preserve live image/media backgrounds on Broadcast scenes
+### 3.34 (Reverted in 1.5.16) Preserve live image/media backgrounds on Broadcast scenes
 
 - Fixed Broadcast `SceneCanvas` masking the live image/media background with
   the saved scene's static canvas background. Legacy (non-presentation) live
@@ -884,9 +885,18 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   slide-level foreground background) always receive blur `0`, while decorative
   backgrounds behind text keep the clamped 0–40px theme value.
 - Applied consistently to SlideCanvas (Preview/Program), Audience window, LED
-  wall, slide thumbnails and the Broadcast SceneCanvas (legacy slide fallback
-  and presentation background). Presenting an image/video no longer requires
+  wall, slide thumbnails and the Broadcast SceneCanvas renderer's theme
+  presentation background. Presenting an image/video no longer requires
   setting the theme blur to 0 to get a clear picture.
+
+### 3.36 Revert Broadcast SceneCanvas live-background fallback
+
+- Reverted the v1.5.14 change that injected the live slide/theme background
+  into Broadcast `SceneCanvas`. The saved broadcast scene again draws its own
+  canvas background and elements as designed; the extra background-video
+  element and `backgroundVideo` render-context plumbing were removed.
+- The v1.5.15 theme blur rule remains: pure media foregrounds stay sharp while
+  decorative backgrounds behind text still use the theme blur.
 
 ---
 
