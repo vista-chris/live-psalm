@@ -658,7 +658,7 @@ its view transition; the raw listener count and the rendered slide agree.
 | NDI receiver manager | `tests/ndi-receiver-manager.test.ts` | 13 tests: shared startup/refcounts, quality/source options, pause reuse, idle reaping, live reconfiguration, audio/timeout relay, stop before ready, startup failure, owner release, crash recovery, source-disconnected handling, bounded recovery and shutdown |
 | Stream recovery | `tests/stream-recovery.test.ts` | 4 tests: exponential jittered reconnect backoff, adaptive bitrate step-down/hold/up-probe, dropped/keyframe-recovery triggers, floor and failed-reconfigure behavior |
 | Scene activation | `tests/scene-activation.test.ts` | 4 tests: visibility filtering, source key exposure, nested scenes/cycles, shared surfaces and release |
-| Scene paint cadence | `tests/scene-paint-cadence.test.ts` | 3 tests: static 2 fps refresh, dynamic source/animation cadence, editor cap and hidden-source handling, event-driven MJPEG repaint selection |
+| Scene paint cadence | `tests/scene-paint-cadence.test.ts` | 3 tests: static 2 fps refresh, dynamic source/animation cadence, editor cap and hidden-source handling, NDI receiver frame-rate target |
 | Countdown binding | `tests/countdown-binding.test.ts` | 2 tests: active countdown text resolution, missing fallback, timer/overtime formatting |
 | Broadcast diagnostics | `tests/broadcast-diagnostics.test.ts` | 6 tests: session/process IDs, startup/readiness timings, WebCodecs/sender aggregation, drift/AV offset, codec/MIME, failed/successful finalization |
 | Renderer lifecycle | `tests/renderer-lifecycle.test.ts` | 4 tests: navigation/reload cleanup, renderer crash cleanup, crash reload budget, destroyed-document cleanup |

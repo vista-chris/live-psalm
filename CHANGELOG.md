@@ -5,6 +5,18 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.20] - 2026-12-19
+
+### Fixed
+
+- Fixed NDI sources getting stuck on their first frame after v1.5.19. A
+  multipart-MJPEG `<img>` does not fire a DOM load event for every frame, so
+  repaint cannot wait on frame-arrival events; the canvas again polls every
+  animation frame. NDI canvases now use the configured receiver frame rate
+  (e.g. 60 fps) instead of the browser element's generic 30 fps default.
+  The native source-fps pacing and early skip of capped frames from v1.5.19
+  remain in place.
+
 ## [1.5.19] - 2026-12-19
 
 ### Fixed
@@ -387,7 +399,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.19]: https://github.com/vista-chris/live-psalm/compare/v1.5.18...v1.5.19
+[1.5.20]: https://github.com/vista-chris/live-psalm/compare/v1.5.19...v1.5.20
+[1.5.19]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.19
 [1.5.18]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.18
 [1.5.17]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.17
 [1.5.16]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.16

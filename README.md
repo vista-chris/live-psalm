@@ -288,8 +288,8 @@ higher frame rate, motion or audio load. Set **Frame rate cap** to 60 for a
 (1280) or **JPEG quality** (60–80). Leave **Framesync** off unless needed; it is
 experimental and adds buffering. Disable **Enable audio** if NDI audio is not
 used. The NDI pipeline is CPU-based (receive → RGB conversion → resize → MJPEG);
-MJPEG-only scenes now repaint on frame arrival, and matching-rate frames are no
-longer dropped by wall-clock jitter.
+NDI canvases paint at the configured receiver frame rate, and matching-rate
+frames are no longer dropped by wall-clock jitter.
 Pause/Keepalive receivers stay available while hidden; Reset stops and restarts
 them on the next view. Receivers are shared per source and owned per window,
 terminated if the window or last viewer goes away before startup completes,

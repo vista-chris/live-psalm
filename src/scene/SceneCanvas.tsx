@@ -2,7 +2,7 @@ import React from 'react';
 import { Slide, Theme } from '../types/presentation';
 import { drawScene } from './render';
 import { sceneAnimationSignature } from './animation';
-import { scenePaintTargetFps, sceneWaitsForMjpegFrames } from './scenePaintCadence';
+import { scenePaintTargetFps } from './scenePaintCadence';
 import { MediaElement, SceneDocument } from './types';
 import type { MediaAsset } from '../types/presentation';
 import { captureDesktop } from './sources';
@@ -90,7 +90,6 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
   const browsersRef = React.useRef<Record<string, HTMLImageElement | ImageBitmap>>({});
   const streamsRef = React.useRef<Record<string, MediaStream>>({});
   const webviewsRef = React.useRef<Record<string, WebviewElement>>({});
-  const mjpegElementIdsRef = React.useRef<Set<string>>(new Set());
   const hostRef = React.useRef<HTMLDivElement>(null);
   const [sourceError, setSourceError] = React.useState<string | null>(null);
   const [vaultAssets, setVaultAssets] = React.useState<Record<string, string>>({});
@@ -567,14 +566,14 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     };
 
     const mountMjpeg = (elementId: string, elementUrl: string, candidates: string[]) => {
-      mjpegElementIdsRef.current.add(elementId);
       const release = acquireMjpegStream(
         candidates,
         bitmap => {
           if (!disposed) {
             browsersRef.current[elementId] = bitmap;
-            // Event-driven MJPEG/NDI frames must paint on the next animation
-            // frame instead of waiting for a polling interval.
+            // Paint the first decoded frame immediately; SceneCanvas's
+            // animation-frame poll continues to pick up later MJPEG updates
+            // (multipart images do not fire onload per frame).
             dirtyRef.current = true;
             // A recovered NDI receiver (or a reconnected HTTP MJPEG source)
             // has delivered a fresh frame; clear the earlier unavailable note.
@@ -596,10 +595,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
           setSourceError(message || 'Camera stream unavailable. Check that the camera is online.');
         }
       );
-      mjpegCleanups.push(() => {
-        mjpegElementIdsRef.current.delete(elementId);
-        release();
-      });
+      mjpegCleanups.push(release);
     };
 
     for (const element of browserElements) {
@@ -651,7 +647,8 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     itemVideoBgType,
     globalVideoBgUrl,
     globalVideoBgType,
-    countdownText
+    countdownText,
+    ndiFps: 30
   });
   const dirtyRef = React.useRef(true);
   const animationSignatureRef = React.useRef('');
@@ -666,7 +663,14 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     itemVideoBgType,
     globalVideoBgUrl,
     globalVideoBgType,
-    countdownText
+    countdownText,
+    ndiFps: (() => {
+      try {
+        return StorageService.getSettings().ndiFps ?? 30;
+      } catch {
+        return 30;
+      }
+    })()
   };
   dirtyRef.current = true;
 
@@ -682,13 +686,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
       // Paint immediately when content changes; otherwise pace at the highest
       // browser frame rate (30–60), capped for editor previews. Static scenes
       // only need an occasional refresh to pick up async image loads.
-      const targetFps = scenePaintTargetFps(current.scene, maxFps);
-      if (
-        !dirtyRef.current &&
-        sceneWaitsForMjpegFrames(current.scene, mjpegElementIdsRef.current)
-      ) {
-        return;
-      }
+      const targetFps = scenePaintTargetFps(current.scene, maxFps, current.ndiFps);
       if (!dirtyRef.current && now - lastPaint < 1000 / targetFps) return;
       dirtyRef.current = false;
       lastPaint = now;

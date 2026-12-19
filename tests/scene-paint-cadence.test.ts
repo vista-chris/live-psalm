@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createBrowserElement, createCameraElement, createScene, createTextElement } from '../src/scene/types';
-import {
-  scenePaintTargetFps,
-  sceneWaitsForMjpegFrames
-} from '../src/scene/scenePaintCadence';
+import { scenePaintTargetFps } from '../src/scene/scenePaintCadence';
 
 describe('scene paint cadence', () => {
   it('downshifts static scenes but keeps dynamic sources at the surface cap', () => {
@@ -39,21 +36,12 @@ describe('scene paint cadence', () => {
     expect(scenePaintTargetFps(hiddenCamera, 20)).toBe(2);
   });
 
-  it('repaints event-driven MJPEG/NDI frames on arrival, not on a fixed timer', () => {
+  it('paints NDI browser elements at the configured receiver frame rate', () => {
     const ndi = createBrowserElement({ url: 'ndi://Camera', frameRate: 30 });
-    const ndiScene = createScene('NDI', { elements: [ndi, createTextElement()] });
-    expect(sceneWaitsForMjpegFrames(ndiScene, new Set([ndi.id]))).toBe(true);
-    expect(sceneWaitsForMjpegFrames(ndiScene, new Set())).toBe(false);
-
-    const withCamera = createScene('NDI and camera', {
-      elements: [ndi, createCameraElement()]
-    });
-    expect(sceneWaitsForMjpegFrames(withCamera, new Set([ndi.id]))).toBe(false);
-
-    const animated = createTextElement({
-      animation: { preset: 'fade-in', durationMs: 500, delayMs: 0, loop: false }
-    });
-    const withAnimation = createScene('NDI and animation', { elements: [ndi, animated] });
-    expect(sceneWaitsForMjpegFrames(withAnimation, new Set([ndi.id]))).toBe(false);
+    const scene = createScene('NDI', { elements: [ndi] });
+    expect(scenePaintTargetFps(scene, 60, 60)).toBe(60);
+    expect(scenePaintTargetFps(scene, 60, 30)).toBe(30);
+    expect(scenePaintTargetFps(scene, 20, 60)).toBe(20);
   });
+
 });

@@ -635,6 +635,8 @@ the 3.35 blur exemption. **1.5.17** reduces Scene Editor modal lag and makes
 the Audience output reuse the shared Program SlideCanvas component in 3.37.
 **1.5.18** adds the Countdown scene text binding and preserves all discovered
 NDI sources in 3.38. **1.5.19** removes NDI frame pacing/repaint jitter in 3.39.
+**1.5.20** restores continuous MJPEG repaint and uses the receiver frame rate
+for NDI canvases in 3.40.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -936,20 +938,32 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   bypasses the 5-second IPC source cache. The native receiver was rebuilt and
   smoke-tested (`--list 3000` waits the full window).
 
-### 3.39 NDI frame pacing and event-driven repaint
+### 3.39 NDI frame pacing and repaint (partially reverted in 3.40)
 
-- `SceneCanvas` now marks its dirty flag when an MJPEG/NDI frame arrives from
-  `acquireMjpegStream`, so the next animation frame paints immediately.
-  `sceneWaitsForMjpegFrames()` identifies scenes whose only dynamic sources
-  are event-driven MJPEG elements; they no longer run a fixed polling timer
-  that could skip or delay frames. Scenes with cameras/video/webviews/nested
-  scenes/animations keep their continuous cadence.
+- `SceneCanvas` marks its dirty flag when an MJPEG/NDI first frame arrives
+  from `acquireMjpegStream` (kept in 3.40). The v1.5.19 event-driven MJPEG
+  repaint attempt was wrong because multipart-MJPEG `<img>` elements do not
+  fire a load event for every frame; it was removed in 3.40.
 - Native NDI pacing uses `video.frame_rate_N/D`: if the configured cap is at
   or above the source rate, no frame is dropped due to wall-clock jitter. When
   decimating faster sources, the interval allows 10% tolerance. Capped frames
   are rejected before RGB conversion, resize or JPEG encoding.
 - With NDI audio disabled, `recv_capture_v3` is called with a NULL audio
   buffer so the SDK does not capture audio frames at all.
+
+### 3.40 Restore MJPEG polling and paint NDI at the configured frame rate
+
+- Removed `sceneWaitsForMjpegFrames()` and the event-driven MJPEG skip from
+  `SceneCanvas`. The hidden multipart-MJPEG `<img>` is updated by Chromium
+  internally; it only fires `onload` once on first frame, so waiting for that
+  event froze the canvas on frame one. SceneCanvas again paints on each
+  animation frame.
+- `scenePaintTargetFps(scene, maxFps, ndiFps)` now treats `ndi://` browser
+  elements as running at the native receiver's configured `ndiFps` (for
+  example 60 instead of the generic browser element default of 30). This
+  works with the source-fps-aware native pacing from 3.39.
+- The native pacing improvements (no jitter drops at matching source rate,
+  early skip of capped frames, audio NULL capture when disabled) remain.
 
 ---
 
