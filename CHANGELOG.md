@@ -5,6 +5,14 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.22] - 2026-12-19
+
+### Changed
+
+- Updated NDI settings/help text and README to reflect the v1.5.21 raw RGBA
+  display path: JPEG quality no longer affects normal NDI display (legacy MJPEG
+  clients/fallback only). Max width and frame-rate cap continue to apply.
+
 ## [1.5.21] - 2026-12-19
 
 ### Changed — OBS-like raw NDI display path
@@ -417,7 +425,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.21]: https://github.com/vista-chris/live-psalm/compare/v1.5.20...v1.5.21
+[1.5.22]: https://github.com/vista-chris/live-psalm/compare/v1.5.21...v1.5.22
+[1.5.21]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.21
 [1.5.20]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.20
 [1.5.19]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.19
 [1.5.18]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.18

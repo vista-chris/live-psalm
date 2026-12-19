@@ -1598,7 +1598,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </Field>
                   </div>
                   <p className="text-2xs text-muted-foreground">
-                    NDI is converted to MJPEG for scene compositing. Lower values cut CPU and bandwidth; use 0 max width only for sources that need native resolution.
+                    NDI frames are delivered as raw RGBA to scenes; Max width downscales the native frame. JPEG quality is only used by legacy MJPEG clients/fallback. Use 0 max width only for sources that need native resolution.
                   </p>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Field
