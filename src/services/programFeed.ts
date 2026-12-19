@@ -15,8 +15,26 @@
 import { getElectronIpc } from './electronBridge';
 
 const MAX_FRAME_WIDTH = 1920;
-const MAX_FEED_FPS = 30;
+const MAX_RAW_WIDTH = 1280;
+const MAX_FEED_FPS = 60;
+const MAX_JPEG_FPS = 30;
 const JPEG_QUALITY = 0.75;
+
+interface FeedDemand {
+  raw: boolean;
+  jpeg: boolean;
+}
+
+function normalizeDemand(value: unknown): FeedDemand {
+  if (typeof value === 'boolean' || value === null || value === undefined) {
+    return { raw: false, jpeg: Boolean(value) };
+  }
+  const demand = value as { raw?: unknown; jpeg?: unknown; demand?: unknown };
+  return {
+    raw: Boolean(demand.raw),
+    jpeg: Boolean(demand.jpeg ?? demand.demand)
+  };
+}
 
 export interface ProgramFeedOptions {
   /** Returns the canvas holding the composited program picture. */
@@ -32,28 +50,32 @@ export class ProgramFeedPublisher {
   private timer: number | null = null;
   private scratch: HTMLCanvasElement | null = null;
   private scratchContext: CanvasRenderingContext2D | null = null;
-  private busy = false;
+  private rawScratch: HTMLCanvasElement | null = null;
+  private rawContext: CanvasRenderingContext2D | null = null;
+  private jpegBusy = false;
+  private lastJpegAt = 0;
   private seq = 0;
   private options: ProgramFeedOptions | null = null;
-  private demandListener: ((active: boolean) => void) | null = null;
+  private demandListener: ((demand: unknown) => void) | null = null;
+  private demand: FeedDemand = { raw: false, jpeg: false };
   private active = false;
 
   start(options: ProgramFeedOptions) {
     this.stop();
     if (!this.ipc) return;
     this.options = options;
-    this.demandListener = (active: boolean) => this.setDemand(Boolean(active));
+    this.demandListener = (demand: unknown) => this.setDemand(demand);
     this.ipc.on('program-feed-demand', this.demandListener);
     // A consumer may already be waiting (it subscribed before this window was
     // ready), so ask for the current state instead of waiting for a change.
     void this.ipc
       .invoke('program-feed-status')
-      .then((status: { demand?: boolean } | null) => this.setDemand(Boolean(status?.demand)))
+      .then((status: Record<string, unknown> | null) => this.setDemand(status))
       .catch(() => {});
   }
 
   stop() {
-    this.setDemand(false);
+    this.setDemand({ raw: false, jpeg: false });
     if (this.ipc && this.demandListener) {
       this.ipc.removeListener('program-feed-demand', this.demandListener);
     }
@@ -61,12 +83,18 @@ export class ProgramFeedPublisher {
     this.options = null;
   }
 
-  private setDemand(active: boolean) {
+  private setDemand(value: unknown) {
+    this.demand = normalizeDemand(value);
+    const active = this.demand.raw || this.demand.jpeg;
     if (active === this.active) return;
     this.active = active;
     this.options?.onDemandChange?.(active);
-    if (active) this.beginPublishing();
-    else this.stopPublishing();
+    if (active) {
+      this.lastJpegAt = 0;
+      this.beginPublishing();
+    } else {
+      this.stopPublishing();
+    }
   }
 
   private beginPublishing() {
@@ -85,16 +113,40 @@ export class ProgramFeedPublisher {
   private publishFrame() {
     const ipc = this.ipc;
     const canvas = this.options?.getCanvas();
-    if (!ipc || this.busy || !canvas || canvas.width <= 0 || canvas.height <= 0) return;
+    if (!ipc || !canvas || canvas.width <= 0 || canvas.height <= 0) return;
+    if (this.demand.raw) this.publishRaw(canvas, ipc);
+    if (!this.demand.jpeg || this.jpegBusy) return;
+    const now = performance.now();
+    if (now - this.lastJpegAt < 1000 / MAX_JPEG_FPS) return;
+    this.lastJpegAt = now;
+    this.publishJpeg(canvas, ipc);
+  }
+
+  /** Primary Electron output path: raw RGBA over IPC, no JPEG round trip. */
+  private publishRaw(canvas: HTMLCanvasElement, ipc: NonNullable<typeof this.ipc>) {
+    const context = this.ensureRawScratch(canvas);
+    if (!context || !this.rawScratch) return;
+    try {
+      context.drawImage(canvas, 0, 0, this.rawScratch.width, this.rawScratch.height);
+      const pixels = context.getImageData(0, 0, this.rawScratch.width, this.rawScratch.height).data;
+      const bytes = new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength);
+      this.seq += 1;
+      ipc.send('program-frame-raw', bytes, this.seq, this.rawScratch.width, this.rawScratch.height);
+    } catch {
+      /* a tainted/changing canvas can fail one frame; the next one retries */
+    }
+  }
+
+  private publishJpeg(canvas: HTMLCanvasElement, ipc: NonNullable<typeof this.ipc>) {
     const context = this.ensureScratch(canvas);
     if (!context) return;
-    this.busy = true;
+    this.jpegBusy = true;
     try {
       context.drawImage(canvas, 0, 0, this.scratch!.width, this.scratch!.height);
       this.scratch!.toBlob(
         blob => {
           if (!blob) {
-            this.busy = false;
+            this.jpegBusy = false;
             return;
           }
           void blob
@@ -106,15 +158,31 @@ export class ProgramFeedPublisher {
             })
             .catch(() => {})
             .finally(() => {
-              this.busy = false;
+              this.jpegBusy = false;
             });
         },
         'image/jpeg',
         JPEG_QUALITY
       );
     } catch {
-      this.busy = false;
+      this.jpegBusy = false;
     }
+  }
+
+  private ensureRawScratch(source: HTMLCanvasElement): CanvasRenderingContext2D | null {
+    const scale = Math.min(1, MAX_RAW_WIDTH / source.width);
+    const width = Math.max(2, Math.round(source.width * scale) & ~1);
+    const height = Math.max(2, Math.round(source.height * scale) & ~1);
+    if (!this.rawScratch) {
+      this.rawScratch = document.createElement('canvas');
+      this.rawContext = this.rawScratch.getContext('2d', { alpha: false });
+    }
+    if (!this.rawContext) return null;
+    if (this.rawScratch.width !== width || this.rawScratch.height !== height) {
+      this.rawScratch.width = width;
+      this.rawScratch.height = height;
+    }
+    return this.rawContext;
   }
 
   private ensureScratch(source: HTMLCanvasElement): CanvasRenderingContext2D | null {

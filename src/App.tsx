@@ -112,7 +112,7 @@ export const App: React.FC = () => {
     const publisher = new ProgramFeedPublisher();
     publisher.start({
       getCanvas: () => document.querySelector<HTMLCanvasElement>('canvas[data-scene-role="broadcast"]'),
-      fps: 30
+      fps: 60
     });
     return () => publisher.stop();
   }, []);

@@ -638,6 +638,8 @@ NDI sources in 3.38. **1.5.19** removes NDI frame pacing/repaint jitter in 3.39.
 **1.5.20** restores continuous MJPEG repaint and uses the receiver frame rate
 for NDI canvases in 3.40. **1.5.21** replaces the NDI display path with raw
 RGBA frame transport (OBS-like direct pixels, no JPEG round trip) in 3.41.
+**1.5.22** updates the NDI settings wording; **1.5.23** uses the same raw
+frame approach for the shared program feed to Electron output windows in 3.42.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -992,6 +994,27 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   needed (no per-frame React state update).
 - Native `--selftest` now publishes both JPEG and raw frames; a live `/raw`
   smoke test verified header, dimensions and RGBA payload.
+
+### 3.42 Raw program feed for Electron output windows
+
+- `ProgramFeedPublisher` now supports separate raw and JPEG demand. In raw mode
+  it draws the broadcast canvas into a 1280-wide scratch canvas and sends
+  `ImageData` RGBA via `program-frame-raw` IPC; it no longer calls `toBlob` for
+  Electron windows. `App` requests 60 fps; legacy HTTP/network MJPEG is capped
+  at 30 fps.
+- `electron/main.cjs` keeps raw and JPEG feed state separately:
+  `program-frame-raw` fans out only to Electron window subscribers (new
+  subscribers get the latest raw frame immediately), while `program-frame`
+  JPEG is written only to HTTP multipart consumers. `program-feed-demand` now
+  reports `{raw, jpeg}` and `program-feed-status` exposes both, so no JPEG
+  encoding runs when only Audience/LED windows are watching.
+- `ProgramFeedView` listens for `program-frame-raw`, writes RGBA directly with
+  `putImageData`, and keeps the JPEG IPC listener as a fallback. This makes
+  Show Livestream on Audience mirror the single Program/Broadcast composite
+  without a second SceneCanvas or per-window source acquisition and without a
+  JPEG round trip, including browser/NDI scenes.
+- `electron/preload.cjs` allows `program-frame-raw` in both send and receive
+  whitelists.
 
 ---
 

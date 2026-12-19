@@ -31,6 +31,7 @@ const SEND_CHANNELS = new Set([
   'mjpeg-stop',
   'ndi-reconfigure',
   'program-frame',
+  'program-frame-raw',
   'program-feed-unsubscribe',
   'output-mirror-program'
 ]);
@@ -88,6 +89,7 @@ const RECEIVE_CHANNELS = new Set([
   'stream-ended',
   'recording-ended',
   'program-frame',
+  'program-frame-raw',
   'program-feed-demand',
   'ndi-receiver-state'
 ]);

@@ -5,6 +5,24 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.23] - 2026-12-19
+
+### Changed — smooth Show Livestream on Audience
+
+- Electron output windows (Audience/LED and the Program feed) now receive the
+  shared broadcast canvas over IPC as raw **RGBA** frames at up to 60 fps
+  instead of the previous JPEG encode → IPC → decode round trip. Raw IPC
+  frames are scaled to at most 1280 px wide; the browser/network `/api/program-feed`
+  remains multipart JPEG at up to 30 fps.
+- The feed demand is tracked per transport: raw only while Electron output
+  windows subscribe, JPEG only while HTTP/network consumers are present. A
+  raw-only Audience window no longer makes the control window JPEG-encode the
+  whole composite, so browser and NDI scenes stay smooth while mirroring
+  Program/Broadcast.
+- ProgramFeedView accepts raw IPC frames directly into its canvas (with the
+  legacy JPEG path kept as a fallback) and subscribes with the same shared
+  program feed.
+
 ## [1.5.22] - 2026-12-19
 
 ### Changed
@@ -425,7 +443,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.22]: https://github.com/vista-chris/live-psalm/compare/v1.5.21...v1.5.22
+[1.5.23]: https://github.com/vista-chris/live-psalm/compare/v1.5.22...v1.5.23
+[1.5.22]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.22
 [1.5.21]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.21
 [1.5.20]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.20
 [1.5.19]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.19

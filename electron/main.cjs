@@ -360,9 +360,13 @@ function getPairingInfo() {
 const PROGRAM_FEED_BOUNDARY = 'lpfeed';
 const programFeed = {
   latest: null,
+  latestRaw: null,
   seq: 0,
+  rawSeq: 0,
   width: 0,
   height: 0,
+  rawWidth: 0,
+  rawHeight: 0,
   windowConsumers: new Set(),
   httpConsumers: new Set(),
   publisherReady: false,
@@ -377,7 +381,12 @@ function programFeedHasConsumers() {
 function notifyProgramFeedDemand() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   try {
-    mainWindow.webContents.send('program-feed-demand', programFeedHasConsumers());
+    mainWindow.webContents.send('program-feed-demand', {
+      // Electron output windows consume raw RGBA over IPC; HTTP/network displays
+      // (and the bare browser feed) still consume multipart JPEG.
+      raw: programFeed.windowConsumers.size > 0,
+      jpeg: programFeed.httpConsumers.size > 0
+    });
   } catch {
     /* window is going away */
   }
@@ -421,6 +430,23 @@ function publishProgramFrame(bytes, seq, width, height) {
   programFeed.height = Number(height) || 0;
   programFeed.frames += 1;
 
+  for (const res of programFeed.httpConsumers) writeProgramFeedPart(res, buffer);
+}
+
+function publishProgramRawFrame(bytes, seq, width, height) {
+  let buffer;
+  if (Buffer.isBuffer(bytes)) buffer = bytes;
+  else if (ArrayBuffer.isView(bytes)) {
+    buffer = Buffer.from(bytes.buffer, bytes.byteOffset || 0, bytes.byteLength || 0);
+  } else if (bytes instanceof ArrayBuffer) buffer = Buffer.from(bytes);
+  else buffer = Buffer.from(bytes);
+  if (buffer.length === 0) return;
+  programFeed.latestRaw = buffer;
+  programFeed.rawSeq = Number(seq) || programFeed.rawSeq + 1;
+  programFeed.rawWidth = Number(width) || 0;
+  programFeed.rawHeight = Number(height) || 0;
+  programFeed.frames += 1;
+
   for (const id of programFeed.windowConsumers) {
     const contents = webContents.fromId(id);
     if (!contents || contents.isDestroyed()) {
@@ -428,12 +454,17 @@ function publishProgramFrame(bytes, seq, width, height) {
       continue;
     }
     try {
-      contents.send('program-frame', buffer, programFeed.seq, programFeed.width, programFeed.height);
+      contents.send(
+        'program-frame-raw',
+        buffer,
+        programFeed.rawSeq,
+        programFeed.rawWidth,
+        programFeed.rawHeight
+      );
     } catch {
       programFeed.windowConsumers.delete(id);
     }
   }
-  for (const res of programFeed.httpConsumers) writeProgramFeedPart(res, buffer);
 }
 
 registerHandle('program-feed-subscribe', (event) => {
@@ -442,12 +473,25 @@ registerHandle('program-feed-subscribe', (event) => {
     if (programFeed.windowConsumers.delete(event.sender.id)) notifyProgramFeedDemand();
   });
   notifyProgramFeedDemand();
+  if (programFeed.latestRaw) {
+    try {
+      event.sender.send(
+        'program-frame-raw',
+        programFeed.latestRaw,
+        programFeed.rawSeq,
+        programFeed.rawWidth,
+        programFeed.rawHeight
+      );
+    } catch {
+      /* subscriber vanished while subscribing */
+    }
+  }
   return {
     ok: true,
     seq: programFeed.seq,
     width: programFeed.width,
     height: programFeed.height,
-    hasFrame: Boolean(programFeed.latest)
+    hasFrame: Boolean(programFeed.latestRaw || programFeed.latest)
   };
 });
 
@@ -455,10 +499,18 @@ registerOn('program-feed-unsubscribe', (event) => {
   if (programFeed.windowConsumers.delete(event.sender.id)) notifyProgramFeedDemand();
 });
 
-registerHandle('program-feed-status', () => ({ demand: programFeedHasConsumers() }));
+registerHandle('program-feed-status', () => ({
+  demand: programFeedHasConsumers(),
+  raw: programFeed.windowConsumers.size > 0,
+  jpeg: programFeed.httpConsumers.size > 0
+}));
 
 registerOn('program-frame', (_event, bytes, seq, width, height) => {
   publishProgramFrame(bytes, seq, width, height);
+});
+
+registerOn('program-frame-raw', (_event, bytes, seq, width, height) => {
+  publishProgramRawFrame(bytes, seq, width, height);
 });
 
 // The renderer owns the setting (localStorage); main only needs it to decide

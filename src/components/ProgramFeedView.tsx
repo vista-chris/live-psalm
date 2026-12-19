@@ -32,9 +32,10 @@ export const ProgramFeedView: React.FC<{ hideWaiting?: boolean }> = ({ hideWaiti
     if (!ipc) return;
     let disposed = false;
     let drawing = false;
+    let rawSeen = false;
 
     const draw = async (bytes: Uint8Array) => {
-      if (drawing || disposed) return;
+      if (drawing || disposed || rawSeen) return;
       drawing = true;
       try {
         const copy = new Uint8Array(bytes.byteLength);
@@ -64,6 +65,30 @@ export const ProgramFeedView: React.FC<{ hideWaiting?: boolean }> = ({ hideWaiti
       void draw(bytes);
     };
 
+    const onRawFrame = (bytes: Uint8Array | ArrayBuffer, _seq: number, width: number, height: number) => {
+      if (disposed) return;
+      const canvas = canvasRef.current;
+      const w = Number(width);
+      const h = Number(height);
+      const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes as ArrayBuffer);
+      if (!canvas || !w || !h || view.byteLength < w * h * 4) return;
+      try {
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+        const context = canvas.getContext('2d', { alpha: false });
+        if (!context) return;
+        const pixels = new Uint8ClampedArray(view.buffer as ArrayBuffer, view.byteOffset, w * h * 4);
+        context.putImageData(new ImageData(pixels, w, h), 0, 0);
+        rawSeen = true;
+        setStatus(previous => (previous === 'live' ? previous : 'live'));
+      } catch {
+        /* a torn frame is not fatal; the next raw frame replaces it */
+      }
+    };
+
+    ipc.on('program-frame-raw', onRawFrame);
     ipc.on('program-frame', onFrame);
     void ipc.invoke('program-feed-subscribe').catch(() => {
       if (!disposed) setStatus('error');
@@ -80,6 +105,7 @@ export const ProgramFeedView: React.FC<{ hideWaiting?: boolean }> = ({ hideWaiti
 
     return () => {
       disposed = true;
+      ipc.removeListener('program-frame-raw', onRawFrame);
       ipc.removeListener('program-frame', onFrame);
       window.removeEventListener('beforeunload', unsubscribe);
       unsubscribe();
