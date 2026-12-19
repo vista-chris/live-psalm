@@ -5,6 +5,16 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.27] - 2026-12-19
+
+### Fixed
+
+- Fixed **Show Livestream on Audience** still not appearing. The v1.5.26
+  program-feed overlay had been inserted inside the full-slide countdown JSX
+  branch, so it only mounted while that countdown was active. The overlay is
+  now rendered at the Audience root after the complete normal-mode tree, so
+  it appears whenever the setting is active, independent of countdown state.
+
 ## [1.5.26] - 2026-12-19
 
 ### Fixed

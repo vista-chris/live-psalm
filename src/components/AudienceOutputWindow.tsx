@@ -762,18 +762,8 @@ export const AudienceOutputWindow: React.FC = () => {
                 >
                   {churchProfile.name}
                 </div>
-      )}
-
-      {/* The shared stream frame is overlaid in-place on the independently
-          rendered Audience picture. It stays transparent until the first raw
-          program frame arrives, so toggling Livestream-on-Audience never
-          blanks or reloads the window. */}
-      {audienceShowBroadcast && (
-        <div className="absolute inset-0 z-[100]">
-          <ProgramFeedView hideWaiting />
-        </div>
-      )}
-    </div>
+              )}
+            </div>
           )}
 
           {/* MAIN CONTENT — only shown for text slides (hidden in Camera Only mode) */}
@@ -936,6 +926,15 @@ export const AudienceOutputWindow: React.FC = () => {
         </>
       )}
 
+      {/* The shared stream frame is overlaid in-place on the independently
+          rendered Audience picture after the complete normal-mode tree. It
+          stays transparent until the first raw program frame arrives, so
+          toggling Livestream-on-Audience never blanks or reloads the window. */}
+      {audienceShowBroadcast && (
+        <div className="absolute inset-0 z-[100]">
+          <ProgramFeedView hideWaiting />
+        </div>
+      )}
     </div>
   );
 };
