@@ -42,6 +42,7 @@ export function getSceneAudioStream(): MediaStream | null {
 /**
  * Chooses the live encoder input after the scene mix changes. However the
  * operator's Audio input selection is authoritative:
+ *   mix     → selected Microphone / line plus the scene mix when present
  *   device  → always the selected Microphone / line input
  *   program → scene mix when the Broadcast Scene has audio, otherwise the
  *             existing programme-audio fallback
@@ -49,11 +50,15 @@ export function getSceneAudioStream(): MediaStream | null {
  */
 export function sceneAudioInputOptions(
   sceneStream: MediaStream | null,
-  settings: { source: 'device' | 'program' | 'silent'; deviceId: string }
+  settings: { source: 'mix' | 'device' | 'program' | 'silent'; deviceId: string }
 ):
   | { source: 'scene'; sceneStream: MediaStream }
   | { source: 'device'; sceneStream: null; deviceId: string }
+  | { source: 'mix'; sceneStream: MediaStream | null; deviceId: string }
   | null {
+  if (settings.source === 'mix') {
+    return { source: 'mix', sceneStream, deviceId: settings.deviceId };
+  }
   if (settings.source === 'device') {
     return { source: 'device', sceneStream: null, deviceId: settings.deviceId };
   }

@@ -156,6 +156,26 @@ describe('audio confidence monitor', () => {
     expect(sceneTrack.stop).not.toHaveBeenCalled();
   });
 
+  it('monitors microphone and programme audio together in combined mode', async () => {
+    const sceneTrack = new FakeTrack();
+    audioOutputMonitor.setSceneStream(fakeStream(sceneTrack));
+    await audioOutputMonitor.apply(settings(), 'mic-1', 0.8, false, 'mix', 0.4, false);
+
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    const context = FakeContext.instances[0];
+    expect(context.sources).toHaveLength(2);
+    expect(context.gains[0].gain.value).toBe(0.5);
+    expect(context.gains[1].gain.value).toBe(0.8);
+    expect(context.gains[2].gain.value).toBe(0.4);
+    expect(context.gains[1].connections).toContain(context.gains[0]);
+    expect(context.gains[2].connections).toContain(context.gains[0]);
+
+    await audioOutputMonitor.apply(settings(), 'mic-1', 0.8, false, 'mix', 0.4, true);
+    expect(FakeContext.instances).toHaveLength(1);
+    expect(context.gains[2].gain.value).toBe(0);
+    expect(context.gains[1].gain.value).toBe(0.8);
+  });
+
   it('does not start or touch the microphone while the monitor is disabled', async () => {
     const sceneTrack = new FakeTrack();
     await audioOutputMonitor.apply(settings({ enabled: false }), 'mic-1', 1, false);

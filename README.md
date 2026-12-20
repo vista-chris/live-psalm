@@ -74,13 +74,15 @@ Live output to YouTube, Facebook or Twitch is driven by ffmpeg, which has to be
 installed on the machine running the app. Live Psalms looks for it on `PATH` and
 in the usual install folders (`winget`, Chocolatey, Scoop, `/usr/local/bin`).
 
-The **Audio input** selection is authoritative: **Microphone / line** always
-uses the selected physical device (even when the scene contains media/NDI
-audio), **Programme audio** uses the scene mix when present, and **Silent**
-carries no audio. The audio meter, encoder and confidence monitor follow that
-same choice. If the microphone is unplugged mid-service the stream keeps
-running, the input reconnects automatically, and the log reports it. The
-**Sync offset** setting delays audio against video in every encoder mode.
+The default **Audio input: Microphone + programme audio** is an OBS-style
+combined mixer: the selected physical microphone/line and the active Broadcast
+Scene's media/NDI/audio-input mix are summed into one encoder destination. Each
+channel has its own gain and mute; changes apply live. Microphone-only,
+Programme-only and Silent modes remain available. The audio meter, encoder,
+recording and confidence monitor follow the same mix. If the microphone is
+unplugged mid-service the stream keeps running, programme audio continues, and
+the microphone reconnects automatically (logged). The **Sync offset** setting
+delays audio against video in every encoder mode.
 
 In the Scene editor, enable **Media audio** on a media element to mix its sound
 (with a live **Volume** control) into the same scene track that feeds the

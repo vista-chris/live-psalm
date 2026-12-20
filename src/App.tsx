@@ -160,14 +160,18 @@ export const App: React.FC = () => {
       audioSettings.deviceId,
       audioSettings.gain,
       audioSettings.muted,
-      audioSettings.source
+      audioSettings.source,
+      audioSettings.programmeGain,
+      audioSettings.programmeMuted
     );
   }, [
     monitorSettings,
     audioSettings.deviceId,
     audioSettings.gain,
     audioSettings.muted,
-    audioSettings.source
+    audioSettings.source,
+    audioSettings.programmeGain,
+    audioSettings.programmeMuted
   ]);
 
   // Active / Selected Items

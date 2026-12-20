@@ -5,6 +5,25 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.29] - 2026-12-20
+
+### Added — OBS-style combined microphone + programme audio mixer
+
+- New default **Source: Microphone + programme audio** mixes the selected
+  microphone/line channel with the active Broadcast Scene audio (media, NDI
+  and scene audio-input elements) in one encoder destination.
+- Added independent **Microphone gain / Mute microphone** and **Programme
+  audio gain / Mute programme audio** controls. Changes apply live without
+  recreating the encoder destination track or interrupting the stream.
+- The audio meter, WebCodecs stream, native-engine stream, recording input and
+  confidence monitor all use the same combined mix. Microphone recovery keeps
+  programme audio flowing while the device is retried.
+- Existing saved single-source settings migrate once to the combined mix
+  (Silent remains Silent); the previous Microphone-only, Programme-only and
+  Silent modes remain available.
+- Added combined-mix tests for the encoder graph and confidence monitor; audio
+  source precedence tests updated.
+
 ## [1.5.28] - 2026-12-20
 
 ### Fixed — selected Microphone / line audio was ignored
@@ -511,7 +530,8 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.28]: https://github.com/vista-chris/live-psalm/compare/v1.5.27...v1.5.28
+[1.5.29]: https://github.com/vista-chris/live-psalm/compare/v1.5.28...v1.5.29
+[1.5.28]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.28
 [1.5.27]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.27
 [1.5.26]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.26
 [1.5.25]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.25

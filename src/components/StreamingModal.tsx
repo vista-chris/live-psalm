@@ -176,6 +176,7 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const localRecRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordingAudioGraphRef = useRef<AudioInputGraph | null>(null);
   const sceneStreamRef = useRef<MediaStream | null>(null);
   const audioGraphRef = useRef<AudioInputGraph | null>(null);
   const streamSendersRef = useRef<MediaTransportSender[]>([]);
@@ -191,9 +192,11 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
     audioGraphRef.current?.setOptions({
       gain: audio.gain,
       muted: audio.muted,
+      sceneGain: audio.programmeGain,
+      sceneMuted: audio.programmeMuted,
       delayMs: 0
     });
-  }, [audio.gain, audio.muted, audioDelayMs, engine]);
+  }, [audio.gain, audio.muted, audio.programmeGain, audio.programmeMuted, audioDelayMs, engine]);
   React.useEffect(() => {
     const syncSceneAudio = () => {
       const graph = audioGraphRef.current;
@@ -203,8 +206,18 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
       // removed or disabled, the selected microphone resumes immediately
       // instead of leaving the encoder on a track that may have ended with
       // the old scene canvas.
-      const nextOptions = sceneAudioInputOptions(sceneStream, audioSettingsRef.current);
-      if (nextOptions) graph.setOptions(nextOptions);
+      const settings = audioSettingsRef.current;
+      const nextOptions = sceneAudioInputOptions(sceneStream, settings);
+      if (nextOptions) {
+        graph.setOptions({
+          ...nextOptions,
+          gain: settings.gain,
+          muted: settings.muted,
+          sceneGain: settings.programmeGain,
+          sceneMuted: settings.programmeMuted,
+          delayMs: 0
+        });
+      }
     };
     const unsubscribe = subscribeSceneAudio(syncSceneAudio);
     syncSceneAudio();
@@ -458,6 +471,8 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
         }
       }
       recordingRecorderPumpRef.current = null;
+      void recordingAudioGraphRef.current?.dispose();
+      recordingAudioGraphRef.current = null;
       const sender = recordingSenderRef.current;
       recordingSenderRef.current = null;
       sender?.close({ discard: true });
@@ -613,14 +628,18 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
       // recovers the input if the device disappears.
       let audioTrack: MediaStreamTrack | null = null;
       const sceneAudioTracks = getSceneAudioTracks();
-      const useSceneAudio = audio.source === 'program' && sceneAudioTracks.length > 0;
-      if (typeof AudioEncoder !== 'undefined' && (useSceneAudio || audio.source === 'device')) {
+      const mixMode = audio.source === 'mix';
+      const useSceneAudio =
+        (audio.source === 'program' || mixMode) && sceneAudioTracks.length > 0;
+      if (typeof AudioEncoder !== 'undefined' && (mixMode || useSceneAudio || audio.source === 'device')) {
         const graph = new AudioInputGraph({
-          source: useSceneAudio ? 'scene' : 'device',
+          source: mixMode ? 'mix' : useSceneAudio ? 'scene' : 'device',
           sceneStream: useSceneAudio ? new MediaStream(sceneAudioTracks) : null,
           deviceId: audio.deviceId,
           gain: audio.gain,
           muted: audio.muted,
+          sceneGain: audio.programmeGain,
+          sceneMuted: audio.programmeMuted,
           delayMs: 0
         });
         if (audioGraphRef.current) void audioGraphRef.current.dispose();
@@ -630,7 +649,13 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
           const message = status.error
             ? `Audio: ${status.error}${status.active ? '' : ' Retrying in the background.'}`
             : status.active
-            ? `Audio input active: ${status.source === 'scene' ? 'scene' : 'microphone'}, encoder A/V delay ${audioDelayMs} ms`
+            ? `Audio input active: ${
+                status.source === 'mix'
+                  ? 'microphone + scene'
+                  : status.source === 'scene'
+                  ? 'scene'
+                  : 'microphone'
+              }, encoder A/V delay ${audioDelayMs} ms`
             : '';
           if (message && message !== lastAudioMessage) {
             lastAudioMessage = message;
@@ -828,14 +853,17 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
       // delay: the native engine / ffmpeg applies `audio.delayMs` to the
       // encoded output, so delaying here as well would double the offset.
       const sceneAudio = getSceneAudioTracks();
-      const useSceneAudio = audio.source === 'program' && sceneAudio.length > 0;
-      if (useSceneAudio || audio.source === 'device') {
+      const mixMode = audio.source === 'mix';
+      const useSceneAudio = (audio.source === 'program' || mixMode) && sceneAudio.length > 0;
+      if (mixMode || useSceneAudio || audio.source === 'device') {
         const graph = new AudioInputGraph({
-          source: useSceneAudio ? 'scene' : 'device',
+          source: mixMode ? 'mix' : useSceneAudio ? 'scene' : 'device',
           sceneStream: useSceneAudio ? new MediaStream(sceneAudio) : null,
           deviceId: audio.deviceId,
           gain: audio.gain,
           muted: audio.muted,
+          sceneGain: audio.programmeGain,
+          sceneMuted: audio.programmeMuted,
           delayMs: 0
         });
         if (audioGraphRef.current) void audioGraphRef.current.dispose();
@@ -957,6 +985,8 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
     const recorder = localRecRecorderRef.current;
     localRecRecorderRef.current = null;
     if (recorder) await stopMediaRecorder(recorder);
+    void recordingAudioGraphRef.current?.dispose();
+    recordingAudioGraphRef.current = null;
 
     const pump = recordingRecorderPumpRef.current;
     recordingRecorderPumpRef.current = null;
@@ -1067,7 +1097,29 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
       const recordingPump = new RecorderPacketPump(recordingSender);
       recordingRecorderPumpRef.current = recordingPump;
       const vStream = canvas.captureStream(quality.fps);
-      const tracks: MediaStreamTrack[] = [...vStream.getVideoTracks(), ...getSceneAudioTracks()];
+      const recordingTracks: MediaStreamTrack[] = [...vStream.getVideoTracks()];
+      const recSceneAudio = getSceneAudioTracks();
+      const recMix = audio.source === 'mix';
+      const recUseScene = (audio.source === 'program' || recMix) && recSceneAudio.length > 0;
+      if (
+        audio.source !== 'silent' &&
+        (recMix || recUseScene || audio.source === 'device')
+      ) {
+        const recGraph = new AudioInputGraph({
+          source: recMix ? 'mix' : recUseScene ? 'scene' : 'device',
+          sceneStream: recUseScene ? new MediaStream(recSceneAudio) : null,
+          deviceId: audio.deviceId,
+          gain: audio.gain,
+          muted: audio.muted,
+          sceneGain: audio.programmeGain,
+          sceneMuted: audio.programmeMuted,
+          delayMs: 0
+        });
+        await recGraph.start();
+        recordingAudioGraphRef.current = recGraph;
+        if (recGraph.track) recordingTracks.push(recGraph.track);
+      }
+      const tracks = recordingTracks;
       const mime = ['video/webm;codecs=h264,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
         .find(m => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || '';
       const rec = new MediaRecorder(new MediaStream(tracks), {

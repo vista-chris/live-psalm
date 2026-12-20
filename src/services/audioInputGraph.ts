@@ -20,7 +20,7 @@
 
 import { rawAudioConstraints } from './audioConstraints';
 
-export type AudioGraphSource = 'device' | 'scene';
+export type AudioGraphSource = 'device' | 'scene' | 'mix';
 
 export interface AudioInputOptions {
   source: AudioGraphSource;
@@ -29,6 +29,9 @@ export interface AudioInputOptions {
   /** Linear gain, 0 – 2. */
   gain?: number;
   muted?: boolean;
+  /** Programme/scene channel when source is 'mix'. */
+  sceneGain?: number;
+  sceneMuted?: boolean;
   /** Delays audio relative to video, 0 – 5000 ms (same limit as the engine). */
   delayMs?: number;
 }
@@ -67,13 +70,19 @@ export function retryDelayForAttempt(attempt: number, delays: number[]): number 
 
 export function normalizeAudioInputOptions(options: AudioInputOptions): Required<AudioInputOptions> {
   return {
-    source: options.source === 'scene' ? 'scene' : 'device',
+    source:
+      options.source === 'scene' || options.source === 'mix' ? options.source : 'device',
     deviceId: options.deviceId || '',
     sceneStream: options.sceneStream || null,
     gain: typeof options.gain === 'number' && Number.isFinite(options.gain)
       ? Math.min(2, Math.max(0, options.gain))
       : 1,
     muted: Boolean(options.muted),
+    sceneGain:
+      typeof options.sceneGain === 'number' && Number.isFinite(options.sceneGain)
+        ? Math.min(2, Math.max(0, options.sceneGain))
+        : 1,
+    sceneMuted: Boolean(options.sceneMuted),
     delayMs: clampAudioDelayMs(options.delayMs)
   };
 }
@@ -88,14 +97,19 @@ export class AudioInputGraph {
   private context: AudioContext | null = null;
   private destination: MediaStreamAudioDestinationNode | null = null;
   private gainNode: GainNode | null = null;
+  private sceneGainNode: GainNode | null = null;
   private delayNode: DelayNode | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
+  private sceneSourceNode: MediaStreamAudioSourceNode | null = null;
   private silenceNode: ConstantSourceNode | null = null;
   private sourceStream: MediaStream | null = null;
   /** Only tracks obtained from getUserMedia are ours to stop. */
   private sourceStreamOwned = false;
   private sourceTrack: MediaStreamTrack | null = null;
   private sourceEndedHandler: (() => void) | null = null;
+  private sceneSourceStream: MediaStream | null = null;
+  private sceneTrack: MediaStreamTrack | null = null;
+  private sceneEndedHandler: (() => void) | null = null;
   private unsubscribeDeviceChange: (() => void) | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private retryAttempt = 0;
@@ -181,6 +195,10 @@ export class AudioInputGraph {
       this.gainNode = context.createGain();
       this.delayNode = context.createDelay(MAX_AUDIO_DELAY_MS / 1000);
       this.gainNode.connect(this.delayNode);
+      // Second channel for OBS-style microphone + programme mixing. Both
+      // channels are summed into the same stable encoder destination.
+      this.sceneGainNode = context.createGain();
+      this.sceneGainNode.connect(this.delayNode);
       this.delayNode.connect(this.destination);
       // A MediaStreamAudioDestinationNode with no connected source produces no
       // AudioData at all (verified in Chromium), which left ffmpeg waiting for
@@ -214,7 +232,12 @@ export class AudioInputGraph {
     const sourceChanged = previous.source !== this.options.source;
     const deviceChanged = previous.deviceId !== this.options.deviceId;
     const sceneChanged = previous.sceneStream !== this.options.sceneStream;
-    if (this.context && (sourceChanged || (this.options.source === 'device' && deviceChanged) || (this.options.source === 'scene' && sceneChanged))) {
+    const wantsDevice = this.options.source === 'device' || this.options.source === 'mix';
+    const wantsScene = this.options.source === 'scene' || this.options.source === 'mix';
+    if (
+      this.context &&
+      (sourceChanged || (wantsDevice && deviceChanged) || (wantsScene && sceneChanged))
+    ) {
       if (this.retryTimer) {
         clearTimeout(this.retryTimer);
         this.retryTimer = null;
@@ -233,6 +256,14 @@ export class AudioInputGraph {
         this.gainNode.gain.setTargetAtTime(targetGain, now, 0.015);
       } catch {
         this.gainNode.gain.value = targetGain;
+      }
+    }
+    if (this.sceneGainNode) {
+      const targetSceneGain = this.options.sceneMuted ? 0 : this.options.sceneGain;
+      try {
+        this.sceneGainNode.gain.setTargetAtTime(targetSceneGain, now, 0.015);
+      } catch {
+        this.sceneGainNode.gain.value = targetSceneGain;
       }
     }
     if (this.delayNode) {
@@ -258,7 +289,12 @@ export class AudioInputGraph {
 
   private async acquire(token: number): Promise<void> {
     if (this.disposed || !this.context) return;
+    if (this.options.source === 'mix') {
+      await this.acquireMix(token);
+      return;
+    }
     try {
+      this.clearSceneSource();
       let stream: MediaStream;
       let ownsStream = false;
       if (this.options.source === 'scene') {
@@ -313,6 +349,116 @@ export class AudioInputGraph {
     }
   }
 
+  /** Both the selected microphone and the programme/scene mix feed the encoder. */
+  private async acquireMix(token: number): Promise<void> {
+    if (this.disposed || !this.context) return;
+    let deviceError: string | null = null;
+    let deviceConnected = false;
+    let sceneConnected = false;
+
+    try {
+      const stream = await this.acquireDeviceStream();
+      if (token !== this.acquireToken || this.disposed || !this.context) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      try {
+        this.replaceSource(stream, true);
+        deviceConnected = true;
+      } catch (error) {
+        stream.getTracks().forEach((track) => track.stop());
+        deviceError = error instanceof Error ? error.message : 'The microphone input is unavailable.';
+      }
+    } catch (error) {
+      deviceError = error instanceof Error ? error.message : 'The microphone input is unavailable.';
+    }
+    if (token !== this.acquireToken || this.disposed || !this.context) return;
+
+    if (hasLiveAudio(this.options.sceneStream)) {
+      try {
+        this.replaceSceneSource(this.options.sceneStream as MediaStream);
+        sceneConnected = true;
+      } catch {
+        this.clearSceneSource();
+      }
+    } else {
+      this.clearSceneSource();
+    }
+
+    if (!deviceConnected && !sceneConnected) {
+      this.setStatus({
+        active: false,
+        error: deviceError || 'The audio inputs are unavailable.',
+        source: 'mix'
+      });
+      this.recovering = true;
+      this.scheduleRecovery();
+      return;
+    }
+
+    if (deviceConnected && this.recovering) {
+      this.recovering = false;
+      this.setStatus({ restarts: this.statusSnapshot.restarts + 1 });
+    }
+    if (deviceConnected) this.retryAttempt = 0;
+    this.setStatus({
+      active: true,
+      error: deviceConnected ? undefined : deviceError || 'The microphone input is unavailable.',
+      source: 'mix'
+    });
+    if (!deviceConnected) {
+      // Scene audio keeps playing while the microphone is retried in the
+      // background; the stable destination track is never torn down.
+      this.recovering = true;
+      this.scheduleRecovery();
+    }
+  }
+
+  private replaceSceneSource(stream: MediaStream) {
+    const context = this.context;
+    if (!context || !this.sceneGainNode) return;
+    this.clearSceneSource();
+    const track = stream.getAudioTracks().find((candidate) => candidate.readyState === 'live');
+    if (!track) throw new Error('The scene produced no live audio track.');
+    const node = context.createMediaStreamSource(stream);
+    node.connect(this.sceneGainNode);
+    const handler = () => {
+      if (this.disposed) return;
+      this.clearSceneSource();
+      void this.queueAcquire();
+    };
+    try {
+      track.addEventListener('ended', handler);
+    } catch {
+      /* older browsers may not support addEventListener on tracks */
+    }
+    this.sceneSourceNode = node;
+    this.sceneSourceStream = stream;
+    this.sceneTrack = track;
+    this.sceneEndedHandler = handler;
+  }
+
+  private clearSceneSource() {
+    if (this.sceneSourceNode) {
+      try {
+        this.sceneSourceNode.disconnect();
+      } catch {
+        /* already disconnected */
+      }
+    }
+    if (this.sceneTrack && this.sceneEndedHandler) {
+      try {
+        this.sceneTrack.removeEventListener('ended', this.sceneEndedHandler);
+      } catch {
+        /* not supported */
+      }
+    }
+    this.sceneSourceNode = null;
+    this.sceneSourceStream = null;
+    this.sceneTrack = null;
+    this.sceneEndedHandler = null;
+  }
+
   private replaceSource(stream: MediaStream, ownsStream: boolean) {
     const context = this.context;
     if (!context) return;
@@ -364,13 +510,21 @@ export class AudioInputGraph {
 
   private handleInputLost(message: string) {
     if (this.disposed) return;
+    if (this.options.source === 'mix') {
+      // Keep the destination track alive and the programme channel audible
+      // while the microphone is recovered.
+      this.setStatus({ active: Boolean(this.sceneSourceNode), error: message });
+      this.recovering = true;
+      this.scheduleRecovery();
+      return;
+    }
     this.setStatus({ active: false, error: message });
     this.recovering = true;
     this.scheduleRecovery();
   }
 
   private handleDeviceChange() {
-    if (this.disposed || !this.context || this.options.source !== 'device') return;
+    if (this.disposed || !this.context || (this.options.source !== 'device' && this.options.source !== 'mix')) return;
     const live = this.sourceTrack && this.sourceTrack.readyState === 'live';
     if (!live) {
       void this.queueAcquire();
@@ -406,12 +560,28 @@ export class AudioInputGraph {
     }
     this.sourceEndedHandler = null;
     this.sourceTrack = null;
+    if (this.sceneTrack && this.sceneEndedHandler) {
+      try {
+        this.sceneTrack.removeEventListener('ended', this.sceneEndedHandler);
+      } catch {
+        /* nothing to remove */
+      }
+    }
+    this.sceneEndedHandler = null;
+    this.sceneTrack = null;
+    this.sceneSourceStream = null;
     try {
       this.sourceNode?.disconnect();
     } catch {
       /* already disconnected */
     }
     this.sourceNode = null;
+    try {
+      this.sceneSourceNode?.disconnect();
+    } catch {
+      /* already disconnected */
+    }
+    this.sceneSourceNode = null;
     if (this.sourceStream && this.sourceStreamOwned) {
       this.sourceStream.getTracks().forEach((track) => track.stop());
     }
@@ -421,12 +591,14 @@ export class AudioInputGraph {
       this.silenceNode?.stop?.();
       this.silenceNode?.disconnect();
       this.gainNode?.disconnect();
+      this.sceneGainNode?.disconnect();
       this.delayNode?.disconnect();
     } catch {
       /* already disconnected */
     }
     this.silenceNode = null;
     this.gainNode = null;
+    this.sceneGainNode = null;
     this.delayNode = null;
     this.destination = null;
     const context = this.context;

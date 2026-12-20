@@ -47,6 +47,8 @@ class AudioOutputMonitor {
   private stream: MediaStream | null = null;
   private streamOwned = false;
   private gain: GainNode | null = null;
+  private deviceGain: GainNode | null = null;
+  private programmeGain: GainNode | null = null;
   private signature = '';
   private sceneStream: MediaStream | null = null;
   private monitoredSceneTrack: MediaStreamTrack | null = null;
@@ -55,7 +57,9 @@ class AudioOutputMonitor {
     inputDeviceId: string;
     inputGain: number;
     inputMuted: boolean;
-    inputSource: 'device' | 'program' | 'silent';
+    inputSource: 'mix' | 'device' | 'program' | 'silent';
+    inputProgrammeGain: number;
+    inputProgrammeMuted: boolean;
   } | null = null;
   private applyToken = 0;
 
@@ -67,9 +71,20 @@ class AudioOutputMonitor {
   setSceneStream(stream: MediaStream | null) {
     if (this.sceneStream === stream) return;
     this.sceneStream = stream;
-    if (this.lastApply?.settings.enabled && this.lastApply.inputSource === 'program') {
+    if (
+      this.lastApply?.settings.enabled &&
+      (this.lastApply.inputSource === 'program' || this.lastApply.inputSource === 'mix')
+    ) {
       const last = this.lastApply;
-      void this.apply(last.settings, last.inputDeviceId, last.inputGain, last.inputMuted, last.inputSource);
+      void this.apply(
+        last.settings,
+        last.inputDeviceId,
+        last.inputGain,
+        last.inputMuted,
+        last.inputSource,
+        last.inputProgrammeGain,
+        last.inputProgrammeMuted
+      );
     }
   }
 
@@ -83,7 +98,9 @@ class AudioOutputMonitor {
     inputDeviceId: string,
     inputGain = 1,
     inputMuted = false,
-    inputSource: 'device' | 'program' | 'silent' = 'device'
+    inputSource: 'mix' | 'device' | 'program' | 'silent' = 'device',
+    inputProgrammeGain = 1,
+    inputProgrammeMuted = false
   ) {
     const token = ++this.applyToken;
     this.lastApply = {
@@ -91,36 +108,60 @@ class AudioOutputMonitor {
       inputDeviceId,
       inputGain,
       inputMuted,
-      inputSource
+      inputSource,
+      inputProgrammeGain,
+      inputProgrammeMuted
     };
     if (!settings.enabled || inputSource === 'silent') {
       this.stopAudio();
       return;
     }
-    const effectiveGain = inputMuted ? 0 : Math.max(0, settings.volume * inputGain);
-    // Only Programme-audio mode follows the scene mix. An explicit
-    // Microphone / line selection must monitor that physical input.
-    const sceneTrack = inputSource === 'program' ? this.liveSceneTrack() : null;
-    const signature = `${sceneTrack ? 'scene' : `device:${inputDeviceId}`}|${settings.outputDeviceId}`;
+    const wantsDevice = inputSource === 'device' || inputSource === 'mix';
+    const wantsProgramme = inputSource === 'program' || inputSource === 'mix';
+    const sceneTrack = wantsProgramme ? this.liveSceneTrack() : null;
+    // Programme-only mode falls back to the microphone when there is no scene
+    // mix yet, preserving the existing confidence-monitor behaviour.
+    const needsDevice = wantsDevice || (inputSource === 'program' && !sceneTrack);
+    const signature = `${inputSource}|${inputDeviceId}|${settings.outputDeviceId}`;
     if (this.context && this.signature === signature) {
       if (this.gain) {
-        this.gain.gain.setTargetAtTime(effectiveGain, this.context.currentTime, 0.015);
+        this.gain.gain.setTargetAtTime(settings.volume, this.context.currentTime, 0.015);
+      }
+      if (this.deviceGain) {
+        this.deviceGain.gain.setTargetAtTime(
+          inputMuted ? 0 : Math.max(0, inputGain),
+          this.context.currentTime,
+          0.015
+        );
+      }
+      if (this.programmeGain) {
+        this.programmeGain.gain.setTargetAtTime(
+          inputProgrammeMuted ? 0 : Math.max(0, inputProgrammeGain),
+          this.context.currentTime,
+          0.015
+        );
       }
       if (this.monitoredSceneTrack === sceneTrack) return;
     }
     this.stopAudio();
     try {
-      let stream = sceneTrack ? this.sceneStream : null;
+      let deviceStream: MediaStream | null = null;
       let owned = false;
-      if (!stream) {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: rawAudioConstraints(inputDeviceId || undefined),
-          video: false
-        });
-        owned = true;
+      if (needsDevice) {
+        try {
+          deviceStream = await navigator.mediaDevices.getUserMedia({
+            audio: rawAudioConstraints(inputDeviceId || undefined),
+            video: false
+          });
+          owned = true;
+        } catch (error) {
+          // In combined mode the programme channel can keep playing while the
+          // microphone is unavailable.
+          if (!(inputSource === 'mix' && sceneTrack)) throw error;
+        }
       }
       if (token !== this.applyToken) {
-        if (owned) stream.getTracks().forEach(track => track.stop());
+        if (owned) deviceStream?.getTracks().forEach(track => track.stop());
         return;
       }
       const context = new AudioContext({ sampleRate: 48000 });
@@ -128,17 +169,37 @@ class AudioOutputMonitor {
         await (context as unknown as { setSinkId: (id: string) => Promise<void> }).setSinkId(settings.outputDeviceId);
       }
       if (token !== this.applyToken) {
-        if (owned) stream.getTracks().forEach(track => track.stop());
+        if (owned) deviceStream?.getTracks().forEach(track => track.stop());
         await context.close().catch(() => {});
         return;
       }
-      const source = context.createMediaStreamSource(stream);
+      // Master volume → output destination. Input channels retain their own
+      // gain/mute so microphone and programme audio can be balanced together.
       const gain = context.createGain();
-      gain.gain.value = effectiveGain;
-      source.connect(gain);
+      gain.gain.value = settings.volume;
       gain.connect(context.destination);
+      let connected = 0;
+      if (deviceStream) {
+        const deviceGain = context.createGain();
+        deviceGain.gain.value = inputMuted ? 0 : Math.max(0, inputGain);
+        const source = context.createMediaStreamSource(deviceStream);
+        source.connect(deviceGain);
+        deviceGain.connect(gain);
+        this.deviceGain = deviceGain;
+        connected += 1;
+      }
+      if (sceneTrack && this.sceneStream) {
+        const programmeGain = context.createGain();
+        programmeGain.gain.value = inputProgrammeMuted ? 0 : Math.max(0, inputProgrammeGain);
+        const source = context.createMediaStreamSource(this.sceneStream);
+        source.connect(programmeGain);
+        programmeGain.connect(gain);
+        this.programmeGain = programmeGain;
+        connected += 1;
+      }
+      if (connected === 0) throw new Error('No audio input is available.');
       if (context.state === 'suspended') void context.resume();
-      this.stream = stream;
+      this.stream = deviceStream || this.sceneStream;
       this.streamOwned = owned;
       this.context = context;
       this.gain = gain;
@@ -156,6 +217,8 @@ class AudioOutputMonitor {
     this.streamOwned = false;
     this.context = null;
     this.gain = null;
+    this.deviceGain = null;
+    this.programmeGain = null;
     this.signature = '';
     this.monitoredSceneTrack = null;
   }

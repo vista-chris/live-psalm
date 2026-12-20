@@ -1062,14 +1062,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="device">Microphone / line</SelectItem>
-                            <SelectItem value="program">Programme audio</SelectItem>
+                            <SelectItem value="mix">Microphone + programme audio</SelectItem>
+                            <SelectItem value="device">Microphone / line only</SelectItem>
+                            <SelectItem value="program">Programme audio only</SelectItem>
                             <SelectItem value="silent">Silent</SelectItem>
                           </SelectContent>
                         </Select>
                       </Field>
 
-                      {audio.source === 'device' && (
+                      {(audio.source === 'device' || audio.source === 'mix') && (
                         <Field
                           label="Input device"
                           hint={
@@ -1098,42 +1099,78 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       )}
 
                       <p className="text-2xs leading-relaxed text-muted-foreground">
-                        {audio.source === 'program'
-                          ? 'Meters the media player audio. Use a loopback device to send desktop audio to the stream.'
+                        {audio.source === 'mix'
+                          ? 'Mixes the selected microphone/line with the active Broadcast Scene’s media/NDI audio.'
+                          : audio.source === 'program'
+                          ? 'Uses the active Broadcast Scene’s media/NDI audio. Use a loopback device to send desktop audio to the stream.'
                           : audio.source === 'silent'
                           ? 'The stream carries no audio.'
-                          : 'Meters the selected input and sends it to the stream.'}
+                          : 'Meters the selected microphone/line input and sends it to the stream.'}
                       </p>
                     </div>
 
                     <div className="space-y-3">
-                      <Field
-                        label="Input gain"
-                        action={<span className="tabular text-2xs text-muted-foreground">{Math.round(audio.gain * 100)}%</span>}
-                      >
-                        <Slider
-                          value={[audio.gain * 100]}
-                          min={0}
-                          max={200}
-                          step={5}
-                          onValueChange={([value]) => updateAudio({ gain: value / 100 })}
-                          aria-label="Broadcast audio gain"
-                        />
-                      </Field>
+                      {(audio.source === 'device' || audio.source === 'mix') && (
+                        <>
+                          <Field
+                            label="Microphone gain"
+                            action={<span className="tabular text-2xs text-muted-foreground">{Math.round(audio.gain * 100)}%</span>}
+                          >
+                            <Slider
+                              value={[audio.gain * 100]}
+                              min={0}
+                              max={200}
+                              step={5}
+                              onValueChange={([value]) => updateAudio({ gain: value / 100 })}
+                              aria-label="Microphone input gain"
+                            />
+                          </Field>
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <Label>Mute microphone</Label>
+                              <p className="mt-0.5 text-2xs leading-relaxed text-muted-foreground">
+                                Sends microphone silence while other mixer channels keep running.
+                              </p>
+                            </div>
+                            <Switch
+                              checked={audio.muted}
+                              onCheckedChange={muted => updateAudio({ muted })}
+                              aria-label="Mute the microphone channel"
+                            />
+                          </div>
+                        </>
+                      )}
 
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <Label>Mute</Label>
-                          <p className="mt-0.5 text-2xs leading-relaxed text-muted-foreground">
-                            Sends silence while the meter keeps running.
-                          </p>
-                        </div>
-                        <Switch
-                          checked={audio.muted}
-                          onCheckedChange={muted => updateAudio({ muted })}
-                          aria-label="Mute the broadcast audio"
-                        />
-                      </div>
+                      {(audio.source === 'program' || audio.source === 'mix') && (
+                        <>
+                          <Field
+                            label="Programme audio gain"
+                            action={<span className="tabular text-2xs text-muted-foreground">{Math.round(audio.programmeGain * 100)}%</span>}
+                          >
+                            <Slider
+                              value={[audio.programmeGain * 100]}
+                              min={0}
+                              max={200}
+                              step={5}
+                              onValueChange={([value]) => updateAudio({ programmeGain: value / 100 })}
+                              aria-label="Programme audio gain"
+                            />
+                          </Field>
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <Label>Mute programme audio</Label>
+                              <p className="mt-0.5 text-2xs leading-relaxed text-muted-foreground">
+                                Sends programme silence while other mixer channels keep running.
+                              </p>
+                            </div>
+                            <Switch
+                              checked={audio.programmeMuted}
+                              onCheckedChange={programmeMuted => updateAudio({ programmeMuted })}
+                              aria-label="Mute the programme audio channel"
+                            />
+                          </div>
+                        </>
+                      )}
 
                       <LiveAudioInputLevel />
 

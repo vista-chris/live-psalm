@@ -646,7 +646,9 @@ and removes its program-feed overlay in 3.44. **1.5.26** restores the optional
 Show Livestream on Audience overlay over that independent renderer in 3.45.
 **1.5.27** fixes the overlay's JSX placement (it was accidentally nested inside
 the full-slide countdown branch) in 3.46. **1.5.28** makes the Audio input
-selection authoritative over scene audio (microphone priority fix) in 3.47.
+selection authoritative over scene audio (microphone priority fix) in 3.47;
+**1.5.29** adds the OBS-style combined microphone + programme audio mixer in
+3.48.
 
 `package.json` remains the single source of truth. Version 1.2.0 is mirrored
 in `VERSION`, the root entries of `package-lock.json`, and `CHANGELOG.md`.
@@ -1086,6 +1088,31 @@ Program and Audience surfaces. Tests: `slide-band-placement.test.ts` (3).
   that scene audio no longer replaces an explicit microphone selection
   (321 tests total).
 
+### 3.48 OBS-style combined microphone + programme audio mixer
+
+- Added a new audio source mode `mix` (default **Microphone + programme
+  audio**). `AudioSettings` now carries independent microphone `gain/muted`
+  and `programmeGain/programmeMuted`; one-time migration upgrades legacy
+  device/program settings to `mix` while Silent stays Silent.
+- `AudioInputGraph` supports `source: 'mix'`: the device channel (existing
+  stable getUserMedia/recovery path) and scene channel (`sceneGainNode`) are
+  summed into the same destination/delay track. Gain/mute for both channels
+  are live (`setOptions` updates AudioParams without recreating the
+  destination). If the microphone is lost, the scene channel keeps playing
+  and the device is retried in the background.
+- `AudioMonitor` rebuilds a two-channel meter graph in mix mode (device gain
+  plus programme/scene gain summed into the splitter). It only rebuilds on
+  scene-stream changes in programme/mix modes. `AudioOutputMonitor` builds
+  separate device/programme gain nodes into one master and follows the same
+  source priority. `App` passes both channel controls to the monitor.
+- StreamingModal builds the combined graph for both WebCodecs and native
+  encoder paths, passes programme gain/mute live and through
+  `sceneAudioInputOptions` (extended for `mix`). Recording now uses the same
+  selected source/mix graph instead of always recording scene tracks.
+- Settings UI adds the default combined source plus independent microphone and
+  programme gain/mute controls; group labels/status updated. Tests add mix
+  coverage in `audio-input-graph.test.ts` and `audio-output-monitor.test.ts`.
+
 ---
 
 ## 4. Tests and results
@@ -1096,7 +1123,7 @@ from the runs.
 | Suite | Command | Result |
 | --- | --- | --- |
 | TypeScript | `npx tsc --noEmit` | pass |
-| Unit (41 files) | `npx vitest run` | **321 passed** (includes band-placement, scene-effects, bible-storage recovery, audio source priority/confidence monitor, NDI manager audio/timeout/idle options, stream recovery/adaptive bitrate, scene activation, scene paint cadence/NDI frame target, countdown binding/formatting, theme-scope, background-resolution/rehydration and saved-data migration cases) |
+| Unit (41 files) | `npx vitest run` | **323 passed** (includes band-placement, scene-effects, bible-storage recovery, combined microphone+programme audio mixer/source priority/confidence monitor, NDI manager audio/timeout/idle options, stream recovery/adaptive bitrate, scene activation, scene paint cadence/NDI frame target, countdown binding/formatting, theme-scope, background-resolution/rehydration and saved-data migration cases) |
 | OBS protocol (8) | `node --test tests/obs-bridge.test.cjs` | **8 passed** (auth, no-auth, missing password, ok/failed request, timeout, disconnect, reconnect) |
 | Native regression | `bash tests/native-engine.test.sh` | **all passed**: build, status/version, compositor self-test, probes, libx264 encode verified with ffprobe (1280×720@25), VA-API hardware encode (h264 1280×720), wedged-encoder deadlock case (20 s, `stalled:true`, child reaped), SIGTERM teardown with no orphan |
 | Native soak | `LP_SOAK_SECONDS=60 LP_SOAK_CYCLES=3 npm run test:soak` | **all passed**: 3 cycles, clean exits, no orphan children, recordings 44.9/45.1/47.0 s, RSS 6.1→6.0 MB, fds 5→5 (also passed 3×30 s at 4.3→4.0 MB) |

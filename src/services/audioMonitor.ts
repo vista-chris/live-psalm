@@ -10,7 +10,7 @@
 
 import { rawAudioConstraints } from './audioConstraints';
 
-export type AudioSource = 'device' | 'program' | 'silent';
+export type AudioSource = 'mix' | 'device' | 'program' | 'silent';
 
 export interface AudioSettings {
   source: AudioSource;
@@ -18,6 +18,9 @@ export interface AudioSettings {
   /** Linear gain applied before metering, 0 - 2. */
   gain: number;
   muted: boolean;
+  /** Programme/scene channel in the combined mixer. */
+  programmeGain: number;
+  programmeMuted: boolean;
 }
 
 export interface AudioLevels {
@@ -34,10 +37,14 @@ export interface AudioLevels {
 const STORAGE_KEY = 'live_psalms_stream_audio_v1';
 
 const DEFAULT_SETTINGS: AudioSettings = {
-  source: 'device',
+  // OBS-style default: the microphone/line and the active scene mix are both
+  // available channels; either channel can be muted or soloed via source mode.
+  source: 'mix',
   deviceId: '',
   gain: 1,
-  muted: false
+  muted: false,
+  programmeGain: 1,
+  programmeMuted: false
 };
 
 const SILENT_LEVELS: AudioLevels = {
@@ -65,8 +72,10 @@ class AudioMonitor {
   private analyserLeft: AnalyserNode | null = null;
   private analyserRight: AnalyserNode | null = null;
   private gainNode: GainNode | null = null;
+  private programGainNode: GainNode | null = null;
   private splitter: ChannelSplitterNode | null = null;
   private sourceNode: AudioNode | null = null;
+  private programSourceNode: AudioNode | null = null;
   private elementSources = new WeakMap<HTMLMediaElement, MediaElementAudioSourceNode>();
   private programElement: HTMLMediaElement | null = null;
   private micStream: MediaStream | null = null;
@@ -87,13 +96,13 @@ class AudioMonitor {
    * selected input is gone) instead of showing a permanently flat meter.
    */
   private handleTrackEnded = () => {
-    if (this.retainCount > 0 && this.settings.source === 'device') {
+    if (this.retainCount > 0 && (this.settings.source === 'device' || this.settings.source === 'mix')) {
       void this.rebuild();
     }
   };
 
   private handleDeviceChange = () => {
-    if (this.retainCount === 0 || this.settings.source !== 'device') return;
+    if (this.retainCount === 0 || (this.settings.source !== 'device' && this.settings.source !== 'mix')) return;
     const live = this.micStream?.getAudioTracks().some(track => track.readyState === 'live');
     if (!live) void this.rebuild();
   };
@@ -119,11 +128,27 @@ class AudioMonitor {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return { ...DEFAULT_SETTINGS };
       const parsed = JSON.parse(raw) as Partial<AudioSettings>;
+      const validSource = (value: unknown): AudioSource =>
+        value === 'mix' || value === 'device' || value === 'program' || value === 'silent'
+          ? value
+          : 'mix';
+      // Pre-mixer versions could only pick one source. Upgrade device/program
+      // users to the combined mix once (silent stays silent). Later explicit
+      // single-channel choices are preserved because programmeGain is saved.
+      const legacy = typeof parsed.programmeGain !== 'number';
+      const source = legacy
+        ? parsed.source === 'silent'
+          ? 'silent'
+          : 'mix'
+        : validSource(parsed.source);
       return {
-        source: parsed.source === 'program' || parsed.source === 'silent' ? parsed.source : 'device',
+        source,
         deviceId: parsed.deviceId || '',
         gain: typeof parsed.gain === 'number' ? Math.min(2, Math.max(0, parsed.gain)) : 1,
-        muted: Boolean(parsed.muted)
+        muted: Boolean(parsed.muted),
+        programmeGain:
+          typeof parsed.programmeGain === 'number' ? Math.min(2, Math.max(0, parsed.programmeGain)) : 1,
+        programmeMuted: Boolean(parsed.programmeMuted)
       };
     } catch {
       return { ...DEFAULT_SETTINGS };
@@ -140,7 +165,24 @@ class AudioMonitor {
       typeof patch.gain === 'number' && Number.isFinite(patch.gain)
         ? Math.min(2, Math.max(0, patch.gain))
         : prev.gain;
-    this.settings = { ...prev, ...patch, gain: nextGain };
+    const nextProgrammeGain =
+      typeof patch.programmeGain === 'number' && Number.isFinite(patch.programmeGain)
+        ? Math.min(2, Math.max(0, patch.programmeGain))
+        : prev.programmeGain;
+    const source =
+      patch.source === 'mix' || patch.source === 'device' || patch.source === 'program' || patch.source === 'silent'
+        ? patch.source
+        : prev.source;
+    this.settings = {
+      ...prev,
+      ...patch,
+      source,
+      gain: nextGain,
+      muted: typeof patch.muted === 'boolean' ? patch.muted : prev.muted,
+      programmeGain: nextProgrammeGain,
+      programmeMuted:
+        typeof patch.programmeMuted === 'boolean' ? patch.programmeMuted : prev.programmeMuted
+    };
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.settings));
     } catch {
@@ -150,9 +192,24 @@ class AudioMonitor {
 
     const sourceChanged =
       prev.source !== this.settings.source || prev.deviceId !== this.settings.deviceId;
-    if (!sourceChanged && this.gainNode && this.context) {
-      const targetGain = this.settings.muted ? 0 : this.settings.gain;
-      this.gainNode.gain.setTargetAtTime(targetGain, this.context.currentTime, 0.015);
+    if (!sourceChanged && this.context) {
+      const now = this.context.currentTime;
+      if (this.gainNode && (this.settings.source === 'device' || this.settings.source === 'mix')) {
+        this.gainNode.gain.setTargetAtTime(this.settings.muted ? 0 : this.settings.gain, now, 0.015);
+      } else if (this.gainNode && this.settings.source === 'program') {
+        this.gainNode.gain.setTargetAtTime(
+          this.settings.programmeMuted ? 0 : this.settings.programmeGain,
+          now,
+          0.015
+        );
+      }
+      if (this.programGainNode) {
+        this.programGainNode.gain.setTargetAtTime(
+          this.settings.programmeMuted ? 0 : this.settings.programmeGain,
+          now,
+          0.015
+        );
+      }
       return;
     }
     if (this.levelListeners.size > 0 || this.retainCount > 0) void this.rebuild();
@@ -168,7 +225,12 @@ class AudioMonitor {
   registerProgramElement(element: HTMLMediaElement | null) {
     if (this.programElement === element) return;
     this.programElement = element;
-    if (this.levelListeners.size > 0 && this.settings.source === 'program') void this.rebuild();
+    if (
+      this.levelListeners.size > 0 &&
+      (this.settings.source === 'program' || this.settings.source === 'mix')
+    ) {
+      void this.rebuild();
+    }
   }
 
   /** Allows the active Broadcast Scene's audio input stream to feed the meter directly. */
@@ -178,7 +240,12 @@ class AudioMonitor {
     // Scene audio replaces the meter source only in Programme-audio mode.
     // An explicitly selected Microphone / line input must never be overridden
     // just because the broadcast scene happens to carry media/NDI audio.
-    if (this.retainCount > 0 && this.settings.source === 'program') void this.rebuild();
+    if (
+      this.retainCount > 0 &&
+      (this.settings.source === 'program' || this.settings.source === 'mix')
+    ) {
+      void this.rebuild();
+    }
   }
 
   // ------------------------------------------------------------------ levels
@@ -318,8 +385,12 @@ class AudioMonitor {
   private teardown() {
     this.sourceNode?.disconnect();
     this.sourceNode = null;
+    this.programSourceNode?.disconnect();
+    this.programSourceNode = null;
     this.gainNode?.disconnect();
     this.gainNode = null;
+    this.programGainNode?.disconnect();
+    this.programGainNode = null;
     this.splitter?.disconnect();
     this.splitter = null;
     this.analyserLeft = null;
@@ -351,67 +422,6 @@ class AudioMonitor {
     context.resume().catch(() => {});
 
     try {
-      if (
-        this.settings.source === 'program' &&
-        this.sceneStream &&
-        this.sceneStream.getAudioTracks().some(t => t.readyState === 'live')
-      ) {
-        this.sourceNode = context.createMediaStreamSource(this.sceneStream);
-      } else if (this.settings.source === 'device') {
-        let stream: MediaStream;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            audio: rawAudioConstraints(this.settings.deviceId || undefined),
-            video: false
-          });
-        } catch (err) {
-          if (this.settings.deviceId) {
-            stream = await navigator.mediaDevices.getUserMedia({
-              audio: rawAudioConstraints(),
-              video: false
-            });
-          } else {
-            throw err;
-          }
-        }
-        if (token !== this.rebuildToken) {
-          stream.getTracks().forEach(track => track.stop());
-          return;
-        }
-        this.micStream = stream;
-        stream.getAudioTracks().forEach(track => {
-          try {
-            track.addEventListener('ended', this.handleTrackEnded);
-          } catch {
-            /* not supported */
-          }
-        });
-        this.sourceNode = context.createMediaStreamSource(stream);
-      } else {
-        const element = this.programElement;
-        if (!element) {
-          this.broadcast({
-            left: 0,
-            right: 0,
-            peak: 0,
-            peakDb: -60,
-            connected: false,
-            error: 'No programme audio is playing.'
-          });
-          return;
-        }
-        let source = this.elementSources.get(element);
-        if (!source) {
-          source = context.createMediaElementSource(element);
-          this.elementSources.set(element, source);
-        }
-        this.sourceNode = source;
-      }
-
-      const gain = context.createGain();
-      gain.gain.value = this.settings.muted ? 0 : this.settings.gain;
-      this.gainNode = gain;
-
       const splitter = context.createChannelSplitter(2);
       this.splitter = splitter;
 
@@ -422,17 +432,109 @@ class AudioMonitor {
       analyserRight.fftSize = 2048;
       analyserRight.smoothingTimeConstant = 0.5;
 
-      this.sourceNode.connect(gain);
-      gain.connect(splitter);
       splitter.connect(analyserLeft, 0);
       splitter.connect(analyserRight, 1);
-
-      // Programme audio must stay audible once it moves into the graph.
-      if (this.settings.source === 'program') gain.connect(context.destination);
-
       this.analyserLeft = analyserLeft;
       this.analyserRight = analyserRight;
-      this.broadcast({ ...this.levels, connected: true, error: undefined });
+
+      const source = this.settings.source;
+      const wantDevice = source === 'device' || source === 'mix';
+      const wantProgram = source === 'program' || source === 'mix';
+      const errors: string[] = [];
+      let connectedChannels = 0;
+
+      if (wantDevice) {
+        try {
+          let stream: MediaStream;
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: rawAudioConstraints(this.settings.deviceId || undefined),
+              video: false
+            });
+          } catch (err) {
+            if (this.settings.deviceId) {
+              stream = await navigator.mediaDevices.getUserMedia({
+                audio: rawAudioConstraints(),
+                video: false
+              });
+            } else {
+              throw err;
+            }
+          }
+          if (token !== this.rebuildToken) {
+            stream.getTracks().forEach(track => track.stop());
+            return;
+          }
+          this.micStream = stream;
+          stream.getAudioTracks().forEach(track => {
+            try {
+              track.addEventListener('ended', this.handleTrackEnded);
+            } catch {
+              /* not supported */
+            }
+          });
+          const node = context.createMediaStreamSource(stream);
+          const gain = context.createGain();
+          gain.gain.value = this.settings.muted ? 0 : this.settings.gain;
+          this.sourceNode = node;
+          this.gainNode = gain;
+          node.connect(gain);
+          gain.connect(splitter);
+          connectedChannels += 1;
+        } catch (error) {
+          errors.push(error instanceof Error ? error.message : 'Could not open the microphone input.');
+        }
+      }
+
+      if (wantProgram) {
+        let node: AudioNode | null = null;
+        if (this.sceneStream && this.sceneStream.getAudioTracks().some(t => t.readyState === 'live')) {
+          node = context.createMediaStreamSource(this.sceneStream);
+        } else if (this.programElement) {
+          let sourceNode = this.elementSources.get(this.programElement);
+          if (!sourceNode) {
+            sourceNode = context.createMediaElementSource(this.programElement);
+            this.elementSources.set(this.programElement, sourceNode);
+          }
+          node = sourceNode;
+        }
+        if (node) {
+          const gain = context.createGain();
+          gain.gain.value = this.settings.programmeMuted ? 0 : this.settings.programmeGain;
+          if (source === 'program') {
+            // Single-source mode keeps the historical fields/wiring.
+            this.sourceNode = node;
+            this.gainNode = gain;
+          } else {
+            this.programSourceNode = node;
+            this.programGainNode = gain;
+          }
+          node.connect(gain);
+          gain.connect(splitter);
+          // Programme audio must stay audible once it moves into the graph.
+          gain.connect(context.destination);
+          connectedChannels += 1;
+        } else {
+          errors.push('No programme audio is playing.');
+        }
+      }
+
+      if (connectedChannels === 0) {
+        this.broadcast({
+          left: 0,
+          right: 0,
+          peak: 0,
+          peakDb: -60,
+          connected: false,
+          error: errors.join(' ') || 'Could not open the audio input.'
+        });
+        return;
+      }
+      this.broadcast({
+        ...this.levels,
+        connected: true,
+        error: errors.length > 0 ? errors.join(' ') : undefined
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not open the audio input.';
       this.broadcast({ left: 0, right: 0, peak: 0, peakDb: -60, connected: false, error: message });

@@ -196,6 +196,47 @@ describe('audio delay helpers', () => {
 });
 
 describe('AudioInputGraph', () => {
+  it('mix source sums microphone and scene channels into one destination track', async () => {
+    const deviceTrack = makeTrack();
+    const deviceStream = makeStream(deviceTrack);
+    const sceneTrack = makeTrack();
+    const sceneStream = makeStream(sceneTrack);
+    const { graph, context, getUserMedia } = setupGraph(
+      {
+        source: 'mix',
+        deviceId: 'usb-mic',
+        gain: 0.8,
+        muted: false,
+        sceneGain: 0.4,
+        sceneMuted: false,
+        sceneStream,
+        delayMs: 0
+      },
+      { streams: [deviceStream] }
+    );
+
+    await graph.start();
+
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(context.sourceStreams).toContain(deviceStream);
+    expect(context.sourceStreams).toContain(sceneStream);
+    expect(context.gains[0].gain.value).toBe(0.8);
+    expect(context.gains[1].gain.value).toBe(0.4);
+    expect(context.gains[0].connections).toContain(context.delays[0]);
+    expect(context.gains[1].connections).toContain(context.delays[0]);
+    expect(graph.status.active).toBe(true);
+    expect(graph.status.source).toBe('mix');
+
+    graph.setOptions({ sceneMuted: true });
+    expect(context.gains[1].gain.value).toBe(0);
+    graph.setOptions({ muted: true });
+    expect(context.gains[0].gain.value).toBe(0);
+
+    await graph.dispose();
+    expect(deviceTrack.readyState).toBe('ended');
+    expect(sceneTrack.readyState).toBe('live');
+  });
+
   it('builds device → gain → delay → destination and returns the destination track', async () => {
     const stream = makeStream(makeTrack());
     const { graph, context, getUserMedia } = setupGraph(

@@ -439,7 +439,13 @@ const BroadcastMonitor: React.FC<{
   }, [audio.source, status.live]);
 
   const sourceLabel =
-    audio.source === 'program' ? 'Programme audio' : audio.source === 'silent' ? 'Silent' : 'Microphone';
+    audio.source === 'mix'
+      ? 'Microphone + Programme'
+      : audio.source === 'program'
+      ? 'Programme audio'
+      : audio.source === 'silent'
+      ? 'Silent'
+      : 'Microphone';
 
   const handleBroadcastMediaDrop = (e: React.DragEvent) => {
     e.preventDefault();
