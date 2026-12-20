@@ -606,13 +606,14 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
     if (engine === 'webcodecs') {
       streamStatus.begin(PLATFORMS[activePlatform].name);
       setStreamLog([`Starting WebCodecs stream to ${PLATFORMS[activePlatform].name}...`]);
-      // One stable audio track for the whole stream: scene audio when present,
-      // otherwise the selected microphone. The graph applies gain and mute and
-      // recovers the input if the device disappears. A/V delay is applied once
-      // by the timestamp-aware encoder path, not by the capture graph.
+      // One stable audio track for the whole stream. The Audio input selection
+      // is authoritative: Microphone / line uses the selected device even when
+      // the scene has media/NDI audio; Programme audio uses the scene mix when
+      // present; Silent captures no audio. The graph applies gain and mute and
+      // recovers the input if the device disappears.
       let audioTrack: MediaStreamTrack | null = null;
       const sceneAudioTracks = getSceneAudioTracks();
-      const useSceneAudio = sceneAudioTracks.length > 0;
+      const useSceneAudio = audio.source === 'program' && sceneAudioTracks.length > 0;
       if (typeof AudioEncoder !== 'undefined' && (useSceneAudio || audio.source === 'device')) {
         const graph = new AudioInputGraph({
           source: useSceneAudio ? 'scene' : 'device',
@@ -827,8 +828,8 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
       // delay: the native engine / ffmpeg applies `audio.delayMs` to the
       // encoded output, so delaying here as well would double the offset.
       const sceneAudio = getSceneAudioTracks();
-      if (sceneAudio.length > 0 || audio.source === 'device') {
-        const useSceneAudio = sceneAudio.length > 0;
+      const useSceneAudio = audio.source === 'program' && sceneAudio.length > 0;
+      if (useSceneAudio || audio.source === 'device') {
         const graph = new AudioInputGraph({
           source: useSceneAudio ? 'scene' : 'device',
           sceneStream: useSceneAudio ? new MediaStream(sceneAudio) : null,

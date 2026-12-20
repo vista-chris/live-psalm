@@ -303,9 +303,14 @@ describe('scene audio subscribers', () => {
     }
   });
 
-  it('selects scene audio while present and falls back to the selected microphone', () => {
+  it('honours the selected audio source: microphone wins, Programme uses scene audio', () => {
     const sceneStream = { getAudioTracks: () => [] } as unknown as MediaStream;
     expect(sceneAudioInputOptions(sceneStream, { source: 'device', deviceId: 'mic-1' })).toEqual({
+      source: 'device',
+      sceneStream: null,
+      deviceId: 'mic-1'
+    });
+    expect(sceneAudioInputOptions(sceneStream, { source: 'program', deviceId: 'mic-1' })).toEqual({
       source: 'scene',
       sceneStream
     });
@@ -315,6 +320,7 @@ describe('scene audio subscribers', () => {
       deviceId: 'mic-1'
     });
     expect(sceneAudioInputOptions(null, { source: 'silent', deviceId: '' })).toBeNull();
+    expect(sceneAudioInputOptions(sceneStream, { source: 'silent', deviceId: '' })).toBeNull();
     expect(sceneAudioInputOptions(null, { source: 'program', deviceId: '' })).toBeNull();
   });
 });

@@ -175,7 +175,10 @@ class AudioMonitor {
   setSceneStream(stream: MediaStream | null) {
     if (this.sceneStream === stream) return;
     this.sceneStream = stream;
-    if (this.retainCount > 0) void this.rebuild();
+    // Scene audio replaces the meter source only in Programme-audio mode.
+    // An explicitly selected Microphone / line input must never be overridden
+    // just because the broadcast scene happens to carry media/NDI audio.
+    if (this.retainCount > 0 && this.settings.source === 'program') void this.rebuild();
   }
 
   // ------------------------------------------------------------------ levels
@@ -348,7 +351,11 @@ class AudioMonitor {
     context.resume().catch(() => {});
 
     try {
-      if (this.sceneStream && this.sceneStream.getAudioTracks().some(t => t.readyState === 'live')) {
+      if (
+        this.settings.source === 'program' &&
+        this.sceneStream &&
+        this.sceneStream.getAudioTracks().some(t => t.readyState === 'live')
+      ) {
         this.sourceNode = context.createMediaStreamSource(this.sceneStream);
       } else if (this.settings.source === 'device') {
         let stream: MediaStream;

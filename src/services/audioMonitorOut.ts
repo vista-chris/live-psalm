@@ -55,6 +55,7 @@ class AudioOutputMonitor {
     inputDeviceId: string;
     inputGain: number;
     inputMuted: boolean;
+    inputSource: 'device' | 'program' | 'silent';
   } | null = null;
   private applyToken = 0;
 
@@ -66,9 +67,9 @@ class AudioOutputMonitor {
   setSceneStream(stream: MediaStream | null) {
     if (this.sceneStream === stream) return;
     this.sceneStream = stream;
-    if (this.lastApply?.settings.enabled) {
+    if (this.lastApply?.settings.enabled && this.lastApply.inputSource === 'program') {
       const last = this.lastApply;
-      void this.apply(last.settings, last.inputDeviceId, last.inputGain, last.inputMuted);
+      void this.apply(last.settings, last.inputDeviceId, last.inputGain, last.inputMuted, last.inputSource);
     }
   }
 
@@ -77,20 +78,29 @@ class AudioOutputMonitor {
     return tracks.find(track => track.readyState === 'live') || null;
   }
 
-  async apply(settings: MonitorSettings, inputDeviceId: string, inputGain = 1, inputMuted = false) {
+  async apply(
+    settings: MonitorSettings,
+    inputDeviceId: string,
+    inputGain = 1,
+    inputMuted = false,
+    inputSource: 'device' | 'program' | 'silent' = 'device'
+  ) {
     const token = ++this.applyToken;
     this.lastApply = {
       settings: { ...settings },
       inputDeviceId,
       inputGain,
-      inputMuted
+      inputMuted,
+      inputSource
     };
-    if (!settings.enabled) {
+    if (!settings.enabled || inputSource === 'silent') {
       this.stopAudio();
       return;
     }
     const effectiveGain = inputMuted ? 0 : Math.max(0, settings.volume * inputGain);
-    const sceneTrack = this.liveSceneTrack();
+    // Only Programme-audio mode follows the scene mix. An explicit
+    // Microphone / line selection must monitor that physical input.
+    const sceneTrack = inputSource === 'program' ? this.liveSceneTrack() : null;
     const signature = `${sceneTrack ? 'scene' : `device:${inputDeviceId}`}|${settings.outputDeviceId}`;
     if (this.context && this.signature === signature) {
       if (this.gain) {

@@ -74,18 +74,22 @@ Live output to YouTube, Facebook or Twitch is driven by ffmpeg, which has to be
 installed on the machine running the app. Live Psalms looks for it on `PATH` and
 in the usual install folders (`winget`, Chocolatey, Scoop, `/usr/local/bin`).
 
-Audio follows the selected microphone or scene audio. If the device is
-unplugged mid-service the stream keeps running, the input reconnects
-automatically, and the log reports it. The **Sync offset** setting delays audio
-against video in every encoder mode.
+The **Audio input** selection is authoritative: **Microphone / line** always
+uses the selected physical device (even when the scene contains media/NDI
+audio), **Programme audio** uses the scene mix when present, and **Silent**
+carries no audio. The audio meter, encoder and confidence monitor follow that
+same choice. If the microphone is unplugged mid-service the stream keeps
+running, the input reconnects automatically, and the log reports it. The
+**Sync offset** setting delays audio against video in every encoder mode.
 
 In the Scene editor, enable **Media audio** on a media element to mix its sound
 (with a live **Volume** control) into the same scene track that feeds the
-encoder and the broadcast audio meter. Preview canvases stay silent. Removing
-or disabling all scene audio falls back to the selected microphone; the source
-is reattached without stopping the shared scene track.
-The same scene mix feeds the **Monitor** confidence output as well as the meter
-and encoder, while a microphone-only fallback remains untouched.
+encoder and the broadcast audio meter. Preview canvases stay silent. In
+Programme-audio mode, removing or disabling all scene audio falls back to the
+selected microphone; the source is reattached without stopping the shared
+scene track. In Microphone / line mode the physical input is used directly.
+The same selected source feeds the **Monitor** confidence output as well as
+the meter and encoder.
 
 Media delivery from the renderer to the encoder is bounded: the renderer waits
 for encoder writes and Node.js `drain` acknowledgements, WebM/audio packets are

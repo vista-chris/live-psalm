@@ -40,9 +40,12 @@ export function getSceneAudioStream(): MediaStream | null {
 }
 
 /**
- * Chooses the live encoder input after the scene mix changes. Scene sound
- * takes over; when the scene has no audible sources the selected microphone
- * resumes. Programme-only/silent modes keep their existing behaviour.
+ * Chooses the live encoder input after the scene mix changes. However the
+ * operator's Audio input selection is authoritative:
+ *   device  → always the selected Microphone / line input
+ *   program → scene mix when the Broadcast Scene has audio, otherwise the
+ *             existing programme-audio fallback
+ *   silent  → no audio
  */
 export function sceneAudioInputOptions(
   sceneStream: MediaStream | null,
@@ -51,9 +54,11 @@ export function sceneAudioInputOptions(
   | { source: 'scene'; sceneStream: MediaStream }
   | { source: 'device'; sceneStream: null; deviceId: string }
   | null {
-  if (sceneStream) return { source: 'scene', sceneStream };
   if (settings.source === 'device') {
     return { source: 'device', sceneStream: null, deviceId: settings.deviceId };
+  }
+  if (settings.source === 'program' && sceneStream) {
+    return { source: 'scene', sceneStream };
   }
   return null;
 }

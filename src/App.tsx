@@ -159,9 +159,16 @@ export const App: React.FC = () => {
       monitorSettings,
       audioSettings.deviceId,
       audioSettings.gain,
-      audioSettings.muted
+      audioSettings.muted,
+      audioSettings.source
     );
-  }, [monitorSettings, audioSettings.deviceId, audioSettings.gain, audioSettings.muted]);
+  }, [
+    monitorSettings,
+    audioSettings.deviceId,
+    audioSettings.gain,
+    audioSettings.muted,
+    audioSettings.source
+  ]);
 
   // Active / Selected Items
   const [activeItemId, setActiveItemId] = useState<string | null>(playlist[0]?.id || null);

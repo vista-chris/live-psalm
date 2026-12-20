@@ -5,6 +5,25 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.28] - 2026-12-20
+
+### Fixed — selected Microphone / line audio was ignored
+
+- When the active Broadcast Scene had any scene audio (NDI audio, media audio
+  or a scene audio-input element), that scene track overrode the explicit
+  **Input & Output → Audio input → Microphone / line** selection everywhere:
+  the broadcast meter, the encoder input graph/stream and the confidence
+  monitor. This made the selected USB microphone appear dead.
+- Audio source selection is now authoritative everywhere:
+  - **Microphone / line** always captures/meters/monitors the selected device,
+    even when scene audio tracks exist.
+  - **Programme audio** uses the scene mix when present (existing fallback).
+  - **Silent** captures no audio even when the scene has audio.
+- The live scene-audio subscription now switches an already-running encoder
+  graph according to the same rules, and scene-stream changes no longer
+  rebuild a microphone meter unnecessarily.
+- Updated audio source-priority tests (321 total).
+
 ## [1.5.27] - 2026-12-19
 
 ### Fixed
@@ -492,7 +511,9 @@ work completed in December 2026. It includes all commits after the historical
 - Initial Live Psalms release: offline songs, Bible and media library, stage
   and audience displays, and the first OBS/streaming workflow.
 
-[1.5.26]: https://github.com/vista-chris/live-psalm/compare/v1.5.25...v1.5.26
+[1.5.28]: https://github.com/vista-chris/live-psalm/compare/v1.5.27...v1.5.28
+[1.5.27]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.27
+[1.5.26]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.26
 [1.5.25]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.25
 [1.5.24]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.24
 [1.5.23]: https://github.com/vista-chris/live-psalm/releases/tag/v1.5.23

@@ -91,7 +91,7 @@ describe('audio confidence monitor', () => {
   });
 
   it('monitors the selected microphone when no scene audio is active', async () => {
-    await audioOutputMonitor.apply(settings(), 'mic-1', 1, false);
+    await audioOutputMonitor.apply(settings(), 'mic-1', 1, false, 'device');
 
     expect(getUserMedia).toHaveBeenCalledTimes(1);
     const context = FakeContext.instances[0];
@@ -102,7 +102,7 @@ describe('audio confidence monitor', () => {
   });
 
   it('switches the monitor to scene audio without opening another microphone', async () => {
-    await audioOutputMonitor.apply(settings(), 'mic-1', 1, false);
+    await audioOutputMonitor.apply(settings(), 'mic-1', 1, false, 'program');
     expect(getUserMedia).toHaveBeenCalledTimes(1);
     const micTrack = (FakeContext.instances[0].sources[0] as unknown as { getAudioTracks: () => FakeTrack[] })
       .getAudioTracks()[0];
@@ -119,7 +119,7 @@ describe('audio confidence monitor', () => {
     expect(sceneTrack.stop).not.toHaveBeenCalled();
     expect(FakeContext.instances[1].gains[0].gain.value).toBe(0.5);
 
-    await audioOutputMonitor.apply(settings({ volume: 0.9 }), 'mic-1', 1, false);
+    await audioOutputMonitor.apply(settings({ volume: 0.9 }), 'mic-1', 1, false, 'program');
     expect(FakeContext.instances).toHaveLength(2);
     expect(FakeContext.instances[1].gains[0].gain.value).toBe(0.9);
 
@@ -130,7 +130,7 @@ describe('audio confidence monitor', () => {
 
   it('falls back to the microphone when scene audio disappears', async () => {
     const sceneTrack = new FakeTrack();
-    await audioOutputMonitor.apply(settings(), 'mic-1', 1, false);
+    await audioOutputMonitor.apply(settings(), 'mic-1', 1, false, 'program');
     audioOutputMonitor.setSceneStream(fakeStream(sceneTrack));
     await vi.waitFor(() => expect(FakeContext.instances).toHaveLength(2));
 
@@ -142,6 +142,18 @@ describe('audio confidence monitor', () => {
 
     expect(sceneTrack.stop).not.toHaveBeenCalled();
     expect(sceneTrack.readyState).toBe('live');
+  });
+
+  it('keeps monitoring the selected microphone when a scene audio stream exists', async () => {
+    const sceneTrack = new FakeTrack();
+    await audioOutputMonitor.apply(settings(), 'mic-1', 1, false, 'device');
+    audioOutputMonitor.setSceneStream(fakeStream(sceneTrack));
+
+    await vi.waitFor(() => expect(FakeContext.instances).toHaveLength(1));
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(getUserMedia.mock.calls[0][0].audio.deviceId).toEqual({ exact: 'mic-1' });
+    expect(FakeContext.instances[0].sources).toHaveLength(1);
+    expect(sceneTrack.stop).not.toHaveBeenCalled();
   });
 
   it('does not start or touch the microphone while the monitor is disabled', async () => {
