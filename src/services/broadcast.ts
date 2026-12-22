@@ -107,10 +107,12 @@ export class BroadcastService {
   private static audienceWindow: Window | null = null;
   private static stageWindow: Window | null = null;
   private static ledWindow: Window | null = null;
+  private static multiviewWindow: Window | null = null;
   private static electronWindowStates = {
     audience: false,
     stage: false,
-    led: false
+    led: false,
+    multiview: false
   };
   private static ipcStatusInitialized = false;
 
@@ -126,6 +128,7 @@ export class BroadcastService {
           this.electronWindowStates.audience = !!status.audience;
           this.electronWindowStates.stage = !!status.stage;
           this.electronWindowStates.led = !!status.led;
+          this.electronWindowStates.multiview = !!status.multiview;
         }
       }).catch(() => {});
     };
@@ -325,7 +328,7 @@ export class BroadcastService {
     return this.mirrorProgram();
   }
 
-  private static getMappedDisplayId(outputType: 'audience' | 'stage' | 'led'): string | undefined {
+  private static getMappedDisplayId(outputType: 'audience' | 'stage' | 'led' | 'multiview'): string | undefined {
     try {
       const raw = localStorage.getItem('live_psalms_app_settings_v1');
       if (!raw) return undefined;
@@ -336,7 +339,7 @@ export class BroadcastService {
     }
   }
 
-  private static getBrowserTargetBounds(outputType: 'audience' | 'stage' | 'led', overrideDisplayId?: string): { x: number; y: number; width: number; height: number } | null {
+  private static getBrowserTargetBounds(outputType: 'audience' | 'stage' | 'led' | 'multiview', overrideDisplayId?: string): { x: number; y: number; width: number; height: number } | null {
     const displayId = overrideDisplayId || this.getMappedDisplayId(outputType);
     try {
       const raw = localStorage.getItem('live_psalms_detected_displays_v1');
@@ -349,7 +352,7 @@ export class BroadcastService {
           }
           if (!match) {
             const externals = list.filter((d: any) => !d.isPrimary && !d.primary);
-            const idx = outputType === 'audience' ? 0 : outputType === 'stage' ? 1 : 2;
+            const idx = outputType === 'audience' ? 0 : outputType === 'stage' ? 1 : outputType === 'led' ? 2 : 3;
             match = externals[idx] || externals[0] || list[0];
           }
           if (match?.bounds) {
@@ -366,7 +369,7 @@ export class BroadcastService {
     return null;
   }
 
-  private static getBrowserDisplayFeatures(outputType: 'audience' | 'stage' | 'led'): string {
+  private static getBrowserDisplayFeatures(outputType: 'audience' | 'stage' | 'led' | 'multiview'): string {
     const b = this.getBrowserTargetBounds(outputType);
     if (b) {
       return `popup=yes,width=${b.width},height=${b.height},left=${b.x},top=${b.y},menubar=no,toolbar=no,location=no,status=no,scrollbars=no,resizable=yes`;
@@ -374,7 +377,7 @@ export class BroadcastService {
     return 'popup=yes,width=1920,height=1080,left=0,top=0,menubar=no,toolbar=no,location=no,status=no,scrollbars=no,resizable=yes';
   }
 
-  private static positionBrowserWindow(win: Window | null, outputType: 'audience' | 'stage' | 'led', overrideDisplayId?: string) {
+  private static positionBrowserWindow(win: Window | null, outputType: 'audience' | 'stage' | 'led' | 'multiview', overrideDisplayId?: string) {
     if (!win || win.closed) return;
     const b = this.getBrowserTargetBounds(outputType, overrideDisplayId);
     if (!b) return;
@@ -389,13 +392,13 @@ export class BroadcastService {
     setTimeout(applyPos, 150);
   }
 
-  public static moveOutputToDisplay(outputType: 'audience' | 'stage' | 'led', displayId: string) {
+  public static moveOutputToDisplay(outputType: 'audience' | 'stage' | 'led' | 'multiview', displayId: string) {
     const ipc = getElectronIpc();
     if (ipc) {
       ipc.send('move-output-window', { outputType, displayId });
       return;
     }
-    const win = outputType === 'audience' ? this.audienceWindow : outputType === 'stage' ? this.stageWindow : this.ledWindow;
+    const win = outputType === 'audience' ? this.audienceWindow : outputType === 'stage' ? this.stageWindow : outputType === 'led' ? this.ledWindow : this.multiviewWindow;
     this.positionBrowserWindow(win, outputType, displayId);
   }
 
@@ -570,6 +573,49 @@ export class BroadcastService {
       return false;
     }
     this.openLedWindow();
+    return true;
+  }
+
+  // Standalone multiview output: its own Electron renderer/window/display.
+  public static openMultiviewWindow() {
+    const displayId = this.getMappedDisplayId('multiview');
+    const ipc = getElectronIpc();
+    if (ipc) {
+      this.initIpcStatusPolling();
+      ipc.send('open-multiview-window', { displayId });
+      this.electronWindowStates.multiview = true;
+      return;
+    }
+    if (this.multiviewWindow && !this.multiviewWindow.closed) {
+      this.multiviewWindow.focus();
+      return;
+    }
+    const url = `${window.location.origin}${window.location.pathname}?output=multiview`;
+    this.multiviewWindow = window.open(
+      url,
+      'LivePsalmsMultiviewOutput',
+      this.getBrowserDisplayFeatures('multiview')
+    );
+    this.positionBrowserWindow(this.multiviewWindow, 'multiview');
+  }
+
+  public static closeMultiviewWindow() {
+    const ipc = getElectronIpc();
+    if (ipc) {
+      ipc.send('close-multiview-window');
+      this.electronWindowStates.multiview = false;
+      return;
+    }
+    if (this.multiviewWindow && !this.multiviewWindow.closed) this.multiviewWindow.close();
+    this.multiviewWindow = null;
+  }
+
+  public static toggleMultiviewWindow(): boolean {
+    if (this.isMultiviewOpen()) {
+      this.closeMultiviewWindow();
+      return false;
+    }
+    this.openMultiviewWindow();
     return true;
   }
 
@@ -962,5 +1008,14 @@ export class BroadcastService {
       return this.electronWindowStates.led;
     }
     return !!(this.ledWindow && !this.ledWindow.closed);
+  }
+
+  public static isMultiviewOpen(): boolean {
+    const ipc = getElectronIpc();
+    if (ipc) {
+      this.initIpcStatusPolling();
+      return this.electronWindowStates.multiview;
+    }
+    return !!(this.multiviewWindow && !this.multiviewWindow.closed);
   }
 }

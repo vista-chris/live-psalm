@@ -166,6 +166,7 @@ let mainWindow = null;
 let audienceWindow = null;
 let stageWindow = null;
 let ledWindow = null;
+let multiviewWindow = null;
 /** Mirrors the "displays mirror the program feed" setting for link generation. */
 let mirrorProgramEnabled = false;
 /** Set once the operator confirms closing during a live stream/recording. */
@@ -650,7 +651,7 @@ function startLocalNetworkServer() {
           if (payload.type !== 'REQUEST_INITIAL_STATE') {
             broadcastToSseClients(payload);
           }
-          const allWindows = [mainWindow, audienceWindow, stageWindow, ledWindow];
+          const allWindows = [mainWindow, audienceWindow, stageWindow, ledWindow, multiviewWindow];
           for (const win of allWindows) {
             if (win && !win.isDestroyed()) {
               win.webContents.send('broadcast-payload', payload);
@@ -973,6 +974,7 @@ function createMainWindow() {
     if (audienceWindow && !audienceWindow.isDestroyed()) audienceWindow.close();
     if (stageWindow && !stageWindow.isDestroyed()) stageWindow.close();
     if (ledWindow && !ledWindow.isDestroyed()) ledWindow.close();
+    if (multiviewWindow && !multiviewWindow.isDestroyed()) multiviewWindow.close();
   });
 }
 
@@ -1201,7 +1203,8 @@ registerHandle('obs-sync', async (_event, data = {}) => {
 registerHandle('get-window-status', () => ({
   audience: !!(audienceWindow && !audienceWindow.isDestroyed()),
   stage: !!(stageWindow && !stageWindow.isDestroyed()),
-  led: !!(ledWindow && !ledWindow.isDestroyed())
+  led: !!(ledWindow && !ledWindow.isDestroyed()),
+  multiview: !!(multiviewWindow && !multiviewWindow.isDestroyed())
 }));
 
 /**
@@ -1236,7 +1239,7 @@ registerOn('streaming-state', () => {});
 // Relay broadcast payloads across all open Electron windows + SSE network clients
 registerOn('broadcast-payload', (event, payload) => {
   broadcastToSseClients(payload);
-  const allWindows = [mainWindow, audienceWindow, stageWindow, ledWindow];
+  const allWindows = [mainWindow, audienceWindow, stageWindow, ledWindow, multiviewWindow];
   for (const win of allWindows) {
     if (win && !win.isDestroyed() && win.webContents !== event.sender) {
       win.webContents.send('broadcast-payload', payload);
@@ -1297,9 +1300,26 @@ registerOn('open-led-window', (_event, opts) => {
   ledWindow.once('closed', () => { ledWindow = null; });
 });
 
+registerOn('open-multiview-window', (_event, opts) => {
+  multiviewWindow = createOutputDisplayWindow({
+    existingWin: multiviewWindow,
+    outputType: 'multiview',
+    title: 'Live Psalms — Multiview',
+    bgColor: '#070a11',
+    externalIndex: 3,
+    displayId: opts?.displayId
+  });
+  multiviewWindow.once('closed', () => { multiviewWindow = null; });
+});
+
+registerOn('close-multiview-window', () => {
+  if (multiviewWindow && !multiviewWindow.isDestroyed()) multiviewWindow.close();
+  multiviewWindow = null;
+});
+
 registerOn('move-output-window', (_event, { outputType, displayId }) => {
-  const winMap = { audience: audienceWindow, stage: stageWindow, led: ledWindow };
-  const extIdxMap = { audience: 0, stage: 1, led: 2 };
+  const winMap = { audience: audienceWindow, stage: stageWindow, led: ledWindow, multiview: multiviewWindow };
+  const extIdxMap = { audience: 0, stage: 1, led: 2, multiview: 3 };
   const win = winMap[outputType];
   if (win && !win.isDestroyed()) {
     const targetDisplay = resolveTargetDisplay(extIdxMap[outputType] ?? 0, displayId);

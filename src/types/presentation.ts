@@ -371,6 +371,7 @@ export interface AppSettings {
     audience?: string;
     stage?: string;
     led?: string;
+    multiview?: string;
   };
   /**
    * Screens that show the live ticker crawl. Missing means the historical

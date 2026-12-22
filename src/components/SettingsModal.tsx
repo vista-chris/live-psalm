@@ -59,7 +59,8 @@ type SettingsTab = 'profile' | 'projection' | 'io' | 'api' | 'obs' | 'shortcuts'
 const OUTPUT_ROWS = [
   { key: 'audience' as const, label: 'Audience output' },
   { key: 'stage' as const, label: 'Stage monitor' },
-  { key: 'led' as const, label: 'LED wall' }
+  { key: 'led' as const, label: 'LED wall' },
+  { key: 'multiview' as const, label: 'Multiview' }
 ];
 
 const SHORTCUTS = [
@@ -805,7 +806,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           ? () => BroadcastService.openAudienceWindow()
                           : row.key === 'stage'
                             ? () => BroadcastService.openStageWindow()
-                            : () => BroadcastService.openLedWindow();
+                            : row.key === 'led'
+                              ? () => BroadcastService.openLedWindow()
+                              : () => BroadcastService.openMultiviewWindow();
                       return (
                         <div
                           key={row.key}

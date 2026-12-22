@@ -19,6 +19,15 @@ are `v<version>` and must match that version.
 - Native-c streaming no longer calls `captureStream.requestFrame()` on a
   separate timer; the capture track is now driven by actual canvas paints,
   removing irregular duplicate/dropped frames in MediaRecorder's WebM feed.
+- **Standalone all-live multiview window/display:** the Multiview button now
+  opens a dedicated frameless Electron output window (also selectable under
+  Settings → Output mapping → Multiview) instead of a modal overlay. Every
+  scene tile keeps its camera/media/capture/NDI/browser sources active without
+  clicking the tile to make it Preview; click still selects Preview. The
+  multiview runs in its own renderer at up to 15 fps per 480×270 tile, so
+  enabling all feeds does not add that paint load to the operator window.
+  Preview content and countdown are broadcast to the window; Escape or the
+  Multiview button closes it.
 
 ### Native engine foundation (not yet the default projection path)
 

@@ -21,6 +21,8 @@ const SEND_CHANNELS = new Set([
   'close-stage-window',
   'open-led-window',
   'close-led-window',
+  'open-multiview-window',
+  'close-multiview-window',
   'move-output-window',
   'write-obs-files',
   'stream-data',

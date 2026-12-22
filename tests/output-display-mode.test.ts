@@ -19,5 +19,7 @@ describe('Audience / LED program mirror routing', () => {
     }
     expect(programMirrorEnabledForOutput('stage', true)).toBe(false);
     expect(programMirrorFeedQuery('stage', true)).toBeNull();
+    expect(programMirrorEnabledForOutput('multiview', true)).toBe(false);
+    expect(programMirrorFeedQuery('multiview', true)).toBeNull();
   });
 });

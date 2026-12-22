@@ -47,7 +47,6 @@ import { audioMonitor } from '../services/audioMonitor';
 import { useBroadcastResolution } from '../services/broadcastOutput';
 import { SceneCanvas } from '../scene/SceneCanvas';
 import { ScenePanel } from '../scene/ScenePanel';
-import { SceneMultiview } from '../scene/SceneMultiview';
 import { getActiveScene, getPreviewScene, sceneLibrary, useSceneLibrary } from '../scene/store';
 import { setSceneCanvas } from '../services/sceneCanvas';
 import { PresentationLiveView } from '../presentation/PresentationSlideView';
@@ -667,7 +666,6 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
   const previewScene = getPreviewScene(sceneState) || sceneState.scenes[0] || null;
   const liveScene = getActiveScene(sceneState) || sceneState.scenes[0] || null;
   const [previewKind, setPreviewKind] = useState<'slide' | 'scene'>('slide');
-  const [isMultiviewOpen, setIsMultiviewOpen] = useState(false);
   const selectSlidePreview = React.useCallback(
     (slide: Slide) => {
       setPreviewKind('slide');
@@ -1113,8 +1111,8 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
               <Button
                 size="xs"
                 variant="ghost"
-                onClick={() => setIsMultiviewOpen(true)}
-                title="Open the scene multiview"
+                onClick={() => BroadcastService.toggleMultiviewWindow()}
+                title="Open or close the multiview on its own display/window"
               >
                 <LayoutGrid className="size-3" aria-hidden />
                 Multiview
@@ -2093,15 +2091,6 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
         )}
       </div>
 
-      <SceneMultiview
-        isOpen={isMultiviewOpen}
-        onClose={() => setIsMultiviewOpen(false)}
-        liveSlide={liveSlide}
-        previewSlide={previewSlide}
-        theme={liveTheme}
-        mediaList={mediaList}
-        countdownText={countdownText}
-      />
     </main>
   );
 };

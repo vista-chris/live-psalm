@@ -75,6 +75,7 @@ import {
 import { formatCountdownText } from './utils/countdownText';
 import { StageDisplayWindow } from './components/StageDisplayWindow';
 import { LedWallOutputWindow } from './components/LedWallOutputWindow';
+import { MultiviewOutputWindow } from './components/MultiviewOutputWindow';
 import { ObsOutputWindow } from './components/ObsOutputWindow';
 import { PresentationEditor } from './presentation/PresentationEditor';
 import { presentationLibrary } from './presentation/store';
@@ -103,6 +104,9 @@ export const App: React.FC = () => {
   }
   if (outputMode === 'obs') {
     return <ObsOutputWindow />;
+  }
+  if (outputMode === 'multiview') {
+    return <MultiviewOutputWindow />;
   }
 
   // --- CONTROL SCREEN OPERATOR STATE ---
@@ -1012,6 +1016,14 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [liveSlide]);
 
+  // Standalone multiview windows need the Preview content separately from PGM.
+  useEffect(() => {
+    BroadcastService.postMessage({
+      type: 'PREVIEW_SLIDE_CHANGE',
+      previewSlide
+    });
+  }, [previewSlide]);
+
   // Broadcast global video BG changes to all output windows
   useEffect(() => {
     try {
@@ -1138,6 +1150,7 @@ export const App: React.FC = () => {
           itemVideoBgType
         });
         BroadcastService.postMessage({ type: 'LIVE_SLIDE_CHANGE', liveSlide });
+        BroadcastService.postMessage({ type: 'PREVIEW_SLIDE_CHANGE', previewSlide });
         BroadcastService.postMessage({ type: 'LOWER_THIRD_TRIGGER', lowerThirdText: activeLowerThirdText });
         BroadcastService.postMessage({ type: 'APP_SETTINGS_UPDATE', appSettings: StorageService.getSettings() });
         BroadcastService.postMessage({
@@ -1185,6 +1198,7 @@ export const App: React.FC = () => {
     itemVideoBgUrl,
     itemVideoBgType,
     liveSlide,
+    previewSlide,
     activeLowerThirdText,
     countdownSeconds,
     isCountdownRunning,
