@@ -9,7 +9,7 @@
  * fills defaults for anything missing.
  */
 
-export const SCENE_VERSION = 1 as const;
+export const SCENE_VERSION = 2 as const;
 export const SCENE_WIDTH = 1920;
 export const SCENE_HEIGHT = 1080;
 
@@ -77,6 +77,8 @@ interface BaseElement {
   crop?: SceneCrop;
   /** Soft blur in canvas pixels (image/shape controls expose this). */
   blur?: number;
+  /** Flip source vertically in place (video/camera/capture/browser/NDI). */
+  flipVertical?: boolean;
   /** Optional element animation (takes precedence over its group animation). */
   animation?: ElementAnimation;
   /** Members share a group transform and may inherit the group animation. */
@@ -353,7 +355,7 @@ export function createVideoDeviceElement(patch: Partial<VideoDeviceElement> = {}
   return {
     type: 'videoDevice',
     deviceId: '',
-    fit: 'cover',
+    fit: 'contain',
     radius: 0,
     mirror: true,
     id: createId('el'),
@@ -478,6 +480,7 @@ export function createScene(name: string, patch: Partial<SceneDocument> = {}): S
 /** Fills fields that an older or hand-edited document may be missing. */
 export function normaliseScene(input: Partial<SceneDocument>): SceneDocument {
   const base = createScene(input.name || 'Untitled scene');
+  const sourceVersion = Number(input.version) || 1;
   return {
     ...base,
     ...input,
@@ -508,6 +511,12 @@ export function normaliseScene(input: Partial<SceneDocument>): SceneDocument {
       if (normalised.type === 'media') {
         normalised.audioEnabled = normalised.audioEnabled === true;
         normalised.volume = normaliseMediaVolume(normalised.volume);
+      }
+      // Scene v1 shipped video-capture elements with the default cover crop
+      // and no fit control; migrate those to contain so the whole capture-card
+      // frame is visible. Later explicit fit choices are preserved.
+      if (normalised.type === 'videoDevice' && sourceVersion < 2 && normalised.fit === 'cover') {
+        normalised.fit = 'contain';
       }
       return normalised;
     })

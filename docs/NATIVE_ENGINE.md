@@ -186,6 +186,8 @@ Control protocol encoding:
 - `layer-clip INDEX RADIUS` clips a source layer to a rounded rectangle.
 - `layer-blur INDEX SIGMA` applies Gaussian blur to an image layer (cached by
   path + sigma).
+- `layer-flip-vertical INDEX 1` flips a source layer vertically in place
+  (camera/capture/browser/NDI); combines with horizontal camera mirror.
 - `layer-ndi x y w h fit rawUrlB64` reads LPR1 RGBA frames from the local NDI
   receiver raw endpoint.
 - `background-gradient FROM_RGBA TO_RGBA ANGLE` sets a linear gradient.

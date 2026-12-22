@@ -13,7 +13,7 @@ import { Input } from '../components/ui/input';
 import { sceneThumbnail } from './render';
 import { defaultScenes } from './presets';
 import { getActiveScene, sceneLibrary, useSceneLibrary } from './store';
-import { SceneDocument } from './types';
+import { SCENE_VERSION, SceneDocument } from './types';
 import { SceneEditor } from './SceneEditor';
 import { SavedVideoInput, selectVideoInputAsScene, useVideoInputs } from './videoInputs';
 import type { MediaAsset, Slide, Theme } from '../types/presentation';
@@ -170,7 +170,7 @@ export const ScenePanel: React.FC<ScenePanelProps> = ({
               <DropdownMenuItem
                 onSelect={() =>
                   sceneLibrary.addScene({
-                    version: 1,
+                    version: SCENE_VERSION,
                     id: `scene-${Math.random().toString(36).slice(2, 10)}`,
                     name: 'Blank scene',
                     canvas: { width: 1920, height: 1080, background: { type: 'solid', color: '#0e0e10' } },

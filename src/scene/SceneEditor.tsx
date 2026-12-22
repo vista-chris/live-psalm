@@ -1706,27 +1706,63 @@ const SourceProperties: React.FC<{
 
   if (element.type === 'videoDevice' || element.type === 'audioInput') {
     return (
-      <Field
-        label="Device"
-        hint={element.type === 'audioInput' ? 'Audio sources are mixed into the stream.' : undefined}
-      >
-        <Select
-          value={element.deviceId || 'default'}
-          onValueChange={value => onChange({ deviceId: value === 'default' ? '' : value } as Partial<SourceElement>)}
+      <>
+        <Field
+          label="Device"
+          hint={element.type === 'audioInput' ? 'Audio sources are mixed into the stream.' : undefined}
         >
-          <SelectTrigger className="h-7 text-2xs" aria-label="Capture device">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="default">System default</SelectItem>
-            {devices.map(device => (
-              <SelectItem key={device.deviceId} value={device.deviceId}>
-                {device.label || 'Device'}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </Field>
+          <Select
+            value={element.deviceId || 'default'}
+            onValueChange={value => onChange({ deviceId: value === 'default' ? '' : value } as Partial<SourceElement>)}
+          >
+            <SelectTrigger className="h-7 text-2xs" aria-label="Capture device">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="default">System default</SelectItem>
+              {devices.map(device => (
+                <SelectItem key={device.deviceId} value={device.deviceId}>
+                  {device.label || 'Device'}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+        {element.type === 'videoDevice' && (
+          <>
+            <Field label="Fit">
+              <Select
+                value={element.fit}
+                onValueChange={value => onChange({ fit: value as 'cover' | 'contain' } as Partial<SourceElement>)}
+              >
+                <SelectTrigger className="h-7 text-2xs" aria-label="Video capture fit">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="contain">Contain (whole frame)</SelectItem>
+                  <SelectItem value="cover">Cover (fill, crop edges)</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+            <div className="flex items-center justify-between">
+              <Label className="text-2xs">Mirror</Label>
+              <Switch
+                checked={element.mirror}
+                onCheckedChange={mirror => onChange({ mirror } as Partial<SourceElement>)}
+                aria-label="Mirror video capture"
+              />
+            </div>
+            <div className="flex items-center justify-between">
+              <Label className="text-2xs">Flip vertically</Label>
+              <Switch
+                checked={element.flipVertical === true}
+                onCheckedChange={flipVertical => onChange({ flipVertical } as Partial<SourceElement>)}
+                aria-label="Flip video capture vertically"
+              />
+            </div>
+          </>
+        )}
+      </>
     );
   }
 
@@ -1860,6 +1896,14 @@ const SourceProperties: React.FC<{
             className="tabular h-7 text-2xs"
           />
         </Field>
+        <div className="flex items-center justify-between">
+          <Label className="text-2xs">Flip vertically</Label>
+          <Switch
+            checked={element.flipVertical === true}
+            onCheckedChange={flipVertical => onChange({ flipVertical } as Partial<SourceElement>)}
+            aria-label={/^ndi:\/\//i.test(element.url) ? 'Flip NDI vertically' : 'Flip browser vertically'}
+          />
+        </div>
       </>
     );
   }
@@ -2322,6 +2366,14 @@ const CameraProperties: React.FC<{ element: CameraElement; onChange: (patch: Par
     <div className="flex items-center justify-between">
       <Label className="text-2xs">Mirror</Label>
       <Switch checked={element.mirror} onCheckedChange={mirror => onChange({ mirror })} aria-label="Mirror camera" />
+    </div>
+    <div className="flex items-center justify-between">
+      <Label className="text-2xs">Flip vertically</Label>
+      <Switch
+        checked={element.flipVertical === true}
+        onCheckedChange={flipVertical => onChange({ flipVertical })}
+        aria-label="Flip camera vertically"
+      />
     </div>
   </>
 );

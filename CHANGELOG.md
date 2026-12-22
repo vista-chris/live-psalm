@@ -33,6 +33,18 @@ are `v<version>` and must match that version.
   (`setActiveScene`); single-click still selects Preview.
 - Rebuilt installer/portable packages with the headerless multiview grid and
   double-click-to-live behavior.
+- **Video capture device quality and framing:** capture-card/camera streams now
+  request a high-resolution mode matching the element aspect (up to 1920px,
+  ideal 30 fps) with Chromium `resizeMode: none`, so the canvas receives the
+  full native frame instead of a low-res cropped upscale. Video capture now
+  exposes Fit (new default **Contain** for the whole frame), Mirror and Flip
+  vertically; scene v1's hidden default cover crop migrates to contain once.
+  Existing explicit v2 fit choices are preserved.
+- Added **Flip vertically** switches to video capture, camera, browser and NDI
+  source properties. Flips apply in Chromium scene rendering and in the native
+  renderer (`layer-flip-vertical`, renderer 0.30.0 with `vertical-flip`) for
+  camera/capture/browser/NDI layers. Browser/NDI flip respects rounded clip and
+  element animation.
 - Rebuilt Windows installer/portable packages with the standalone all-live
   multiview window included; status/self-test verified on the packaged native
   renderer.

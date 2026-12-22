@@ -295,6 +295,29 @@ describe('native renderer protocol', () => {
     }).supported).toBe(true);
   });
 
+  it('serializes vertical flip for camera, browser and NDI source layers', () => {
+    const camera = createCameraElement({ flipVertical: true, frame: { x: 0, y: 0, width: 1920, height: 1080 } });
+    const cameraResult = buildNativeSceneProtocol(createScene('Flipped camera', { elements: [camera] }));
+    expect(cameraResult.supported).toBe(true);
+    expect(cameraResult.lines).toContain('layer-flip-vertical 0 1');
+
+    const ndi = createNdiElement('Studio Camera', { flipVertical: true });
+    const ndiResult = buildNativeSceneProtocol(createScene('Flipped NDI', { elements: [ndi] }), {
+      resolvedNdiById: { [ndi.id]: 'http://127.0.0.1:4567/raw' }
+    });
+    expect(ndiResult.lines).toContain('layer-flip-vertical 0 1');
+
+    const browser = createBrowserElement({ url: 'https://example.com', flipVertical: true });
+    const browserResult = buildNativeSceneProtocol(createScene('Flipped browser', { elements: [browser] }), {
+      resolvedBrowserById: { [browser.id]: 'http://127.0.0.1:5678/browser/abc/raw' }
+    });
+    expect(browserResult.lines).toContain('layer-flip-vertical 0 1');
+
+    const normal = createCameraElement({ frame: { x: 0, y: 0, width: 1920, height: 1080 } });
+    expect(buildNativeSceneProtocol(createScene('Normal camera', { elements: [normal] })).lines)
+      .not.toContain('layer-flip-vertical 0 1');
+  });
+
   it('serializes native scene transition types and duration', () => {
     const base = createScene('Transitions', {
       elements: [],

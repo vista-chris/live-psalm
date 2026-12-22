@@ -306,6 +306,7 @@ function drawVideoSource(
     fit?: 'cover' | 'contain';
     radius?: number;
     mirror?: boolean;
+    flipVertical?: boolean;
     crop?: { left?: number; top?: number; right?: number; bottom?: number };
     blur?: number;
   },
@@ -330,9 +331,12 @@ function drawVideoSource(
   const height = source.sh * scale;
   const blur = Math.min(30, Math.max(0, element.blur ?? 0));
   if (blur > 0) ctx.filter = `blur(${blur}px)`;
-  if (element.mirror) {
-    ctx.translate(frame.x + frame.width, frame.y);
-    ctx.scale(-1, 1);
+  if (element.mirror || element.flipVertical) {
+    ctx.translate(
+      frame.x + (element.mirror ? frame.width : 0),
+      frame.y + (element.flipVertical ? frame.height : 0)
+    );
+    ctx.scale(element.mirror ? -1 : 1, element.flipVertical ? -1 : 1);
     ctx.drawImage(video, source.sx, source.sy, source.sw, source.sh, (frame.width - width) / 2, (frame.height - height) / 2, width, height);
   } else {
     ctx.drawImage(
@@ -393,6 +397,10 @@ function drawBrowserElement(ctx: CanvasRenderingContext2D, element: BrowserEleme
   ctx.fillRect(frame.x, frame.y, frame.width, frame.height);
   const blur = Math.min(40, Math.max(0, element.blur ?? 0));
   if (blur > 0) ctx.filter = `blur(${blur}px)`;
+  if (element.flipVertical) {
+    ctx.translate(0, frame.y * 2 + frame.height);
+    ctx.scale(1, -1);
+  }
   ctx.drawImage(
     image,
     source.sx,

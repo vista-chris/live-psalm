@@ -1536,14 +1536,17 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
           D2D1::Matrix3x2F::Translation(-centerX, -centerY);
       context->SetTransform(transform);
     }
-    if (layer.kind == LayerKind::Camera && layer.mirror) {
+    if ((layer.kind == LayerKind::Camera || layer.kind == LayerKind::Ndi ||
+         layer.kind == LayerKind::Capture || layer.kind == LayerKind::Media) &&
+        (layer.mirror || layer.flipVertical)) {
       D2D1::Matrix3x2F current = D2D1::Matrix3x2F::Identity();
       context->GetTransform(&current);
       const float mirrorCenterX = (rect.left + rect.right) * 0.5f;
       const float mirrorCenterY = (rect.top + rect.bottom) * 0.5f;
       const D2D1::Matrix3x2F flip =
           D2D1::Matrix3x2F::Translation(mirrorCenterX, mirrorCenterY) *
-          D2D1::Matrix3x2F::Scale(-1.0f, 1.0f) *
+          D2D1::Matrix3x2F::Scale(layer.mirror ? -1.0f : 1.0f,
+                                   layer.flipVertical ? -1.0f : 1.0f) *
           D2D1::Matrix3x2F::Translation(-mirrorCenterX, -mirrorCenterY);
       context->SetTransform(current * flip);
     }
@@ -2207,7 +2210,7 @@ int runControl(const std::string &sizeArgument) {
   bool transitionActive = false;
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.29.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.30.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1,\"framePort\":%u}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight, framePort);
   std::fflush(stdout);
@@ -2303,6 +2306,12 @@ int runControl(const std::string &sizeArgument) {
       if (index >= 0 && static_cast<size_t>(index) < pendingScene.layers.size()) {
         pendingScene.layers[static_cast<size_t>(index)].blur =
             std::max(0.0f, std::min(80.0f, numeric(tokens[2], 0.0f)));
+      }
+    } else if (command == "layer-flip-vertical" && tokens.size() >= 3) {
+      const int index = static_cast<int>(numeric(tokens[1], -1.0f));
+      if (index >= 0 && static_cast<size_t>(index) < pendingScene.layers.size()) {
+        pendingScene.layers[static_cast<size_t>(index)].flipVertical =
+            numeric(tokens[2], 0.0f) != 0.0f;
       }
     } else if (command == "layer-text-style" && tokens.size() >= 3) {
       const int index = static_cast<int>(numeric(tokens[1], -1.0f));
@@ -2572,7 +2581,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.29.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.30.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -2600,6 +2609,7 @@ int printStatus() {
       "\"image-gaussian-blur\","
       "\"text-shadow-vertical\","
       "\"custom-font-files\","
+      "\"vertical-flip\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {

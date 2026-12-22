@@ -3,6 +3,26 @@ import { Slide, Theme } from '../types/presentation';
 import { drawScene } from './render';
 import { sceneAnimationSignature } from './animation';
 import { scenePaintTargetFps } from './scenePaintCadence';
+
+/**
+ * Capture cards and cameras default to a small 640×480 stream in Chromium,
+ * which then gets upscaled/cropped into a 1920×1080 scene. Ask the device for
+ * a high-resolution mode matching the element frame, and disable Chromium's
+ * implicit crop/resize so the original aspect ratio reaches the contain/cover
+ * renderer intact.
+ */
+function cameraTrackConstraints(deviceId: string, frameWidth: number, frameHeight: number): MediaTrackConstraints {
+  const aspect = frameWidth > 0 && frameHeight > 0 ? frameWidth / frameHeight : 16 / 9;
+  const width = 1920;
+  const height = Math.min(2160, Math.max(720, Math.round(width / aspect)));
+  return {
+    ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+    width: { ideal: width },
+    height: { ideal: height },
+    frameRate: { ideal: 30 },
+    resizeMode: 'none'
+  } as MediaTrackConstraints;
+}
 import { MediaElement, SceneDocument } from './types';
 import type { MediaAsset } from '../types/presentation';
 import { captureDesktop } from './sources';
@@ -303,7 +323,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
             if (!stream) {
               stream = await acquireStream(key, () =>
                 navigator.mediaDevices.getUserMedia({
-                  video: element.deviceId ? { deviceId: { exact: element.deviceId } } : true,
+                  video: cameraTrackConstraints(element.deviceId, element.frame.width, element.frame.height),
                   audio: false
                 })
               );
@@ -320,7 +340,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
             if (!stream) {
               stream = await acquireStream(key, () =>
                 navigator.mediaDevices.getUserMedia({
-                  video: element.deviceId ? { deviceId: { exact: element.deviceId } } : true,
+                  video: cameraTrackConstraints(element.deviceId, element.frame.width, element.frame.height),
                   audio: false
                 })
               );

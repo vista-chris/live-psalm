@@ -148,7 +148,7 @@ async function testControlProtocol() {
   try {
     const ready = await waitForEvent('ready');
     assert.strictEqual(ready.backend, 'Direct3D 11');
-    assert.strictEqual(ready.renderer, '0.29.0');
+    assert.strictEqual(ready.renderer, '0.30.0');
     const fontPath = path.join(process.env.WINDIR || 'C:\\Windows', 'Fonts', 'georgia.ttf');
     const hasFont = fs.existsSync(fontPath);
     const fontAlias = 'LP Test Georgia';
@@ -171,6 +171,7 @@ async function testControlProtocol() {
       'layer-crop 2 0.05 0.05 0.05 0.05',
       'layer-clip 2 12',
       'layer-blur 2 4',
+      'layer-flip-vertical 2 1',
       'scene-commit'
     ]);
     const scene = await waitForEvent('scene');

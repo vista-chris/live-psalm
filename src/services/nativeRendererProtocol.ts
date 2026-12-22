@@ -296,6 +296,10 @@ export function buildNativeSceneProtocol(
       if (element.type === 'text' && element.italic) {
         lines.push(`layer-text-style ${layerIndex} 1`);
       }
+      if ((element.type === 'camera' || element.type === 'browser' ||
+           element.type === 'display' || element.type === 'window') && element.flipVertical) {
+        lines.push(`layer-flip-vertical ${layerIndex} 1`);
+      }
       if (element.type !== 'text' && element.type !== 'shape' && 'radius' in element &&
           Number(element.radius) > 0) {
         lines.push(`layer-clip ${layerIndex} ${Number(element.radius)}`);

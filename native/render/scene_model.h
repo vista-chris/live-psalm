@@ -83,6 +83,7 @@ struct Layer {
   int fit = 0;  // 0 contain, 1 cover
   bool mediaLoop = true;
   bool mirror = false;
+  bool flipVertical = false;
   int deviceIndex = 0;
   // GPU texture registry key once native source decoders are attached.
   std::string textureKey;
