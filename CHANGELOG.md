@@ -136,6 +136,9 @@ are `v<version>` and must match that version.
   gradients now use the same origin/end points and shape linear gradients use
   max(width,height)/2 half-length. Renderer 0.25.0 with
   `gradient-geometry-parity`.
+- Aligned native text-shadow offset/alpha with Chromium (4 px, 55% black);
+  soft Gaussian canvas shadow blur remains approximated by the offset draw.
+  Renderer 0.26.0 with `text-shadow-parity`.
 - Native projection now refreshes when the live slide or theme changes, not
   only when the scene document changes; scene control updates are serialized
   to avoid concurrent scene-event races.
