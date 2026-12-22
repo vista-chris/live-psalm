@@ -8,6 +8,7 @@ import {
 } from './nativeRendererProtocol';
 
 let nativeProjectorOpen = false;
+const nativeProjectorOutputs = new Set<string>();
 const stateListeners = new Set<() => void>();
 
 function setNativeProjectorOpen(open: boolean) {
@@ -18,6 +19,10 @@ function setNativeProjectorOpen(open: boolean) {
 
 export function isNativeProjectorOpen(): boolean {
   return nativeProjectorOpen;
+}
+
+export function isNativeProjectorOpenFor(outputType: string): boolean {
+  return nativeProjectorOutputs.has(outputType);
 }
 
 export function subscribeNativeProjectorState(listener: () => void): () => void {
@@ -169,7 +174,10 @@ export async function syncNativeProjectorScene(): Promise<{ success: boolean; re
 }
 
 /** Opens one native D3D11 projector for the live program on the chosen display. */
-export async function openNativeProgramProjector(displayId?: string): Promise<{ projection: any }> {
+export async function openNativeProgramProjector(
+  displayId?: string,
+  outputType: 'manual' | 'audience' | 'led' = 'manual'
+): Promise<{ projection: any }> {
   const ipc = getElectronIpc();
   if (!ipc) throw new Error('Native projector needs the desktop app.');
   const synced = await syncNativeProjectorScene();
@@ -177,6 +185,7 @@ export async function openNativeProgramProjector(displayId?: string): Promise<{ 
   const added = await ipc.invoke('native-renderer-projector-add', { displayId: displayId || 'auto' });
   if (!added?.success) throw new Error(added?.error || 'Could not create the native projector window.');
   await ipc.invoke('native-renderer-present');
+  nativeProjectorOutputs.add(outputType);
   setNativeProjectorOpen(true);
   return { projection: added.projector };
 }
@@ -187,6 +196,7 @@ export async function closeNativeProgramProjectors(): Promise<void> {
     await ipc.invoke('native-renderer-projector-clear').catch(() => {});
     await ipc.invoke('native-renderer-stop').catch(() => {});
   }
+  nativeProjectorOutputs.clear();
   setNativeProjectorOpen(false);
 }
 

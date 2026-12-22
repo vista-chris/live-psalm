@@ -1,5 +1,11 @@
 import { Slide, Theme, EmergencyState, StageDisplayState, TransitionSettings, AudienceAlert, AppSettings } from '../types/presentation';
 import { getElectronIpc as getElectronIpcBridge } from './electronBridge';
+import {
+  closeNativeProgramProjectors,
+  isNativeProjectorOpen,
+  isNativeProjectorOpenFor,
+  openNativeProgramProjector
+} from './nativeProjectorClient';
 
 export type BroadcastMessageType = 
   | 'LIVE_SLIDE_CHANGE'
@@ -306,6 +312,9 @@ export class BroadcastService {
         /* IPC unavailable after a reload */
       }
     }
+    if (!enabled && isNativeProjectorOpen()) {
+      void closeNativeProgramProjectors();
+    }
     // Re-open any live window so it reloads in the new mode.
     if (this.isAudienceOpen()) this.openAudienceWindow();
     if (this.isLedOpen()) this.openLedWindow();
@@ -395,8 +404,28 @@ export class BroadcastService {
     const ipc = getElectronIpc();
     if (ipc) {
       this.initIpcStatusPolling();
-      ipc.send('open-audience-window', { displayId, mirrorProgram: this.mirrorProgram() });
       this.electronWindowStates.audience = true;
+      if (this.mirrorProgram()) {
+        if (isNativeProjectorOpenFor('audience')) {
+          ipc.send('close-audience-window');
+          return;
+        }
+        // OBS-style path: one native program texture, native projector window.
+        // Fall back to the standard Electron feed only if this scene is not
+        // supported by the native renderer yet.
+        void openNativeProgramProjector(displayId, 'audience')
+          .then(() => {
+            if (this.electronWindowStates.audience) ipc.send('close-audience-window');
+            else void closeNativeProgramProjectors();
+          })
+          .catch(() => {
+            if (this.electronWindowStates.audience) {
+              ipc.send('open-audience-window', { displayId, mirrorProgram: true });
+            }
+          });
+        return;
+      }
+      ipc.send('open-audience-window', { displayId, mirrorProgram: false });
       return;
     }
     if (this.audienceWindow && !this.audienceWindow.closed) {
@@ -417,6 +446,7 @@ export class BroadcastService {
     if (ipc) {
       ipc.send('close-audience-window');
       this.electronWindowStates.audience = false;
+      if (isNativeProjectorOpen()) void closeNativeProgramProjectors();
       return;
     }
     if (this.audienceWindow && !this.audienceWindow.closed) {
@@ -485,8 +515,25 @@ export class BroadcastService {
     const ipc = getElectronIpc();
     if (ipc) {
       this.initIpcStatusPolling();
-      ipc.send('open-led-window', { displayId, mirrorProgram: this.mirrorProgram() });
       this.electronWindowStates.led = true;
+      if (this.mirrorProgram()) {
+        if (isNativeProjectorOpenFor('led')) {
+          ipc.send('close-led-window');
+          return;
+        }
+        void openNativeProgramProjector(displayId, 'led')
+          .then(() => {
+            if (this.electronWindowStates.led) ipc.send('close-led-window');
+            else void closeNativeProgramProjectors();
+          })
+          .catch(() => {
+            if (this.electronWindowStates.led) {
+              ipc.send('open-led-window', { displayId, mirrorProgram: true });
+            }
+          });
+        return;
+      }
+      ipc.send('open-led-window', { displayId, mirrorProgram: false });
       return;
     }
     if (this.ledWindow && !this.ledWindow.closed) {
@@ -507,6 +554,7 @@ export class BroadcastService {
     if (ipc) {
       ipc.send('close-led-window');
       this.electronWindowStates.led = false;
+      if (isNativeProjectorOpen()) void closeNativeProgramProjectors();
       return;
     }
     if (this.ledWindow && !this.ledWindow.closed) {

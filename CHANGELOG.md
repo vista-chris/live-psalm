@@ -63,6 +63,9 @@ are `v<version>` and must match that version.
   Reader: local media files decode to Direct2D bitmaps, advance on the native
   scene clock and loop; the native protocol test now generates and decodes a
   test clip. Electron caches media-vault/blob video to files for MF.
+- When "Show livestream to audience" is enabled, Audience and LED opens now
+  attempt the native D3D11 shared-texture projector on their mapped display
+  and fall back to the existing Electron feed for unsupported live scenes.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are

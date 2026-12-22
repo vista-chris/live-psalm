@@ -118,11 +118,17 @@ Started:
 
 Planned:
 
-- Projector commands map the existing monitor choices to native windows.
+- Projector commands map existing monitor choices to native windows; per-output
+  native close/restore when both Audience and LED are active still needs
+  dedicated projector IDs.
 - **Settings → Displays → Native program projector (experimental)** opens the
   live scene on the mapped Audience display. While open, active-scene changes
   sync automatically; unsupported scenes close the native projector instead of
   showing stale content.
+- When **Show livestream to audience** is enabled, opening the Audience or LED
+  output now tries the native shared-texture projector first on its mapped
+  display. If the live scene is not in the native subset, it falls back to the
+  existing Electron Window/WebRTC/MJPEG feed automatically.
 - Electron `ProgramFeedView` becomes a fallback until every element type used
   by a scene is supported natively; then it switches to the native path.
 - Preview/editor rendering remains Chromium until native preview surfaces are
