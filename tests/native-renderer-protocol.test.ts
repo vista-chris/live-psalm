@@ -98,7 +98,7 @@ describe('native renderer protocol', () => {
     const imageBackground = createScene('Image background', {
       canvas: { width: 1920, height: 1080, background: { type: 'image', src: 'C:\\images\\bg.jpg' } }
     });
-    expect(buildNativeSceneProtocol(imageBackground).supported).toBe(false);
+    expect(buildNativeSceneProtocol(imageBackground).supported).toBe(true);
   });
 
   it('serializes linear and radial shape gradients', () => {
@@ -365,6 +365,27 @@ describe('native renderer protocol', () => {
     expect(result.supported).toBe(true);
     const textLine = result.lines.find(line => line.startsWith('layer-text '))!;
     expect(textLine.endsWith('0.6 17 34 51 255 20')).toBe(true);
+  });
+
+  it('serializes a native image scene background or falls back until resolved', () => {
+    const base = {
+      elements: [],
+      transition: { type: 'cut' as const, durationMs: 0 }
+    };
+    const local = buildNativeSceneProtocol(createScene('Local image background', {
+      ...base,
+      canvas: { width: 1920, height: 1080, background: { type: 'image', src: 'C:\\media\\bg.png' } }
+    }));
+    expect(local.supported).toBe(true);
+    expect(local.lines[1]).toBe(`background-image ${Buffer.from('C:\\media\\bg.png').toString('base64')}`);
+    const remote = createScene('Remote image background', {
+      ...base,
+      canvas: { width: 1920, height: 1080, background: { type: 'image', src: 'blob:remote-bg' } }
+    });
+    expect(buildNativeSceneProtocol(remote).supported).toBe(false);
+    const resolved = buildNativeSceneProtocol(remote, { resolvedBackgroundImage: 'C:\\cache\\bg.png' });
+    expect(resolved.supported).toBe(true);
+    expect(decodeNativeBase64(resolved.lines[1].split(' ')[1])).toBe('C:\\cache\\bg.png');
   });
 
   it('serializes italic text and falls back for letter spacing', () => {

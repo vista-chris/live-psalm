@@ -121,6 +121,8 @@ are `v<version>` and must match that version.
 - Presentation snapshot slides with `showBackground: false` now stay on the
   native raw-texture path (the snapshot already includes its own background,
   matching Chromium behavior).
+- Added native image scene backgrounds (`background-image`), with cover fill
+  and Electron asset caching; renderer 0.21.0 with `image-scene-backgrounds`.
 - Native projection now refreshes when the live slide or theme changes, not
   only when the scene document changes; scene control updates are serialized
   to avoid concurrent scene-event races.

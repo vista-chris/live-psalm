@@ -76,7 +76,8 @@ async function resolveNativeImagePaths(): Promise<Record<string, string> | null>
   const images = scene.elements.filter(
     element => element.type === 'image' && element.visible
   );
-  if (images.length === 0) return {};
+  const background = scene.canvas.background;
+  if (images.length === 0 && !(background.type === 'image' && background.src)) return {};
   let assets: Record<string, string> = {};
   try {
     assets = await loadAssetUrls();
@@ -108,6 +109,28 @@ async function resolveNativeImagePaths(): Promise<Record<string, string> | null>
       if (cached?.success && cached.path) resolved[image.id] = cached.path;
     } catch {
       /* leave unresolved so the scene can stay on Chromium fallback */
+    }
+  }
+  if (background.type === 'image' && background.src &&
+      !/^[A-Za-z]:[\\/]/.test(background.src) && !background.src.startsWith('\\\\') &&
+      !background.src.startsWith('file://')) {
+    try {
+      const response = await fetch(background.src);
+      if (response.ok) {
+        let mime = response.headers.get('content-type') || '';
+        if (!mime) mime = (await response.clone().blob()).type;
+        const extension = extensionForMime(mime);
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (extension && bytes.length > 0 && bytes.length <= 40 * 1024 * 1024) {
+          const cached = await ipc.invoke('native-renderer-cache-image', {
+            base64: nativeBase64Bytes(bytes),
+            extension
+          });
+          if (cached?.success && cached.path) resolved['__scene-background__'] = cached.path;
+        }
+      }
+    } catch {
+      /* background stays on Chromium fallback if it cannot be cached */
     }
   }
   return resolved;
@@ -275,7 +298,8 @@ async function protocolForActiveScene(): Promise<NativeSceneProtocol> {
     resolvedNdiById,
     resolvedBrowserById,
     resolvedPresentationById,
-    resolvedTextById
+    resolvedTextById,
+    resolvedBackgroundImage: resolvedImageById?.['__scene-background__']
   });
 }
 

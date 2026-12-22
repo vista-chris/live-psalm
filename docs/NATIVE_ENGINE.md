@@ -177,6 +177,9 @@ Started:
 - Native-supported subset so far: solid/linear-gradient backgrounds, rounded
   rectangles with solid/linear/radial fills, padded plain text with line
   height/vertical alignment, and images (contain/cover).
+- Scene canvas backgrounds support image sources (cover-filled over the color
+  fallback), including media-vault/blob/data/http images cached by Electron as
+  local WIC-readable files.
 - Shape layers include rectangles and ellipses (solid, linear and radial
   gradients); ellipse fills are native Direct2D FillEllipse primitives.
 - Normalized crop (`left/top/right/bottom`) is applied natively to bitmap,

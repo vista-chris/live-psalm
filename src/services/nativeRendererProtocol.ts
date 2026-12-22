@@ -104,6 +104,7 @@ export function buildNativeSceneProtocol(
     resolvedBrowserById?: Record<string, string>;
     resolvedPresentationById?: Record<string, string>;
     resolvedTextById?: Record<string, string>;
+    resolvedBackgroundImage?: string;
   }
 ): NativeSceneProtocol {
   const background = scene.canvas.background;
@@ -119,8 +120,22 @@ export function buildNativeSceneProtocol(
     const color = nativeColor(background.color);
     if (!color) return { supported: false, lines: [], reason: 'Unsupported scene background colour.' };
   lines.push(`background ${color.join(' ')}`);
+  } else if (background.type === 'image') {
+    let source = options?.resolvedBackgroundImage || background.src || '';
+    if (!source) return { supported: false, lines: [], reason: 'Image scene background source is missing.' };
+    if (source.startsWith('file://')) {
+      try {
+        source = decodeURIComponent(new URL(source).pathname).replace(/^\/([A-Za-z]:)/, '$1');
+      } catch {
+        return { supported: false, lines: [], reason: 'Invalid scene background image URL.' };
+      }
+    }
+    if (!/^[A-Za-z]:[\\/]/.test(source) && !source.startsWith('\\\\')) {
+      return { supported: false, lines: [], reason: 'Image scene backgrounds need native asset resolution.' };
+    }
+    lines.push(`background-image ${nativeBase64(source)}`);
   } else {
-    return { supported: false, lines: [], reason: 'Image scene backgrounds are not native yet.' };
+    return { supported: false, lines: [], reason: 'Unsupported scene background type.' };
   }
   const elements = [...scene.elements].sort((a, b) => a.zIndex - b.zIndex);
   const hasPresentation = elements.some(element => element.type === 'presentation' && element.visible);

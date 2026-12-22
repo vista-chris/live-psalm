@@ -1261,6 +1261,7 @@ void pruneSceneSources(Gpu &gpu, const Scene &scene) {
       usedImages.insert(layer.imagePath);
     }
   }
+  if (!scene.backgroundImage.empty()) usedImages.insert(scene.backgroundImage);
   for (auto iterator = gpu.media.begin(); iterator != gpu.media.end();) {
     if (usedMedia.count(iterator->first)) {
       ++iterator;
@@ -1341,6 +1342,15 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
     release(collection);
   } else {
     context->Clear(toD2D(scene.background));
+  }
+  if (!scene.backgroundImage.empty()) {
+    ID2D1Bitmap1 *backgroundBitmap = imageBitmap(gpu, scene.backgroundImage);
+    if (backgroundBitmap) {
+      drawFittedBitmap(context, gpu.d2dFactory, backgroundBitmap,
+                       D2D1::RectF(0.0f, 0.0f, static_cast<float>(target.width),
+                                   static_cast<float>(target.height)),
+                       1, 1.0f);
+    }
   }
 
   for (const Layer &layer : scene.layers) {
@@ -2026,7 +2036,7 @@ int runControl(const std::string &sizeArgument) {
   bool transitionActive = false;
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.20.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.21.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1,\"framePort\":%u}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight, framePort);
   std::fflush(stdout);
@@ -2066,6 +2076,8 @@ int runControl(const std::string &sizeArgument) {
       pendingScene.backgroundTo = colorFromTokens(tokens, 5);
       pendingScene.backgroundAngle = numeric(tokens[9], 135.0f);
       pendingScene.gradientBackground = true;
+    } else if (command == "background-image" && tokens.size() >= 2) {
+      pendingScene.backgroundImage = utf8ToWide(decodeBase64(tokens[1]));
     } else if (command == "layer-solid" && tokens.size() >= 9) {
       Layer layer;
       layer.kind = LayerKind::SolidColor;
@@ -2377,7 +2389,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.20.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.21.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -2396,6 +2408,7 @@ int printStatus() {
       "\"ellipse-shapes\","
       "\"text-style-italic\","
       "\"source-lifetime-prune\","
+      "\"image-scene-backgrounds\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {

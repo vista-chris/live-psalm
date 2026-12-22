@@ -90,6 +90,7 @@ struct Scene {
   bool gradientBackground = false;
   Color backgroundTo;
   float backgroundAngle = 135.0f;
+  std::wstring backgroundImage;
   int transitionType = 0;  // 0 cut, 1 crossfade, 2 slide-left, 3 zoom
   float transitionDurationMs = 0.0f;
   std::vector<Layer> layers;
