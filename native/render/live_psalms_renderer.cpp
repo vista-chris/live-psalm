@@ -1582,7 +1582,7 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
               shadow) {
             const float offset = 4.0f * scale;
             const D2D1_RECT_F shadowRect =
-                D2D1::RectF(textRect.left + offset, textRect.top + offset, textRect.right + offset,
+                D2D1::RectF(textRect.left, textRect.top + offset, textRect.right,
                             textRect.bottom + offset);
             shadow->SetOpacity(0.55f * motion.opacity);
             context->DrawTextLayout(D2D1::Point2F(shadowRect.left, shadowRect.top), layout, shadow,
@@ -2120,7 +2120,7 @@ int runControl(const std::string &sizeArgument) {
   bool transitionActive = false;
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.27.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.28.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1,\"framePort\":%u}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight, framePort);
   std::fflush(stdout);
@@ -2479,7 +2479,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.27.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.28.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -2505,6 +2505,7 @@ int printStatus() {
       "\"gradient-geometry-parity\","
       "\"text-shadow-parity\","
       "\"image-gaussian-blur\","
+      "\"text-shadow-vertical\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {

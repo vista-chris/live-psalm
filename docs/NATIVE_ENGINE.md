@@ -205,9 +205,9 @@ Started:
 - Gradient geometry matches Chromium: scene background gradients run from
   (0,0) to (cos(angle)·width, sin(angle)·height); shape linear gradients use
   a half-length of max(width,height)/2 around the frame centre.
-- Native text shadows use the Chromium offset/alpha (4 scene pixels, 55%
-  black) but remain a crisp offset draw rather than a Gaussian-blurred canvas
-  shadow.
+- Native text shadows use the Chromium offset/alpha (vertical-only 4 scene
+  pixels, 55% black) but remain a crisp offset draw rather than a
+  Gaussian-blurred canvas shadow.
 - Normalized crop (`left/top/right/bottom`) is applied natively to bitmap,
   video, camera, capture, browser and NDI source textures, including cover
   fitting inside the cropped region. Image blur is applied natively via a
