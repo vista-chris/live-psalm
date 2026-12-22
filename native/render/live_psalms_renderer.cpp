@@ -1348,13 +1348,21 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
       }
       if (brush) {
         brush->SetOpacity(motion.opacity);
-        const float radius = std::max(0.0f, layer.radius * scale);
-        if (radius > 0.5f) {
+        if (layer.circle) {
+          const float radiusX = (rect.right - rect.left) * 0.5f;
+          const float radiusY = (rect.bottom - rect.top) * 0.5f;
+          context->FillEllipse(D2D1::Ellipse(
+              D2D1::Point2F((rect.left + rect.right) * 0.5f, (rect.top + rect.bottom) * 0.5f),
+              radiusX, radiusY), brush);
+        } else {
+          const float radius = std::max(0.0f, layer.radius * scale);
+          if (radius > 0.5f) {
           const float limited = std::min(radius, std::min((rect.right - rect.left) * 0.5f,
                                                          (rect.bottom - rect.top) * 0.5f));
           context->FillRoundedRectangle(D2D1::RoundedRect(rect, limited, limited), brush);
-        } else {
-          context->FillRectangle(rect, brush);
+          } else {
+            context->FillRectangle(rect, brush);
+          }
         }
       }
       release(brush);
@@ -1938,7 +1946,7 @@ int runControl(const std::string &sizeArgument) {
   bool transitionActive = false;
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.17.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.18.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1,\"framePort\":%u}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight, framePort);
   std::fflush(stdout);
@@ -1984,6 +1992,7 @@ int runControl(const std::string &sizeArgument) {
       layer.rect = {numeric(tokens[1]), numeric(tokens[2]), numeric(tokens[3]), numeric(tokens[4])};
       layer.color = colorFromTokens(tokens, 5);
       if (tokens.size() >= 10) layer.radius = std::max(0.0f, numeric(tokens[9], 0.0f));
+      if (tokens.size() >= 11) layer.circle = numeric(tokens[10], 0.0f) != 0.0f;
       pendingScene.layers.push_back(layer);
     } else if (command == "layer-gradient" && tokens.size() >= 16) {
       Layer layer;
@@ -1994,6 +2003,7 @@ int runControl(const std::string &sizeArgument) {
       layer.gradientAngle = numeric(tokens[13], 90.0f);
       layer.radius = std::max(0.0f, numeric(tokens[14], 0.0f));
       layer.fillGradient = numeric(tokens[15], 1.0f) >= 1.5f ? 2 : 1;
+      if (tokens.size() >= 17) layer.circle = numeric(tokens[16], 0.0f) != 0.0f;
       pendingScene.layers.push_back(layer);
     } else if (command == "layer-animation" && tokens.size() >= 7) {
       const int index = static_cast<int>(numeric(tokens[1], -1.0f));
@@ -2280,7 +2290,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.17.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.18.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -2296,6 +2306,7 @@ int printStatus() {
       "\"element-crop\","
       "\"text-background\","
       "\"rounded-source-clip\","
+      "\"ellipse-shapes\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {

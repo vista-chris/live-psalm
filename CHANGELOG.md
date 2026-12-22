@@ -111,6 +111,8 @@ are `v<version>` and must match that version.
   with `rounded-source-clip`.
 - Final fidelity guards: italic text and background-suppressed presentation
   elements now fall back to Chromium rather than silently losing styling.
+- Added native ellipse shape rendering (solid, linear and radial fills) to the
+  serializer and D2D renderer; renderer 0.18.0 with `ellipse-shapes`.
 - Native projection now refreshes when the live slide or theme changes, not
   only when the scene document changes; scene control updates are serialized
   to avoid concurrent scene-event races.

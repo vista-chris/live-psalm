@@ -169,6 +169,8 @@ Started:
 - Native-supported subset so far: solid/linear-gradient backgrounds, rounded
   rectangles with solid/linear/radial fills, padded plain text with line
   height/vertical alignment, and images (contain/cover).
+- Shape layers include rectangles and ellipses (solid, linear and radial
+  gradients); ellipse fills are native Direct2D FillEllipse primitives.
 - Normalized crop (`left/top/right/bottom`) is applied natively to bitmap,
   video, camera, capture, browser and NDI source textures, including cover
   fitting inside the cropped region. Blur is still not native; blurred elements

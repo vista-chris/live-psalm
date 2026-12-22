@@ -55,6 +55,7 @@ struct Layer {
   float radius = 0.0f;
   // Shape fill: 0 solid, 1 linear gradient, 2 radial gradient.
   int fillGradient = 0;
+  bool circle = false;
   Color gradientTo;
   float gradientAngle = 90.0f;
   // Native motion timeline (evaluated from scene-commit time).

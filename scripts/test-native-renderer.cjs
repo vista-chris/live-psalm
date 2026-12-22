@@ -146,7 +146,7 @@ async function testControlProtocol() {
   try {
     const ready = await waitForEvent('ready');
     assert.strictEqual(ready.backend, 'Direct3D 11');
-    assert.strictEqual(ready.renderer, '0.17.0');
+    assert.strictEqual(ready.renderer, '0.18.0');
     send([
       'scene-begin 1920 1080',
       'background-gradient 6 8 18 255 20 25 40 255 135',
@@ -158,13 +158,14 @@ async function testControlProtocol() {
       'layer-camera 0.72 0.25 0.22 0.35 0 1 0',
       `layer-capture 0.05 0.72 0.20 0.20 0 ${Buffer.from('screen:0:0').toString('base64')}`,
       `layer-ndi 0.76 0.52 0.22 0.35 0 ${Buffer.from(ndiUrl).toString('base64')}`,
+      'layer-solid 0.60 0.78 0.12 0.12 250 180 20 255 0 1',
       'layer-animation 3 1 300 0 1 1',
       'layer-crop 2 0.05 0.05 0.05 0.05',
       'layer-clip 2 12',
       'scene-commit'
     ]);
     const scene = await waitForEvent('scene');
-    assert.strictEqual(scene.layers, hasVideo ? 8 : 7);
+    assert.strictEqual(scene.layers, hasVideo ? 9 : 8);
     send(['projector-add window']);
     const projector = await waitForEvent('projector');
     assert.strictEqual(projector.count, 1);

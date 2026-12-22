@@ -67,7 +67,7 @@ describe('native renderer protocol', () => {
     expect(result.lines[2]).toMatch(/^layer-image 0\.833333 0\.074074 0\.104167 0\.111111 0 /);
     expect(decodeNativeBase64(result.lines[2].split(' ')[6])).toBe('C:\\Live Psalms\\media\\logo.png');
     expect(result.lines.find(line => line.startsWith('layer-solid ')))
-      .toBe('layer-solid 0 0.759259 1 0.166667 10 10 12 184 16');
+      .toBe('layer-solid 0 0.759259 1 0.166667 10 10 12 184 16 0');
     const textLine = result.lines.find(line => line.startsWith('layer-text '))!;
     expect(textLine).toMatch(/^layer-text 0\.083333 0\.111111 0\.833333 0\.277778 72 700 1 1 254 254 254 255 /);
     const textTokens = textLine.split(' ');
@@ -112,7 +112,7 @@ describe('native renderer protocol', () => {
     });
     const linearResult = buildNativeSceneProtocol(createScene('Linear shape', { elements: [linear] }));
     expect(linearResult.supported).toBe(true);
-    expect(linearResult.lines[2]).toBe('layer-gradient 0 0 1 1 0 0 0 255 255 255 255 255 90 12 1');
+    expect(linearResult.lines[2]).toBe('layer-gradient 0 0 1 1 0 0 0 255 255 255 255 255 90 12 1 0');
 
     const radial = createShapeElement({
       fillType: 'radial',
@@ -122,7 +122,29 @@ describe('native renderer protocol', () => {
       frame: { x: 0, y: 0, width: 1920, height: 1080 }
     });
     const radialResult = buildNativeSceneProtocol(createScene('Radial shape', { elements: [radial] }));
-    expect(radialResult.lines[2]).toBe('layer-gradient 0 0 1 1 255 0 0 255 0 0 255 255 90 0 2');
+    expect(radialResult.lines[2]).toBe('layer-gradient 0 0 1 1 255 0 0 255 0 0 255 255 90 0 2 0');
+  });
+
+  it('serializes ellipse shapes with solid and gradient fills', () => {
+    const circle = createShapeElement({
+      kind: 'circle',
+      fill: '#ff0000',
+      frame: { x: 0, y: 0, width: 1920, height: 1080 }
+    });
+    const solid = buildNativeSceneProtocol(createScene('Circle', { elements: [circle] }));
+    expect(solid.supported).toBe(true);
+    expect(solid.lines[2]).toBe('layer-solid 0 0 1 1 255 0 0 255 16 1');
+    const gradientCircle = createShapeElement({
+      kind: 'circle',
+      fill: '#ff0000',
+      fillType: 'radial',
+      gradientFrom: '#ff0000',
+      gradientTo: '#0000ff',
+      frame: { x: 0, y: 0, width: 1920, height: 1080 }
+    });
+    const radial = buildNativeSceneProtocol(createScene('Gradient circle', { elements: [gradientCircle] }));
+    expect(radial.supported).toBe(true);
+    expect(radial.lines[2]!.endsWith(' 90 16 2 1')).toBe(true);
   });
 
   it('uses a pre-resolved local path for a media-vault image', () => {

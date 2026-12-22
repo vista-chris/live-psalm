@@ -177,9 +177,10 @@ export function buildNativeSceneProtocol(
       lines.push(textLine);
       emitted = true;
     } else if (element.type === 'shape') {
-      if (element.kind !== 'rect') {
-        return { supported: false, lines: [], reason: 'Only rectangular shapes are native so far.' };
+      if (element.kind !== 'rect' && element.kind !== 'circle') {
+        return { supported: false, lines: [], reason: 'Only rectangle and ellipse shapes are native so far.' };
       }
+      const circleFlag = element.kind === 'circle' ? 1 : 0;
       const fillOpacity = element.fillOpacity ?? 1;
       const withOpacity = (color: [number, number, number, number]) =>
         [color[0], color[1], color[2], Math.round(color[3] * fillOpacity)].join(' ');
@@ -190,12 +191,14 @@ export function buildNativeSceneProtocol(
         lines.push(
           `layer-gradient ${rect} ${withOpacity(from)} ${withOpacity(to)} ` +
           `${element.gradientAngle ?? 90} ${Math.max(0, element.radius ?? 0)} ` +
-          `${element.fillType === 'radial' ? 2 : 1}`
+          `${element.fillType === 'radial' ? 2 : 1} ${circleFlag}`
         );
       } else {
         const color = nativeColor(element.fill);
         if (!color) return { supported: false, lines: [], reason: 'Unsupported shape colour.' };
-        lines.push(`layer-solid ${rect} ${withOpacity(color)} ${Math.max(0, element.radius ?? 0)}`);
+        lines.push(
+          `layer-solid ${rect} ${withOpacity(color)} ${Math.max(0, element.radius ?? 0)} ${circleFlag}`
+        );
       }
       emitted = true;
     } else if (element.type === 'image') {
