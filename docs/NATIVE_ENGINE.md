@@ -39,18 +39,31 @@ Implemented:
 - Headless self-test (`--selftest`) renders one program texture once and proves
   two independent projector targets receive identical center/corner pixels and
   that DirectWrite text was rasterised into the program texture.
+- Line-oriented control protocol (`--control [--size WxH]`) for the Electron
+  host: `scene-begin`, `background`, `layer-solid`, `layer-text`,
+  `scene-commit`, `projector-add fullscreen <index>|window`,
+  `projector-clear`, `present`, `quit`. Every state change is acknowledged as
+  a JSON line on stdout.
+
+Control protocol encoding:
+
+- Rectangles are normalised (0..1) to the scene canvas.
+- Colours are `R G B A` channels in 0..255.
+- Text/font values are base64-encoded UTF-8 tokens, so arbitrary scene text is
+  safe in the line protocol.
+- `layer-text` token order:
+  `x y w h fontSize fontWeight align shadow r g b a fontFamilyB64 textB64`.
 
 Build: `npm run build:native:win` → `native/render/live_psalms_renderer.exe`
 
 The current demo scene uses solid layers. It is intentionally a foundation, not
 yet the default Live Psalms projector path.
 
-### Phase 1 — Source texture registry and native scene decoders
+### Phase 1 — Source texture registry, image decoding and Electron control bridge
 
 Planned:
 
 - GPU texture registry keyed by source ID; layers reference textures.
-- Text: DirectWrite/Direct2D glyph atlas rendered at output resolution.
 - Images: WIC decode + GPU texture cache.
 - Media: Media Foundation decode (hardware where available), seeking/loop,
   audio separately routed to the existing programme mix.

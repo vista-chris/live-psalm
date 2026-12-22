@@ -30,6 +30,9 @@ are `v<version>` and must match that version.
 - Added Direct2D/DirectWrite text and solid-shape layers on the same D3D11
   device as the program texture, with text rasterisation verified by the
   native self-test.
+- Added the native control host (`--control`) with a line protocol for scene
+  layers, projector add/remove and one-shot present acknowledgements; the
+  renderer test now creates a real projector through that protocol.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are

@@ -22,8 +22,14 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <iostream>
+#include <mutex>
+#include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "scene_model.h"
@@ -37,6 +43,7 @@ using lp::Scene;
 namespace {
 
 const wchar_t *kWindowClass = L"LivePsalmsNativeProjector";
+bool gQuitOnDestroy = true;
 
 template <typename T>
 void release(T *&p) {
@@ -565,7 +572,7 @@ LRESULT CALLBACK projectorProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lp
       DestroyWindow(hwnd);
       return 0;
     case WM_DESTROY:
-      PostQuitMessage(0);
+      if (gQuitOnDestroy) PostQuitMessage(0);
       return 0;
     case WM_KEYDOWN:
       if (wparam == VK_ESCAPE) PostQuitMessage(0);
@@ -665,6 +672,7 @@ Scene demoScene(uint64_t tick) {
 }
 
 int runPresentation(const std::vector<int> &monitorIndices, bool windowed, unsigned frameLimit) {
+  gQuitOnDestroy = true;
   HINSTANCE instance = GetModuleHandleW(nullptr);
   if (!registerProjectorClass(instance)) return 1;
   Gpu gpu;
@@ -748,12 +756,272 @@ int runPresentation(const std::vector<int> &monitorIndices, bool windowed, unsig
   return 0;
 }
 
+std::string decodeBase64(const std::string &input) {
+  static const int table[256] = {
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 62, -1, -1, -1, 63,
+      52, 53, 54, 55, 56, 57, 58, 59, 60, 61, -1, -1, -1, -1, -1, -1,
+      -1,  0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14,
+      15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, -1, -1, -1, -1, -1,
+      -1, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+      41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+  std::string output;
+  int value = 0;
+  int bits = -8;
+  for (unsigned char character : input) {
+    if (character == '=') break;
+    const int digit = table[character];
+    if (digit < 0) continue;
+    value = (value << 6) | digit;
+    bits += 6;
+    if (bits >= 0) {
+      output.push_back(static_cast<char>((value >> bits) & 0xff));
+      bits -= 8;
+    }
+  }
+  return output;
+}
+
+std::wstring utf8ToWide(const std::string &text) {
+  if (text.empty()) return {};
+  const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+  if (length <= 0) return {};
+  std::wstring output(static_cast<size_t>(length), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), output.data(), length);
+  return output;
+}
+
+float numeric(const std::string &token, float fallback = 0.0f) {
+  char *end = nullptr;
+  const float value = std::strtof(token.c_str(), &end);
+  return end != token.c_str() ? value : fallback;
+}
+
+Color colorFromTokens(const std::vector<std::string> &tokens, size_t offset) {
+  auto channel = [&](size_t index) {
+    if (index >= tokens.size()) return 255.0f;
+    return std::max(0.0f, std::min(255.0f, numeric(tokens[index], 255.0f))) / 255.0f;
+  };
+  return {channel(offset), channel(offset + 1), channel(offset + 2), channel(offset + 3)};
+}
+
+std::vector<std::string> splitTokens(const std::string &line) {
+  std::vector<std::string> tokens;
+  std::istringstream input(line);
+  std::string token;
+  while (input >> token) tokens.push_back(token);
+  return tokens;
+}
+
+/**
+ * Line-oriented control protocol for the Electron host.
+ *
+ * Numeric rectangles are normalised (0..1), colours are 0..255 and text/font
+ * fields are base64-encoded UTF-8 so scene text can contain any characters.
+ * Every state change is acknowledged as a JSON line on stdout.
+ */
+int runControl(const std::string &sizeArgument) {
+  gQuitOnDestroy = false;
+  unsigned programWidth = 1280;
+  unsigned programHeight = 720;
+  if (!sizeArgument.empty()) {
+    const size_t separator = sizeArgument.find('x');
+    if (separator != std::string::npos) {
+      programWidth = static_cast<unsigned>(std::strtoul(sizeArgument.substr(0, separator).c_str(), nullptr, 10));
+      programHeight = static_cast<unsigned>(std::strtoul(sizeArgument.substr(separator + 1).c_str(), nullptr, 10));
+    }
+  }
+  if (programWidth < 1 || programWidth > 7680 || programHeight < 1 || programHeight > 4320) {
+    programWidth = 1280;
+    programHeight = 720;
+  }
+  HINSTANCE instance = GetModuleHandleW(nullptr);
+  if (!registerProjectorClass(instance)) return 1;
+  Gpu gpu;
+  if (!createGpu(gpu)) {
+    destroyGpu(gpu);
+    return 1;
+  }
+  Target program;
+  if (!createTarget(gpu, programWidth, programHeight, program, true)) {
+    destroyGpu(gpu);
+    return 1;
+  }
+
+  Scene pendingScene;
+  pendingScene.width = 1920;
+  pendingScene.height = 1080;
+  Scene activeScene = pendingScene;
+  bool sceneReady = false;
+  bool dirty = true;
+  bool running = true;
+  unsigned framesPresented = 0;
+  std::vector<ProjectorWindow> projectors;
+  const std::vector<RECT> monitors = monitorRects();
+
+  std::printf(
+      "{\"event\":\"ready\",\"renderer\":\"0.3.0\",\"backend\":\"Direct3D 11\","
+      "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1}\n",
+      gpu.hardware ? "true" : "false", programWidth, programHeight);
+  std::fflush(stdout);
+
+  std::mutex queueMutex;
+  std::deque<std::string> queue;
+  std::thread reader([&]() {
+    std::string line;
+    while (std::getline(std::cin, line)) {
+      std::lock_guard<std::mutex> lock(queueMutex);
+      queue.push_back(line);
+    }
+  });
+  if (reader.joinable()) reader.detach();
+
+  auto destroyProjector = [&](ProjectorWindow &projector) {
+    release(projector.rtv);
+    release(projector.swapChain);
+    if (projector.hwnd) {
+      DestroyWindow(projector.hwnd);
+      projector.hwnd = nullptr;
+    }
+  };
+  auto processLine = [&](const std::string &line) {
+    const std::vector<std::string> tokens = splitTokens(line);
+    if (tokens.empty()) return;
+    const std::string &command = tokens[0];
+    if (command == "scene-begin") {
+      pendingScene = Scene{};
+      if (tokens.size() >= 2) pendingScene.width = std::max(1, static_cast<int>(numeric(tokens[1], 1920)));
+      if (tokens.size() >= 3) pendingScene.height = std::max(1, static_cast<int>(numeric(tokens[2], 1080)));
+    } else if (command == "background") {
+      pendingScene.background = colorFromTokens(tokens, 1);
+    } else if (command == "layer-solid" && tokens.size() >= 9) {
+      Layer layer;
+      layer.kind = LayerKind::SolidColor;
+      layer.rect = {numeric(tokens[1]), numeric(tokens[2]), numeric(tokens[3]), numeric(tokens[4])};
+      layer.color = colorFromTokens(tokens, 5);
+      pendingScene.layers.push_back(layer);
+    } else if (command == "layer-text" && tokens.size() >= 15) {
+      Layer layer;
+      layer.kind = LayerKind::Text;
+      layer.rect = {numeric(tokens[1]), numeric(tokens[2]), numeric(tokens[3]), numeric(tokens[4])};
+      layer.fontSize = numeric(tokens[5], 48.0f);
+      layer.fontWeight = std::max(100, std::min(900, static_cast<int>(numeric(tokens[6], 600.0f))));
+      layer.textAlign = std::max(0, std::min(2, static_cast<int>(numeric(tokens[7], 0.0f))));
+      layer.shadow = numeric(tokens[8], 0.0f) != 0.0f;
+      layer.color = colorFromTokens(tokens, 9);
+      layer.fontFamily = utf8ToWide(decodeBase64(tokens[13]));
+      if (layer.fontFamily.empty()) layer.fontFamily = L"Segoe UI";
+      layer.text = utf8ToWide(decodeBase64(tokens[14]));
+      pendingScene.layers.push_back(layer);
+    } else if (command == "scene-commit") {
+      activeScene = pendingScene;
+      sceneReady = true;
+      dirty = true;
+      std::printf("{\"event\":\"scene\",\"width\":%d,\"height\":%d,\"layers\":%zu}\n",
+                  activeScene.width, activeScene.height, activeScene.layers.size());
+      std::fflush(stdout);
+    } else if (command == "projector-add" && tokens.size() >= 2) {
+      const bool fullscreen = tokens[1] == "fullscreen";
+      int monitorIndex = 0;
+      if (fullscreen && tokens.size() >= 3) monitorIndex = static_cast<int>(numeric(tokens[2], 0.0f));
+      ProjectorWindow projector = createProjector(instance, static_cast<size_t>(monitorIndex), monitors, fullscreen);
+      if (!projector.hwnd || !createSwapChain(gpu, projector)) {
+        std::printf("{\"event\":\"error\",\"message\":\"projector-create-failed\"}\n");
+      } else {
+        projectors.push_back(projector);
+        dirty = true;
+        std::printf("{\"event\":\"projector\",\"index\":%zu,\"mode\":\"%s\",\"count\":%zu}\n",
+                    projectors.size() - 1, fullscreen ? "fullscreen" : "window", projectors.size());
+      }
+      std::fflush(stdout);
+    } else if (command == "projector-clear") {
+      for (ProjectorWindow &projector : projectors) destroyProjector(projector);
+      projectors.clear();
+      std::printf("{\"event\":\"projector\",\"count\":0}\n");
+      std::fflush(stdout);
+    } else if (command == "present") {
+      dirty = true;
+    } else if (command == "quit") {
+      running = false;
+    } else if (!command.empty()) {
+      std::printf("{\"event\":\"error\",\"message\":\"unknown-command\",\"command\":\"%s\"}\n",
+                  command.c_str());
+      std::fflush(stdout);
+    }
+  };
+
+  while (running) {
+    bool hadWork = false;
+    for (;;) {
+      std::string line;
+      {
+        std::lock_guard<std::mutex> lock(queueMutex);
+        if (queue.empty()) break;
+        line = queue.front();
+        queue.pop_front();
+      }
+      hadWork = true;
+      processLine(line);
+      if (!running) break;
+    }
+    MSG message{};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+      if (message.message == WM_QUIT) {
+        running = false;
+        break;
+      }
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+    if (!running) break;
+
+    if (dirty && sceneReady) {
+      renderScene(gpu, program, activeScene);
+      bool presented = true;
+      for (ProjectorWindow &projector : projectors) {
+        Target backbuffer{};
+        backbuffer.rtv = projector.rtv;
+        backbuffer.width = projector.width;
+        backbuffer.height = projector.height;
+        renderProjector(gpu, program, backbuffer);
+        if (FAILED(projector.swapChain->Present(1, 0))) presented = false;
+      }
+      ++framesPresented;
+      std::printf(
+          "{\"event\":\"presented\",\"frame\":%u,\"projectors\":%zu,\"ok\":%s,"
+          "\"program\":\"%ux%u\"}\n",
+          framesPresented, projectors.size(), presented ? "true" : "false", programWidth, programHeight);
+      std::fflush(stdout);
+      dirty = false;
+    } else if (!hadWork) {
+      Sleep(1);
+    }
+  }
+  for (ProjectorWindow &projector : projectors) destroyProjector(projector);
+  projectors.clear();
+  destroyTarget(program);
+  destroyGpu(gpu);
+  std::printf("{\"event\":\"stopped\"}\n");
+  std::fflush(stdout);
+  return 0;
+}
+
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.2.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.3.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
-      "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\"],"
+      "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
+      "\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {
     if (i) std::printf(",");
@@ -771,6 +1039,13 @@ int main(int argc, char **argv) {
   SetProcessDPIAware();
   if (argc >= 2 && std::strcmp(argv[1], "--status") == 0) return printStatus();
   if (argc >= 2 && std::strcmp(argv[1], "--selftest") == 0) return runSelftest();
+  if (argc >= 2 && std::strcmp(argv[1], "--control") == 0) {
+    std::string size;
+    for (int i = 2; i < argc; ++i) {
+      if (std::strcmp(argv[i], "--size") == 0 && i + 1 < argc) size = argv[++i];
+    }
+    return runControl(size);
+  }
   if (argc >= 2 && std::strcmp(argv[1], "--present") == 0) {
     std::vector<int> monitors;
     bool windowed = false;
@@ -788,6 +1063,6 @@ int main(int argc, char **argv) {
   }
   std::printf(
       "{\"ok\":false,\"error\":\"usage\",\"commands\":[\"--status\",\"--selftest\","
-      "\"--present [--monitor N|--windowed] [--frames N]\"]}\n");
+      "\"--control [--size WxH]\",\"--present [--monitor N|--windowed] [--frames N]\"]}\n");
   return 2;
 }
