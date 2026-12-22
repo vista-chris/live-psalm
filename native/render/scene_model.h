@@ -28,6 +28,7 @@ enum class LayerKind {
   Text,
   Image,
   Media,
+  Camera,
   Texture
 };
 
@@ -63,6 +64,8 @@ struct Layer {
   std::wstring imagePath;
   int fit = 0;  // 0 contain, 1 cover
   bool mediaLoop = true;
+  bool mirror = false;
+  int deviceIndex = 0;
   // GPU texture registry key once native source decoders are attached.
   std::string textureKey;
 };

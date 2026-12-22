@@ -6,6 +6,7 @@ import {
 } from '../src/services/nativeRendererProtocol';
 import {
   createImageElement,
+  createCameraElement,
   createMediaElement,
   createScene,
   createShapeElement,
@@ -175,5 +176,22 @@ describe('native renderer protocol', () => {
     expect(resolved.supported).toBe(true);
     expect(resolved.lines[2]).toMatch(/^layer-media 0 0 1 1 1 1 /);
     expect(decodeNativeBase64(resolved.lines[2].split(' ')[7])).toBe('C:\\Temp\\clip.mp4');
+  });
+
+  it('serializes the default camera and falls back for an opaque browser device id', () => {
+    const camera = createCameraElement({
+      deviceId: '',
+      fit: 'cover',
+      mirror: true,
+      frame: { x: 0, y: 0, width: 1920, height: 1080 }
+    });
+    const result = buildNativeSceneProtocol(createScene('Camera', { elements: [camera] }));
+    expect(result.supported).toBe(true);
+    expect(result.lines[2]).toBe('layer-camera 0 0 1 1 1 1 0');
+    const specific = createCameraElement({
+      deviceId: 'browser-opaque-device-id',
+      frame: { x: 0, y: 0, width: 1920, height: 1080 }
+    });
+    expect(buildNativeSceneProtocol(createScene('Specific camera', { elements: [specific] })).supported).toBe(false);
   });
 });

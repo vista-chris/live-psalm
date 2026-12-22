@@ -39,6 +39,8 @@ Implemented:
 - Local video files decode through Media Foundation Source Reader (RGB32
   conversion) into cached Direct2D bitmaps, with frame-duration paced playback
   and looping in the native render loop.
+- Default video-capture devices can be opened with Media Foundation device
+  sources and decoded into the same bitmap path, with optional mirroring.
 - `renderProjector()` samples that one program texture into a destination
   target, preserving aspect ratio and letterboxing.
 - Win32 projector windows, swap chains and a message loop (`--present`).
@@ -67,6 +69,8 @@ Control protocol encoding:
 - `layer-image` token order: `x y w h fit pathB64` (`fit 0=contain, 1=cover`).
 - `layer-media x y w h fit loop pathB64` attaches a local video; frames are
   advanced on the native scene clock.
+- `layer-camera x y w h fit mirror deviceIndex` opens a Media Foundation video
+  capture device into a scene layer.
 - `background-gradient FROM_RGBA TO_RGBA ANGLE` sets a linear gradient.
 - `layer-animation INDEX PRESET DURATION_MS DELAY_MS LOOP EASING` attaches a
   motion preset to the zero-based scene layer index:
@@ -86,7 +90,9 @@ Planned:
 - GPU texture registry keyed by source ID; layers reference textures.
 - Media: foundational local-file video decode/loop is implemented; native
   audio mixing and seeking transport still remain.
-- Camera/capture: Media Foundation/Windows Graphics Capture into source textures.
+- Camera: default Media Foundation capture device opened and decoded into a
+  Direct2D bitmap; Chromium device-id mapping, desktop/window capture and
+  device hot-plug remain.
 - Browser: native offscreen browser source (CEF) or a native frame producer;
   NDI continues through the existing receiver into a GPU texture.
 - Element/group animation presets are evaluated on the native render clock;

@@ -66,6 +66,9 @@ are `v<version>` and must match that version.
 - When "Show livestream to audience" is enabled, Audience and LED opens now
   attempt the native D3D11 shared-texture projector on their mapped display
   and fall back to the existing Electron feed for unsupported live scenes.
+- Added native camera capture through Media Foundation video device sources
+  with fit/mirror rendering and layer-camera protocol support. Specific opaque
+  browser device IDs and desktop/window capture are still fallback-only.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are

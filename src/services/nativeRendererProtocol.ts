@@ -207,6 +207,14 @@ export function buildNativeSceneProtocol(
         `layer-media ${rect} ${element.fit === 'cover' ? 1 : 0} ${element.loop ? 1 : 0} ${nativeBase64(source)}`
       );
       emitted = true;
+    } else if (element.type === 'camera') {
+      if (element.deviceId && element.deviceId !== 'default') {
+        return { supported: false, lines: [], reason: 'Specific camera device mapping is not native yet.' };
+      }
+      lines.push(
+        `layer-camera ${rect} ${element.fit === 'cover' ? 1 : 0} ${element.mirror ? 1 : 0} 0`
+      );
+      emitted = true;
     } else {
       return { supported: false, lines: [], reason: `${element.type} sources are not native yet.` };
     }

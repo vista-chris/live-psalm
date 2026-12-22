@@ -464,6 +464,94 @@ MediaState *openMediaSource(Gpu &gpu, const std::wstring &path) {
   return state;
 }
 
+MediaState *openCameraSource(Gpu &gpu, int deviceIndex) {
+  MediaState *state = new MediaState();
+  IMFAttributes *enumAttributes = nullptr;
+  MFCreateAttributes(&enumAttributes, 1);
+  if (enumAttributes) {
+    enumAttributes->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+                            MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
+  }
+  IMFActivate **devices = nullptr;
+  UINT32 count = 0;
+  HRESULT hr = MFEnumDeviceSources(enumAttributes, &devices, &count);
+  release(enumAttributes);
+  if (FAILED(hr) || !devices || count == 0) {
+    if (devices) {
+      for (UINT32 i = 0; i < count; ++i) release(devices[i]);
+      CoTaskMemFree(devices);
+    }
+    std::fprintf(stderr, "native camera: no video capture devices found (0x%08lx)\n",
+                 static_cast<unsigned long>(hr));
+    state->failed = true;
+    return state;
+  }
+  const UINT32 selected = static_cast<UINT32>(std::max(0, std::min(deviceIndex, static_cast<int>(count) - 1)));
+  IMFMediaSource *source = nullptr;
+  hr = devices[selected]->ActivateObject(__uuidof(IMFMediaSource), reinterpret_cast<void **>(&source));
+  for (UINT32 i = 0; i < count; ++i) release(devices[i]);
+  CoTaskMemFree(devices);
+  if (FAILED(hr) || !source) {
+    std::fprintf(stderr, "native camera: device activation failed (0x%08lx)\n", static_cast<unsigned long>(hr));
+    state->failed = true;
+    return state;
+  }
+  IMFAttributes *readerAttributes = nullptr;
+  MFCreateAttributes(&readerAttributes, 1);
+  if (readerAttributes) readerAttributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
+  hr = MFCreateSourceReaderFromMediaSource(source, readerAttributes, &state->reader);
+  release(readerAttributes);
+  release(source);
+  if (FAILED(hr) || !state->reader) {
+    state->failed = true;
+    return state;
+  }
+  state->reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS), FALSE);
+  state->reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), TRUE);
+  IMFMediaType *outputType = nullptr;
+  MFCreateMediaType(&outputType);
+  if (outputType) {
+    outputType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+    outputType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+    hr = state->reader->SetCurrentMediaType(
+        static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), nullptr, outputType);
+    release(outputType);
+  } else {
+    hr = E_FAIL;
+  }
+  if (FAILED(hr)) {
+    state->failed = true;
+    return state;
+  }
+  IMFMediaType *currentType = nullptr;
+  if (FAILED(state->reader->GetCurrentMediaType(
+          static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), &currentType)) ||
+      !currentType) {
+    state->failed = true;
+    return state;
+  }
+  UINT32 width = 0;
+  UINT32 height = 0;
+  MFGetAttributeSize(currentType, MF_MT_FRAME_SIZE, &width, &height);
+  UINT32 strideAttribute = 0;
+  if (FAILED(currentType->GetUINT32(MF_MT_DEFAULT_STRIDE, &strideAttribute))) {
+    strideAttribute = width * 4;
+  }
+  release(currentType);
+  state->width = width;
+  state->height = height;
+  state->stride = static_cast<LONG>(strideAttribute);
+  if (width == 0 || height == 0) {
+    state->failed = true;
+    return state;
+  }
+  const D2D1_BITMAP_PROPERTIES properties = D2D1::BitmapProperties(
+      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96.0f, 96.0f);
+  hr = gpu.d2dContext->CreateBitmap(D2D1::SizeU(width, height), nullptr, 0, properties, &state->bitmap);
+  if (FAILED(hr) || !state->bitmap) state->failed = true;
+  return state;
+}
+
 void seekMediaStart(MediaState *state) {
   if (!state->reader) return;
   PROPVARIANT position{};
@@ -529,12 +617,15 @@ bool decodeMediaFrame(Gpu &gpu, MediaState *state) {
 }
 
 ID2D1Bitmap *mediaBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
-  if (layer.imagePath.empty()) return nullptr;
-  const std::wstring key = layer.imagePath + (layer.mediaLoop ? L"|loop" : L"|once");
+  const bool camera = layer.kind == LayerKind::Camera;
+  if (!camera && layer.imagePath.empty()) return nullptr;
+  const std::wstring key =
+      camera ? L"camera:" + std::to_wstring(layer.deviceIndex)
+             : layer.imagePath + (layer.mediaLoop ? L"|loop" : L"|once");
   auto existing = gpu.media.find(key);
   MediaState *state = nullptr;
   if (existing == gpu.media.end()) {
-    state = openMediaSource(gpu, layer.imagePath);
+    state = camera ? openCameraSource(gpu, layer.deviceIndex) : openMediaSource(gpu, layer.imagePath);
     gpu.media.emplace(key, state);
   } else {
     state = existing->second;
@@ -667,7 +758,7 @@ Motion layerMotion(const Layer &layer, float timeMs) {
 
 bool sceneHasAnimation(const Scene &scene) {
   for (const Layer &layer : scene.layers) {
-    if (layer.animationPreset > 0 || layer.kind == LayerKind::Media) return true;
+    if (layer.animationPreset > 0 || layer.kind == LayerKind::Media || layer.kind == LayerKind::Camera) return true;
   }
   return false;
 }
@@ -722,6 +813,17 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
           D2D1::Matrix3x2F::Scale(motion.scale, motion.scale) *
           D2D1::Matrix3x2F::Translation(-centerX, -centerY);
       context->SetTransform(transform);
+    }
+    if (layer.kind == LayerKind::Camera && layer.mirror) {
+      D2D1::Matrix3x2F current = D2D1::Matrix3x2F::Identity();
+      context->GetTransform(&current);
+      const float mirrorCenterX = (rect.left + rect.right) * 0.5f;
+      const float mirrorCenterY = (rect.top + rect.bottom) * 0.5f;
+      const D2D1::Matrix3x2F flip =
+          D2D1::Matrix3x2F::Translation(mirrorCenterX, mirrorCenterY) *
+          D2D1::Matrix3x2F::Scale(-1.0f, 1.0f) *
+          D2D1::Matrix3x2F::Translation(-mirrorCenterX, -mirrorCenterY);
+      context->SetTransform(current * flip);
     }
     if (layer.kind == LayerKind::SolidColor) {
       ID2D1Brush *brush = nullptr;
@@ -823,7 +925,8 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
         release(brush);
       }
       release(format);
-    } else if (layer.kind == LayerKind::Media && !layer.imagePath.empty()) {
+    } else if ((layer.kind == LayerKind::Media && !layer.imagePath.empty()) ||
+               layer.kind == LayerKind::Camera) {
       ID2D1Bitmap *bitmap = mediaBitmap(gpu, layer, timeMs);
       if (bitmap) drawFittedBitmap(context, bitmap, rect, layer.fit, motion.opacity);
     } else if (layer.kind == LayerKind::Image && !layer.imagePath.empty()) {
@@ -1351,7 +1454,7 @@ int runControl(const std::string &sizeArgument) {
   const std::vector<RECT> monitors = monitorRects();
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.8.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.9.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight);
   std::fflush(stdout);
@@ -1450,6 +1553,14 @@ int runControl(const std::string &sizeArgument) {
       layer.fit = numeric(tokens[5], 0.0f) != 0.0f ? 1 : 0;
       layer.mediaLoop = numeric(tokens[6], 1.0f) != 0.0f;
       layer.imagePath = utf8ToWide(decodeBase64(tokens[7]));
+      pendingScene.layers.push_back(layer);
+    } else if (command == "layer-camera" && tokens.size() >= 8) {
+      Layer layer;
+      layer.kind = LayerKind::Camera;
+      layer.rect = {numeric(tokens[1]), numeric(tokens[2]), numeric(tokens[3]), numeric(tokens[4])};
+      layer.fit = numeric(tokens[5], 0.0f) != 0.0f ? 1 : 0;
+      layer.mirror = numeric(tokens[6], 0.0f) != 0.0f;
+      layer.deviceIndex = std::max(0, static_cast<int>(numeric(tokens[7], 0.0f)));
       pendingScene.layers.push_back(layer);
     } else if (command == "scene-commit") {
       activeScene = pendingScene;
@@ -1569,13 +1680,14 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.8.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.9.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
       "\"text-line-height\",\"text-vertical-align\","
       "\"animation-timeline\","
       "\"media-foundation-video\","
+      "\"media-foundation-camera\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {
