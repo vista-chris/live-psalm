@@ -86,6 +86,8 @@ Started:
   `native-renderer-ensure`, `native-renderer-scene`,
   `native-renderer-projector-add`, `native-renderer-projector-clear`,
   `native-renderer-present`, `native-renderer-stop`.
+- `projector-add bounds x y w h` lets Electron place a borderless native
+  projector on the exact display bounds resolved by its existing output mapping.
 - `src/services/nativeRendererProtocol.ts` converts a SceneDocument into
   native commands. It returns `supported: false` for unsupported elements so
   the existing Chromium/WebRTC/JPEG path remains the safe fallback.
@@ -95,6 +97,10 @@ Started:
 Planned:
 
 - Projector commands map the existing monitor choices to native windows.
+- **Settings → Displays → Native program projector (experimental)** opens the
+  live scene on the mapped Audience display. While open, active-scene changes
+  sync automatically; unsupported scenes close the native projector instead of
+  showing stale content.
 - Electron `ProgramFeedView` becomes a fallback until every element type used
   by a scene is supported natively; then it switches to the native path.
 - Preview/editor rendering remains Chromium until native preview surfaces are

@@ -40,6 +40,10 @@ are `v<version>` and must match that version.
   scene sync/projector lifecycle/presentation, and a conservative
   SceneDocument→native protocol serializer. Scenes with unsupported elements
   still use the existing Chromium/WebRTC/JPEG path.
+- Added a borderless native projector mode positioned at Electron's resolved
+  display bounds, plus an experimental **Open native projector** control in
+  Settings → Displays. Supported live scenes sync as they change; unsupported
+  scenes close the native projector with an explanation.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are

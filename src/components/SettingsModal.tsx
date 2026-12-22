@@ -2,6 +2,12 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { StorageService, CustomBibleTranslation, DEFAULT_NDI_SETTINGS } from '../services/storage';
 import { BroadcastService } from '../services/broadcast';
+import {
+  closeNativeProgramProjectors,
+  isNativeProjectorOpen,
+  openNativeProgramProjector,
+  subscribeNativeProjectorState
+} from '../services/nativeProjectorClient';
 import { AppSettings, ChurchProfile, ProjectorLayout } from '../types/presentation';
 import { ImporterService } from '../services/importer';
 import { AudioMeterRow } from './AudioMeter';
@@ -92,6 +98,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [settings, setSettings] = useState<AppSettings>(() => StorageService.getSettings());
   const [customBibles, setCustomBibles] = useState<CustomBibleTranslation[]>(() => StorageService.getCustomBibles());
   const [displays, setDisplays] = useState<any[]>([]);
+  const [nativeProjectorOpen, setNativeProjectorOpen] = useState(() => isNativeProjectorOpen());
+  const [nativeProjectorError, setNativeProjectorError] = useState('');
   const [networkIps, setNetworkIps] = useState<string[]>([]);
   const [liveNetworkPort, setLiveNetworkPort] = useState<number | null>(null);
   const [pairing, setPairing] = useState<{
@@ -113,6 +121,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [backupNotice, setBackupNotice] = useState<string>('');
   const [profileNotice, setProfileNotice] = useState<string>('');
   const [audio, updateAudio] = useAudioSettings();
+
+  useEffect(
+    () => subscribeNativeProjectorState(() => setNativeProjectorOpen(isNativeProjectorOpen())),
+    []
+  );
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
   const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
   const sceneState = useSceneLibrary();
@@ -585,6 +598,50 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                     </Field>
                   </div>
+                </FieldGroup>
+
+                <FieldGroup
+                  title="Native program projector (experimental)"
+                  description="OBS-style shared GPU texture projection. Supported live scenes use solid backgrounds, plain text, rectangles and local images; other scenes keep using the standard output window."
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-2xs text-muted-foreground">
+                      {nativeProjectorOpen ? 'Native projector open' : 'Native projector closed'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="xs"
+                        disabled={nativeProjectorOpen}
+                        onClick={() => {
+                          setNativeProjectorError('');
+                          void openNativeProgramProjector(settings.outputDisplayMap?.audience)
+                            .then(() => setNativeProjectorOpen(true))
+                            .catch(error => setNativeProjectorError(error.message || String(error)));
+                        }}
+                      >
+                        Open native projector
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={!nativeProjectorOpen}
+                        onClick={() => {
+                          setNativeProjectorError('');
+                          void closeNativeProgramProjectors()
+                            .then(() => setNativeProjectorOpen(false))
+                            .catch(error => setNativeProjectorError(error.message || String(error)));
+                        }}
+                      >
+                        Close
+                      </Button>
+                    </div>
+                  </div>
+                  {nativeProjectorError && (
+                    <p className="text-2xs leading-relaxed text-warning">{nativeProjectorError}</p>
+                  )}
                 </FieldGroup>
 
                 <Separator />

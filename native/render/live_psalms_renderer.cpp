@@ -699,20 +699,24 @@ bool createSwapChain(Gpu &gpu, ProjectorWindow &projector) {
   return SUCCEEDED(hr) && projector.rtv;
 }
 
-ProjectorWindow createProjector(HINSTANCE instance, size_t index, const std::vector<RECT> &monitors, bool fullscreen) {
+ProjectorWindow createProjectorBounds(HINSTANCE instance, size_t index, RECT bounds, bool borderless) {
   ProjectorWindow projector;
-  RECT bounds = fullscreen && index < monitors.size() ? monitors[index] : RECT{80, 80, 1040, 620};
-  DWORD style = fullscreen ? (WS_POPUP | WS_VISIBLE) : (WS_OVERLAPPEDWINDOW | WS_VISIBLE);
-  if (!fullscreen) AdjustWindowRectEx(&bounds, style, FALSE, 0);
+  DWORD style = borderless ? (WS_POPUP | WS_VISIBLE) : (WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+  if (!borderless) AdjustWindowRectEx(&bounds, style, FALSE, 0);
   std::wstring title = L"Live Psalms — Native Program Projector " + std::to_wstring(index);
   projector.hwnd = CreateWindowExW(0, kWindowClass, title.c_str(), style, bounds.left, bounds.top,
                                    bounds.right - bounds.left, bounds.bottom - bounds.top, nullptr, nullptr,
                                    instance, nullptr);
   if (projector.hwnd) {
-    ShowWindow(projector.hwnd, fullscreen ? SW_SHOW : SW_SHOWNORMAL);
+    ShowWindow(projector.hwnd, borderless ? SW_SHOW : SW_SHOWNORMAL);
     UpdateWindow(projector.hwnd);
   }
   return projector;
+}
+
+ProjectorWindow createProjector(HINSTANCE instance, size_t index, const std::vector<RECT> &monitors, bool fullscreen) {
+  RECT bounds = fullscreen && index < monitors.size() ? monitors[index] : RECT{80, 80, 1040, 620};
+  return createProjectorBounds(instance, index, bounds, fullscreen);
 }
 
 Scene demoScene(uint64_t tick) {
@@ -1012,17 +1016,28 @@ int runControl(const std::string &sizeArgument) {
                   activeScene.width, activeScene.height, activeScene.layers.size());
       std::fflush(stdout);
     } else if (command == "projector-add" && tokens.size() >= 2) {
-      const bool fullscreen = tokens[1] == "fullscreen";
+      const bool boundsMode = tokens[1] == "bounds" && tokens.size() >= 6;
+      const bool fullscreen = !boundsMode && tokens[1] == "fullscreen";
       int monitorIndex = 0;
       if (fullscreen && tokens.size() >= 3) monitorIndex = static_cast<int>(numeric(tokens[2], 0.0f));
-      ProjectorWindow projector = createProjector(instance, static_cast<size_t>(monitorIndex), monitors, fullscreen);
+      ProjectorWindow projector;
+      if (boundsMode) {
+        RECT bounds{static_cast<LONG>(numeric(tokens[2], 0.0f)),
+                    static_cast<LONG>(numeric(tokens[3], 0.0f)),
+                    static_cast<LONG>(numeric(tokens[2], 0.0f) + numeric(tokens[4], 1280.0f)),
+                    static_cast<LONG>(numeric(tokens[3], 0.0f) + numeric(tokens[5], 720.0f))};
+        projector = createProjectorBounds(instance, projectors.size(), bounds, true);
+      } else {
+        projector = createProjector(instance, static_cast<size_t>(monitorIndex), monitors, fullscreen);
+      }
       if (!projector.hwnd || !createSwapChain(gpu, projector)) {
         std::printf("{\"event\":\"error\",\"message\":\"projector-create-failed\"}\n");
       } else {
         projectors.push_back(projector);
         dirty = true;
         std::printf("{\"event\":\"projector\",\"index\":%zu,\"mode\":\"%s\",\"count\":%zu}\n",
-                    projectors.size() - 1, fullscreen ? "fullscreen" : "window", projectors.size());
+                    projectors.size() - 1, boundsMode ? "bounds" : fullscreen ? "fullscreen" : "window",
+                    projectors.size());
       }
       std::fflush(stdout);
     } else if (command == "projector-clear") {

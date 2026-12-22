@@ -2678,9 +2678,22 @@ registerHandle('native-renderer-scene', async (event, lines) => {
 
 registerHandle('native-renderer-projector-add', async (_event, options) => {
   const host = ensureNativeRendererHost();
+  let bounds = null;
+  if (options?.bounds && typeof options.bounds === 'object') {
+    bounds = {
+      x: Number(options.bounds.x) || 0,
+      y: Number(options.bounds.y) || 0,
+      width: Number(options.bounds.width) || 1280,
+      height: Number(options.bounds.height) || 720
+    };
+  } else if (options?.displayId !== undefined) {
+    const display = resolveTargetDisplay(0, options.displayId);
+    if (display?.bounds) bounds = display.bounds;
+  }
   const projector = await host.addProjector({
     fullscreen: Boolean(options?.fullscreen),
-    monitor: Number(options?.monitor) || 0
+    monitor: Number(options?.monitor) || 0,
+    bounds
   });
   return { success: true, projector };
 });

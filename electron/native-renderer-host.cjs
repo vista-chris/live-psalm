@@ -141,11 +141,15 @@ class NativeRendererHost {
     return waiter;
   }
 
-  async addProjector({ fullscreen = false, monitor = 0 } = {}) {
+  async addProjector({ fullscreen = false, monitor = 0, bounds = null } = {}) {
     await this.start();
     const expected = this.projectorCount + 1;
     const waiter = this._waitFor('projector', event => Number(event.count) === expected);
-    this._sendLine(`projector-add ${fullscreen ? 'fullscreen' : 'window'} ${Math.max(0, Math.floor(monitor))}`);
+    const line = bounds
+      ? `projector-add bounds ${Math.round(bounds.x || 0)} ${Math.round(bounds.y || 0)} ` +
+        `${Math.round(bounds.width || 1280)} ${Math.round(bounds.height || 720)}`
+      : `projector-add ${fullscreen ? 'fullscreen' : 'window'} ${Math.max(0, Math.floor(monitor))}`;
+    this._sendLine(line);
     return waiter;
   }
 

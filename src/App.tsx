@@ -66,6 +66,7 @@ import { AudienceOutputWindow } from './components/AudienceOutputWindow';
 import { ProgramFeedView } from './components/ProgramFeedView';
 import { ProgramFeedPublisher } from './services/programFeed';
 import { ProgramMirrorHost } from './services/programMirrorWebRtc';
+import { startNativeSceneSync } from './services/nativeProjectorClient';
 import { formatCountdownText } from './utils/countdownText';
 import { StageDisplayWindow } from './components/StageDisplayWindow';
 import { LedWallOutputWindow } from './components/LedWallOutputWindow';
@@ -127,6 +128,8 @@ export const App: React.FC = () => {
       publisher.stop();
     };
   }, []);
+
+  React.useEffect(() => startNativeSceneSync(), []);
 
   const savedData = StorageService.getSavedData();
 
