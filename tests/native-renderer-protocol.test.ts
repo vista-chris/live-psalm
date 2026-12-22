@@ -332,14 +332,20 @@ describe('native renderer protocol', () => {
     expect(decodeNativeBase64(textLine.split(' ')[14])).toBe('Amazing grace, how sweet the sound');
   });
 
-  it('falls back for blur and serializes crop as a native layer command', () => {
+  it('serializes native image blur/crop and falls back for non-image blur', () => {
     const image = createImageElement({
       src: 'C:\\media\\background.png',
       frame: { x: 0, y: 0, width: 1920, height: 1080 },
       blur: 8
     });
-    expect(buildNativeSceneProtocol(createScene('Blurred', { elements: [image] })))
-      .toMatchObject({ supported: false, reason: expect.stringContaining('Blurred') });
+    const blurred = buildNativeSceneProtocol(createScene('Blurred', { elements: [image] }));
+    expect(blurred.supported).toBe(true);
+    expect(blurred.lines).toContain('layer-blur 0 8');
+    const blurredText = createTextElement({
+      content: 'Soft', blur: 4, frame: { x: 0, y: 0, width: 800, height: 120 }
+    });
+    expect(buildNativeSceneProtocol(createScene('Blurred text', { elements: [blurredText] })))
+      .toMatchObject({ supported: false, reason: expect.stringContaining('Blurred text') });
     const cropped = createImageElement({
       src: 'C:\\media\\background.png',
       frame: { x: 0, y: 0, width: 1920, height: 1080 },

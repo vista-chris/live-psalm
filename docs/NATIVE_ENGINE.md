@@ -82,8 +82,9 @@ Implemented:
   `backgroundOpacity`, `radius`) drawn behind the DirectWrite text with the
   element animation opacity applied.
 - Italic text is rendered with a DirectWrite italic font style. Letter-spaced
-  text and blurred elements are not native yet; the serializer sends those
-  scenes to the Chromium fallback instead of rendering a mismatched style.
+  text and blurred non-image elements are not native yet; the serializer sends
+  those scenes to the Chromium fallback instead of rendering a mismatched
+  style. Image layers support native Gaussian blur (Direct2D effect cache).
 - Presentation snapshots always include their self-contained design
   background, matching Chromium where `showBackground` is ignored whenever a
   snapshot exists; therefore snapshot slides render natively even when the
@@ -140,6 +141,8 @@ Control protocol encoding:
 - `layer-crop INDEX LEFT TOP RIGHT BOTTOM` crops the source content of a layer
   by normalized fractions before fit/cover placement.
 - `layer-clip INDEX RADIUS` clips a source layer to a rounded rectangle.
+- `layer-blur INDEX SIGMA` applies Gaussian blur to an image layer (cached by
+  path + sigma).
 - `layer-ndi x y w h fit rawUrlB64` reads LPR1 RGBA frames from the local NDI
   receiver raw endpoint.
 - `background-gradient FROM_RGBA TO_RGBA ANGLE` sets a linear gradient.
@@ -207,8 +210,9 @@ Started:
   shadow.
 - Normalized crop (`left/top/right/bottom`) is applied natively to bitmap,
   video, camera, capture, browser and NDI source textures, including cover
-  fitting inside the cropped region. Blur is still not native; blurred elements
-  are rejected so they stay on Chromium instead of rendering incorrectly.
+  fitting inside the cropped region. Image blur is applied natively via a
+  cached Direct2D GaussianBlur effect; other blurred elements are rejected so
+  they stay on Chromium instead of rendering incorrectly.
 - Source layers with a radius use a native Direct2D rounded-rectangle layer
   clip while drawing images, video, camera, capture, browser/presentation raw
   textures and NDI.

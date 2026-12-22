@@ -139,6 +139,10 @@ are `v<version>` and must match that version.
 - Aligned native text-shadow offset/alpha with Chromium (4 px, 55% black);
   soft Gaussian canvas shadow blur remains approximated by the offset draw.
   Renderer 0.26.0 with `text-shadow-parity`.
+- Added native cached Direct2D Gaussian blur for image layers
+  (`layer-blur`), composed with crop, rounded clip and animation; blurred
+  non-image layers still fall back to Chromium. Renderer 0.27.0 with
+  `image-gaussian-blur`.
 - Rebuilt the Windows installer and portable package after the native-engine
   work. The packaged unpacked `live_psalms_renderer.exe` reports 0.26.0 and
   passes its hardware D3D11 multi-projector/self-test.

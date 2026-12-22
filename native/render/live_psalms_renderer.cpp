@@ -18,6 +18,7 @@
 #include <dxgi1_2.h>
 #include <d3dcompiler.h>
 #include <d2d1_1.h>
+#include <d2d1effects.h>
 #include <dwrite.h>
 #include <wincodec.h>
 #include <mfapi.h>
@@ -78,6 +79,7 @@ struct Gpu {
   IDWriteFactory *dwriteFactory = nullptr;
   IWICImagingFactory *wicFactory = nullptr;
   std::unordered_map<std::wstring, ID2D1Bitmap1 *> images;
+  std::unordered_map<std::wstring, ID2D1Bitmap1 *> blurredImages;
   std::unordered_map<std::wstring, struct MediaState *> media;
   std::unordered_map<std::wstring, struct CaptureState *> captures;
   std::unordered_map<std::wstring, struct NdiState *> ndiStreams;
@@ -208,6 +210,8 @@ void destroyGpu(Gpu &gpu) {
     }
   }
   gpu.ndiStreams.clear();
+  for (auto &entry : gpu.blurredImages) release(entry.second);
+  gpu.blurredImages.clear();
   for (auto &image : gpu.images) release(image.second);
   gpu.images.clear();
   release(gpu.wicFactory);
@@ -450,6 +454,47 @@ ID2D1Bitmap1 *imageBitmap(Gpu &gpu, const std::wstring &path) {
   if (FAILED(hr) || !bitmap) return nullptr;
   gpu.images.emplace(path, bitmap);
   return bitmap;
+}
+
+ID2D1Bitmap1 *blurredImageBitmap(Gpu &gpu, const std::wstring &path, float sigma) {
+  if (path.empty() || sigma <= 0.01f) return imageBitmap(gpu, path);
+  const std::wstring key = path + L"|blur|" + std::to_wstring(static_cast<int>(sigma * 10.0f + 0.5f));
+  auto found = gpu.blurredImages.find(key);
+  if (found != gpu.blurredImages.end()) return found->second;
+  ID2D1Bitmap1 *base = imageBitmap(gpu, path);
+  if (!base) return nullptr;
+  ID2D1Effect *effect = nullptr;
+  HRESULT hr = gpu.d2dContext->CreateEffect(CLSID_D2D1GaussianBlur, &effect);
+  if (FAILED(hr) || !effect) return base;
+  effect->SetInput(0, base);
+  effect->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, std::max(0.1f, sigma));
+  effect->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_SOFT);
+  const D2D1_SIZE_F size = base->GetSize();
+  const D2D1_BITMAP_PROPERTIES1 properties = D2D1::BitmapProperties1(
+      D2D1_BITMAP_OPTIONS_TARGET,
+      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
+  ID2D1Bitmap1 *target = nullptr;
+  hr = gpu.d2dContext->CreateBitmap(D2D1::SizeU(static_cast<UINT32>(size.width), static_cast<UINT32>(size.height)),
+                                    nullptr, 0, &properties, &target);
+  ID2D1Image *output = nullptr;
+  if (SUCCEEDED(hr) && target) {
+    effect->GetOutput(&output);
+    gpu.d2dContext->SetTarget(target);
+    gpu.d2dContext->BeginDraw();
+    gpu.d2dContext->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+    gpu.d2dContext->DrawImage(output);
+    const HRESULT end = gpu.d2dContext->EndDraw();
+    gpu.d2dContext->SetTarget(nullptr);
+    if (FAILED(end)) {
+      release(target);
+      target = nullptr;
+    }
+  }
+  release(output);
+  release(effect);
+  if (!target) return base;
+  gpu.blurredImages.emplace(key, target);
+  return target;
 }
 
 MediaState *openMediaSource(Gpu &gpu, const std::wstring &path) {
@@ -1271,6 +1316,8 @@ bool sceneHasAnimation(const Scene &scene) {
 }
 
 void pruneSceneSources(Gpu &gpu, const Scene &scene) {
+  for (auto &entry : gpu.blurredImages) release(entry.second);
+  gpu.blurredImages.clear();
   std::unordered_set<std::wstring> usedMedia;
   std::unordered_set<std::wstring> usedCapture;
   std::unordered_set<std::wstring> usedNdi;
@@ -1342,10 +1389,15 @@ void pruneSceneSources(Gpu &gpu, const Scene &scene) {
 void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.0f) {
   if (!gpu.d2dContext || !gpu.dwriteFactory || !target.d2dTarget) return;
   ID2D1DeviceContext *context = gpu.d2dContext;
+  const float scale = static_cast<float>(target.width) / static_cast<float>(scene.width > 0 ? scene.width : 1920);
+  for (const Layer &layer : scene.layers) {
+    if (layer.kind == LayerKind::Image && layer.blur > 0.0f && !layer.imagePath.empty()) {
+      blurredImageBitmap(gpu, layer.imagePath, layer.blur * scale);
+    }
+  }
   context->SetTarget(target.d2dTarget);
   context->BeginDraw();
   context->SetTransform(D2D1::Matrix3x2F::Identity());
-  const float scale = static_cast<float>(target.width) / static_cast<float>(scene.width > 0 ? scene.width : 1920);
   if (scene.gradientBackground) {
     const float radians = scene.backgroundAngle * 3.14159265358979323846f / 180.0f;
     // Match the Chromium scene renderer: createLinearGradient(0, 0,
@@ -1561,7 +1613,9 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
                                    layer.cropLeft, layer.cropTop, layer.cropRight, layer.cropBottom,
                                    layer.clipRadius * scale);
     } else if (layer.kind == LayerKind::Image && !layer.imagePath.empty()) {
-      ID2D1Bitmap1 *bitmap = imageBitmap(gpu, layer.imagePath);
+      ID2D1Bitmap1 *bitmap = layer.blur > 0.0f
+          ? blurredImageBitmap(gpu, layer.imagePath, layer.blur * scale)
+          : imageBitmap(gpu, layer.imagePath);
       if (!bitmap) continue;
       drawFittedBitmap(context, gpu.d2dFactory, bitmap, rect, layer.fit, motion.opacity,
                        layer.cropLeft, layer.cropTop, layer.cropRight, layer.cropBottom,
@@ -2066,7 +2120,7 @@ int runControl(const std::string &sizeArgument) {
   bool transitionActive = false;
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.26.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.27.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1,\"framePort\":%u}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight, framePort);
   std::fflush(stdout);
@@ -2151,6 +2205,12 @@ int runControl(const std::string &sizeArgument) {
       if (index >= 0 && static_cast<size_t>(index) < pendingScene.layers.size()) {
         pendingScene.layers[static_cast<size_t>(index)].clipRadius =
             std::max(0.0f, numeric(tokens[2], 0.0f));
+      }
+    } else if (command == "layer-blur" && tokens.size() >= 3) {
+      const int index = static_cast<int>(numeric(tokens[1], -1.0f));
+      if (index >= 0 && static_cast<size_t>(index) < pendingScene.layers.size()) {
+        pendingScene.layers[static_cast<size_t>(index)].blur =
+            std::max(0.0f, std::min(80.0f, numeric(tokens[2], 0.0f)));
       }
     } else if (command == "layer-text-style" && tokens.size() >= 3) {
       const int index = static_cast<int>(numeric(tokens[1], -1.0f));
@@ -2419,7 +2479,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.26.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.27.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -2444,6 +2504,7 @@ int printStatus() {
       "\"capture-window-retry\","
       "\"gradient-geometry-parity\","
       "\"text-shadow-parity\","
+      "\"image-gaussian-blur\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {

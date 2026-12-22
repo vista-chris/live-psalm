@@ -149,7 +149,7 @@ export function buildNativeSceneProtocol(
     if ((frame.rotation || 0) !== 0 || (frame.opacity ?? 1) !== 1) {
       return { supported: false, lines: [], reason: `Transformed ${element.type} elements are not native yet.` };
     }
-    if ((element.blur ?? 0) > 0) {
+    if ((element.blur ?? 0) > 0 && element.type !== 'image') {
       return { supported: false, lines: [], reason: `Blurred ${element.type} elements are not native yet.` };
     }
     const rect = normalizeFrame(scene, element).join(' ');
@@ -290,6 +290,9 @@ export function buildNativeSceneProtocol(
       return { supported: false, lines: [], reason: `${element.type} sources are not native yet.` };
     }
     if (emitted) {
+      if (element.type === 'image' && (element.blur ?? 0) > 0) {
+        lines.push(`layer-blur ${layerIndex} ${element.blur}`);
+      }
       if (element.type === 'text' && element.italic) {
         lines.push(`layer-text-style ${layerIndex} 1`);
       }
