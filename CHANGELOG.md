@@ -47,6 +47,11 @@ are `v<version>` and must match that version.
   element animation.
 - Rebuilt Windows installer/portable packages with the capture quality/framing
   fix and flip-vertical controls included (native renderer 0.30.0).
+- Moved source-specific controls off the right properties column into the
+  element right-click menu: **Transform** submenu (flip horizontally/mirror,
+  flip vertically, Fit Contain/Cover) and **Source properties…** dialog for
+  device/source URL/frame-rate/fit settings, including camera settings. Keeps
+  the right column focused on common element properties and animation.
 - Rebuilt Windows installer/portable packages with the standalone all-live
   multiview window included; status/self-test verified on the packaged native
   renderer.
