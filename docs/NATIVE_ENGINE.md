@@ -42,6 +42,8 @@ Implemented:
 - Headless self-test (`--selftest`) renders one program texture once and proves
   two independent projector targets receive identical center/corner pixels and
   that DirectWrite text was rasterised into the program texture.
+- The control loop repaints animated scenes continuously (~60 fps) and
+  evaluates entrance/loop motion from the scene-commit clock.
 - Line-oriented control protocol (`--control [--size WxH]`) for the Electron
   host: `scene-begin`, `background`, `layer-solid`, `layer-text`, `layer-image`,
   `scene-commit`, `projector-add fullscreen <index>|window`,
@@ -61,6 +63,11 @@ Control protocol encoding:
   (`1` linear, `2` radial).
 - `layer-image` token order: `x y w h fit pathB64` (`fit 0=contain, 1=cover`).
 - `background-gradient FROM_RGBA TO_RGBA ANGLE` sets a linear gradient.
+- `layer-animation INDEX PRESET DURATION_MS DELAY_MS LOOP EASING` attaches a
+  motion preset to the zero-based scene layer index:
+  1 fade-in, 2 slide-left, 3 slide-right, 4 slide-up, 5 slide-down, 6 zoom-in,
+  7 pulse, 8 float, 9 spin, 10 shake. Easing: 0 linear, 1 ease-out (default),
+  2 ease-in-out.
 
 Build: `npm run build:native:win` → `native/render/live_psalms_renderer.exe`
 
@@ -77,7 +84,8 @@ Planned:
 - Camera/capture: Media Foundation/Windows Graphics Capture into source textures.
 - Browser: native offscreen browser source (CEF) or a native frame producer;
   NDI continues through the existing receiver into a GPU texture.
-- Scene transitions/animations evaluated on the native render clock.
+- Element/group animation presets are evaluated on the native render clock;
+  full scene-to-scene transition rendering still remains.
 - Scene JSON control protocol generated from the existing SceneDocument model.
 
 ### Phase 2 — Electron control bridge and parity switch

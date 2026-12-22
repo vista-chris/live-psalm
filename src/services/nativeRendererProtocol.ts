@@ -1,4 +1,5 @@
 import type { SceneDocument, SceneElement } from '../scene/types';
+import { resolveElementAnimation } from '../scene/animation';
 
 export interface NativeSceneProtocol {
   supported: boolean;
@@ -7,6 +8,19 @@ export interface NativeSceneProtocol {
 }
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const ANIMATION_PRESET_CODE: Record<string, number> = {
+  none: 0,
+  'fade-in': 1,
+  'slide-in-left': 2,
+  'slide-in-right': 3,
+  'slide-up': 4,
+  'slide-down': 5,
+  'zoom-in': 6,
+  pulse: 7,
+  float: 8,
+  spin: 9,
+  shake: 10
+};
 
 /** UTF-8 base64 without depending on browser btoa quirks for non-Latin text. */
 export function nativeBase64(value: string): string {
@@ -97,11 +111,12 @@ export function buildNativeSceneProtocol(
   } else if (background.type === 'solid') {
     const color = nativeColor(background.color);
     if (!color) return { supported: false, lines: [], reason: 'Unsupported scene background colour.' };
-    lines.push(`background ${color.join(' ')}`);
+  lines.push(`background ${color.join(' ')}`);
   } else {
     return { supported: false, lines: [], reason: 'Image scene backgrounds are not native yet.' };
   }
   const elements = [...scene.elements].sort((a, b) => a.zIndex - b.zIndex);
+  let layerIndex = 0;
   for (const element of elements) {
     if (!element.visible || element.type === 'audioInput') continue;
     const frame = element.frame;
@@ -109,6 +124,7 @@ export function buildNativeSceneProtocol(
       return { supported: false, lines: [], reason: `Transformed ${element.type} elements are not native yet.` };
     }
     const rect = normalizeFrame(scene, element).join(' ');
+    let emitted = false;
     if (element.type === 'text') {
       if (element.binding || (element.backgroundOpacity ?? 0) > 0) {
         return { supported: false, lines: [], reason: 'Bound or background-backed text is not native yet.' };
@@ -132,6 +148,7 @@ export function buildNativeSceneProtocol(
         `${Math.max(0, element.padding ?? 0)} ${element.lineHeight ?? 1.25} ` +
         `${element.verticalAlign === 'top' ? 0 : element.verticalAlign === 'bottom' ? 2 : 1}`
       );
+      emitted = true;
     } else if (element.type === 'shape') {
       if (element.kind !== 'rect') {
         return { supported: false, lines: [], reason: 'Only rectangular shapes are native so far.' };
@@ -153,6 +170,7 @@ export function buildNativeSceneProtocol(
         if (!color) return { supported: false, lines: [], reason: 'Unsupported shape colour.' };
         lines.push(`layer-solid ${rect} ${withOpacity(color)} ${Math.max(0, element.radius ?? 0)}`);
       }
+      emitted = true;
     } else if (element.type === 'image') {
       let source = options?.resolvedImageById?.[element.id] || element.src;
       if (!source && element.assetId) {
@@ -169,8 +187,20 @@ export function buildNativeSceneProtocol(
         return { supported: false, lines: [], reason: 'Only local file images are native so far.' };
       }
       lines.push(`layer-image ${rect} ${element.fit === 'cover' ? 1 : 0} ${nativeBase64(source)}`);
+      emitted = true;
     } else {
       return { supported: false, lines: [], reason: `${element.type} sources are not native yet.` };
+    }
+    if (emitted) {
+      const animation = resolveElementAnimation(element, scene.groups);
+      if (animation && animation.preset !== 'none') {
+        lines.push(
+          `layer-animation ${layerIndex} ${ANIMATION_PRESET_CODE[animation.preset] ?? 0} ` +
+          `${Math.max(1, animation.durationMs)} ${Math.max(0, animation.delayMs || 0)} ` +
+          `${animation.loop ? 1 : 0} ${animation.easing === 'linear' ? 0 : animation.easing === 'ease-in-out' ? 2 : 1}`
+        );
+      }
+      layerIndex += 1;
     }
   }
   lines.push('scene-commit');

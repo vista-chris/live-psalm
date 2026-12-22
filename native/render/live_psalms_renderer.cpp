@@ -373,7 +373,84 @@ ID2D1Bitmap1 *imageBitmap(Gpu &gpu, const std::wstring &path) {
   return bitmap;
 }
 
-void renderScene(Gpu &gpu, Target &target, const Scene &scene) {
+struct Motion {
+  float opacity = 1.0f;
+  float translateX = 0.0f;
+  float translateY = 0.0f;
+  float scale = 1.0f;
+  float rotate = 0.0f;
+};
+
+float animationEase(float progress, int easing) {
+  const float t = std::max(0.0f, std::min(1.0f, progress));
+  if (easing == 0) return t;
+  if (easing == 2) return t < 0.5f ? 2.0f * t * t : 1.0f - std::pow(-2.0f * t + 2.0f, 2.0f) / 2.0f;
+  return 1.0f - std::pow(1.0f - t, 3.0f);
+}
+
+Motion layerMotion(const Layer &layer, float timeMs) {
+  Motion motion;
+  if (layer.animationPreset <= 0) return motion;
+  const float duration = std::max(1.0f, layer.animationDurationMs);
+  const float raw = (timeMs - std::max(0.0f, layer.animationDelayMs)) / duration;
+  if (raw < 0.0f) {
+    motion.opacity = 0.0f;
+    return motion;
+  }
+  float progress = layer.animationLoop ? raw - std::floor(raw) : std::min(1.0f, raw);
+  if (progress < 0.0f) progress += 1.0f;
+  const float eased = animationEase(progress, layer.animationEasing);
+  const float tau = 6.28318530717958647692f;
+  switch (layer.animationPreset) {
+    case 1:  // fade-in
+      motion.opacity = eased;
+      break;
+    case 2:  // slide-in-left
+      motion.opacity = eased;
+      motion.translateX = -(1.0f - eased) * 120.0f;
+      break;
+    case 3:  // slide-in-right
+      motion.opacity = eased;
+      motion.translateX = (1.0f - eased) * 120.0f;
+      break;
+    case 4:  // slide-up
+      motion.opacity = eased;
+      motion.translateY = (1.0f - eased) * 80.0f;
+      break;
+    case 5:  // slide-down
+      motion.opacity = eased;
+      motion.translateY = -(1.0f - eased) * 80.0f;
+      break;
+    case 6:  // zoom-in
+      motion.opacity = eased;
+      motion.scale = 0.85f + 0.15f * eased;
+      break;
+    case 7:  // pulse
+      motion.scale = 1.0f + 0.05f * std::sin(progress * tau);
+      break;
+    case 8:  // float
+      motion.translateY = std::sin(progress * tau) * 12.0f;
+      break;
+    case 9:  // spin
+      motion.rotate = progress * 360.0f;
+      break;
+    case 10:  // shake
+      motion.translateX = std::sin(progress * tau * 2.0f) * 12.0f;
+      break;
+    default:
+      break;
+  }
+  return motion;
+}
+
+bool sceneHasAnimation(const Scene &scene) {
+  for (const Layer &layer : scene.layers) {
+    if (layer.animationPreset > 0) return true;
+  }
+  return false;
+}
+
+void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.0f) {
   if (!gpu.d2dContext || !gpu.dwriteFactory || !target.d2dTarget) return;
   ID2D1DeviceContext *context = gpu.d2dContext;
   context->SetTarget(target.d2dTarget);
@@ -406,9 +483,24 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene) {
   }
 
   for (const Layer &layer : scene.layers) {
+    context->SetTransform(D2D1::Matrix3x2F::Identity());
     const D2D1_RECT_F rect = D2D1::RectF(
         layer.rect.x * target.width, layer.rect.y * target.height,
         (layer.rect.x + layer.rect.w) * target.width, (layer.rect.y + layer.rect.h) * target.height);
+    const Motion motion = layerMotion(layer, timeMs);
+    if (motion.opacity <= 0.001f) continue;
+    if (motion.translateX != 0.0f || motion.translateY != 0.0f || motion.scale != 1.0f ||
+        motion.rotate != 0.0f) {
+      const float centerX = (rect.left + rect.right) * 0.5f;
+      const float centerY = (rect.top + rect.bottom) * 0.5f;
+      const D2D1::Matrix3x2F transform =
+          D2D1::Matrix3x2F::Translation(centerX + motion.translateX * scale,
+                                        centerY + motion.translateY * scale) *
+          D2D1::Matrix3x2F::Rotation(motion.rotate) *
+          D2D1::Matrix3x2F::Scale(motion.scale, motion.scale) *
+          D2D1::Matrix3x2F::Translation(-centerX, -centerY);
+      context->SetTransform(transform);
+    }
     if (layer.kind == LayerKind::SolidColor) {
       ID2D1Brush *brush = nullptr;
       ID2D1GradientStopCollection *stops = nullptr;
@@ -452,6 +544,7 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene) {
         }
       }
       if (brush) {
+        brush->SetOpacity(motion.opacity);
         const float radius = std::max(0.0f, layer.radius * scale);
         if (radius > 0.5f) {
           const float limited = std::min(radius, std::min((rect.right - rect.left) * 0.5f,
@@ -488,6 +581,7 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene) {
                                               rect.right - padding, rect.bottom - padding);
       ID2D1SolidColorBrush *brush = nullptr;
       if (SUCCEEDED(context->CreateSolidColorBrush(toD2D(layer.color), &brush)) && brush) {
+        brush->SetOpacity(motion.opacity);
         if (layer.shadow) {
           ID2D1SolidColorBrush *shadow = nullptr;
           if (SUCCEEDED(context->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.65f), &shadow)) &&
@@ -496,6 +590,7 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene) {
             const D2D1_RECT_F shadowRect =
                 D2D1::RectF(textRect.left + offset, textRect.top + offset, textRect.right + offset,
                             textRect.bottom + offset);
+            shadow->SetOpacity(0.65f * motion.opacity);
             context->DrawText(layer.text.c_str(), static_cast<UINT32>(layer.text.size()), format, shadowRect,
                               shadow, D2D1_DRAW_TEXT_OPTIONS_CLIP);
             release(shadow);
@@ -531,7 +626,7 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene) {
           source.top = inset;
           source.bottom = inset + cropHeight;
         }
-        context->DrawBitmap(bitmap, rect, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
+        context->DrawBitmap(bitmap, rect, motion.opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
       } else {
         // Contain: fit inside the frame and centre the letterboxed image.
         const float scale = std::min(frameWidth / imageSize.width, frameHeight / imageSize.height);
@@ -540,12 +635,13 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene) {
         const D2D1_RECT_F destination = D2D1::RectF(
             rect.left + (frameWidth - width) * 0.5f, rect.top + (frameHeight - height) * 0.5f,
             rect.left + (frameWidth + width) * 0.5f, rect.top + (frameHeight + height) * 0.5f);
-        context->DrawBitmap(bitmap, destination, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, nullptr);
+        context->DrawBitmap(bitmap, destination, motion.opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, nullptr);
       }
     }
     // LayerKind::Texture resolves through the GPU source-texture registry in
     // the next phase (camera, media, image, browser and NDI decoders).
   }
+  context->SetTransform(D2D1::Matrix3x2F::Identity());
   context->EndDraw();
   context->SetTarget(nullptr);
   gpu.context->Flush();
@@ -1020,6 +1116,8 @@ int runControl(const std::string &sizeArgument) {
   pendingScene.width = 1920;
   pendingScene.height = 1080;
   Scene activeScene = pendingScene;
+  uint64_t sceneStartedAt = GetTickCount64();
+  uint64_t lastRenderAt = 0;
   bool sceneReady = false;
   bool dirty = true;
   bool running = true;
@@ -1028,7 +1126,7 @@ int runControl(const std::string &sizeArgument) {
   const std::vector<RECT> monitors = monitorRects();
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.6.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.7.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight);
   std::fflush(stdout);
@@ -1085,6 +1183,16 @@ int runControl(const std::string &sizeArgument) {
       layer.radius = std::max(0.0f, numeric(tokens[14], 0.0f));
       layer.fillGradient = numeric(tokens[15], 1.0f) >= 1.5f ? 2 : 1;
       pendingScene.layers.push_back(layer);
+    } else if (command == "layer-animation" && tokens.size() >= 7) {
+      const int index = static_cast<int>(numeric(tokens[1], -1.0f));
+      if (index >= 0 && static_cast<size_t>(index) < pendingScene.layers.size()) {
+        Layer &layer = pendingScene.layers[static_cast<size_t>(index)];
+        layer.animationPreset = std::max(0, std::min(10, static_cast<int>(numeric(tokens[2], 0.0f))));
+        layer.animationDurationMs = std::max(1.0f, numeric(tokens[3], 400.0f));
+        layer.animationDelayMs = std::max(0.0f, numeric(tokens[4], 0.0f));
+        layer.animationLoop = numeric(tokens[5], 0.0f) != 0.0f;
+        layer.animationEasing = std::max(0, std::min(2, static_cast<int>(numeric(tokens[6], 1.0f))));
+      }
     } else if (command == "layer-text" && tokens.size() >= 15) {
       Layer layer;
       layer.kind = LayerKind::Text;
@@ -1112,6 +1220,7 @@ int runControl(const std::string &sizeArgument) {
       pendingScene.layers.push_back(layer);
     } else if (command == "scene-commit") {
       activeScene = pendingScene;
+      sceneStartedAt = GetTickCount64();
       sceneReady = true;
       dirty = true;
       std::printf("{\"event\":\"scene\",\"width\":%d,\"height\":%d,\"layers\":%zu}\n",
@@ -1183,8 +1292,14 @@ int runControl(const std::string &sizeArgument) {
     }
     if (!running) break;
 
-    if (dirty && sceneReady) {
-      renderScene(gpu, program, activeScene);
+    const bool animated = sceneReady && sceneHasAnimation(activeScene);
+    const uint64_t nowTick = GetTickCount64();
+    if (!dirty && animated && nowTick - lastRenderAt < 15) {
+      Sleep(4);
+      continue;
+    }
+    if ((dirty && sceneReady) || animated) {
+      renderScene(gpu, program, activeScene, static_cast<float>(nowTick - sceneStartedAt));
       bool presented = true;
       for (ProjectorWindow &projector : projectors) {
         Target backbuffer{};
@@ -1195,12 +1310,16 @@ int runControl(const std::string &sizeArgument) {
         if (FAILED(projector.swapChain->Present(1, 0))) presented = false;
       }
       ++framesPresented;
-      std::printf(
-          "{\"event\":\"presented\",\"frame\":%u,\"projectors\":%zu,\"ok\":%s,"
-          "\"program\":\"%ux%u\"}\n",
-          framesPresented, projectors.size(), presented ? "true" : "false", programWidth, programHeight);
-      std::fflush(stdout);
+      if (dirty) {
+        std::printf(
+            "{\"event\":\"presented\",\"frame\":%u,\"projectors\":%zu,\"ok\":%s,"
+            "\"program\":\"%ux%u\",\"animated\":%s}\n",
+            framesPresented, projectors.size(), presented ? "true" : "false", programWidth, programHeight,
+            animated ? "true" : "false");
+        std::fflush(stdout);
+      }
       dirty = false;
+      lastRenderAt = nowTick;
     } else if (!hadWork) {
       Sleep(1);
     }
@@ -1217,11 +1336,12 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.6.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.7.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
       "\"text-line-height\",\"text-vertical-align\","
+      "\"animation-timeline\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {

@@ -50,6 +50,14 @@ struct Layer {
   int fillGradient = 0;
   Color gradientTo;
   float gradientAngle = 90.0f;
+  // Native motion timeline (evaluated from scene-commit time).
+  // 0 none, 1 fade-in, 2 slide-in-left, 3 slide-in-right, 4 slide-up,
+  // 5 slide-down, 6 zoom-in, 7 pulse, 8 float, 9 spin, 10 shake.
+  int animationPreset = 0;
+  float animationDurationMs = 400.0f;
+  float animationDelayMs = 0.0f;
+  bool animationLoop = false;
+  int animationEasing = 1;  // 0 linear, 1 ease-out (default), 2 ease-in-out
   // Image layer (WIC decoded to a Direct2D bitmap).
   std::wstring imagePath;
   int fit = 0;  // 0 contain, 1 cover

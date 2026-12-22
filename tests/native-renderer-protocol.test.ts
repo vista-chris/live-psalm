@@ -133,4 +133,29 @@ describe('native renderer protocol', () => {
       'C:\\Users\\test\\AppData\\Local\\Temp\\vault.png'
     );
   });
+
+  it('serializes per-element and group animation timelines', () => {
+    const animated = createTextElement({
+      content: 'Animated',
+      frame: { x: 100, y: 100, width: 1000, height: 200 },
+      zIndex: 0,
+      animation: { preset: 'slide-in-left', durationMs: 600, delayMs: 100, loop: false, easing: 'ease-out' }
+    });
+    const result = buildNativeSceneProtocol(createScene('Animated', { elements: [animated] }));
+    expect(result.supported).toBe(true);
+    expect(result.lines).toContain('layer-animation 0 2 600 100 0 1');
+
+    const grouped = createTextElement({ content: 'Grouped', zIndex: 0, groupId: 'group-1' });
+    const groupScene = createScene('Grouped animation', {
+      elements: [grouped],
+      groups: [
+        {
+          id: 'group-1',
+          name: 'Group',
+          animation: { preset: 'pulse', durationMs: 1000, delayMs: 0, loop: true, easing: 'linear' }
+        }
+      ]
+    });
+    expect(buildNativeSceneProtocol(groupScene).lines).toContain('layer-animation 0 7 1000 0 1 0');
+  });
 });

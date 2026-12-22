@@ -55,6 +55,10 @@ are `v<version>` and must match that version.
   images through a content-addressed cache (`native-renderer-cache-image`) so
   WIC can open them while the persisted SceneDocument keeps its original
   asset references.
+- Added the native animation timeline: per-element/group motion presets,
+  delay/duration/loop/easing, transforms and opacity evaluated in the renderer.
+  Animated scenes now repaint continuously (~60 fps) while static scenes still
+  render only on change.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are
