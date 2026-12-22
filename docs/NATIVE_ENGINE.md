@@ -10,18 +10,18 @@ JPEG/WebRTC frames between Electron windows.
 Current baseline before this work: commit `7d835ca`, tag `v1.5.39`.
 
 The Windows Electron installer was rebuilt after the native-engine work with
-renderer `0.29.0` included at `resources/app.asar.unpacked/native/render/`.
+renderer `0.30.0` included at `resources/app.asar.unpacked/native/render/`.
 The packaged `live_psalms_renderer.exe --status/--selftest` checks were run
 against that unpacked artifact (Direct3D 11 hardware, two projectors, rendered
 program once, projected pixels match, text pixels present).
 
 Latest installer SHA-256:
-`2CB5FE3082D4BA8D591C6BCDAECE2A18BBE320824F60A1BABFA8985087F82332`.
+`D6A4B0613B99DAC8CED916F2ACBC50CD36F15D235B980CF09E612F965D1E4CCD`.
 Portable SHA-256:
-`0E2196B38840C41EDED79D97BCEC4844CABE98111DF32E9025FB61EBCFF0A9F2`.
+`AFB61A3E4E83EE61E1B8246777F1179288587D5EB10571B16333C69A98CD513C`.
 These packages were rebuilt after image Gaussian blur and vertical-only shadow
-parity, the custom-font fix and the standalone all-live multiview window; the
-unpacked 0.29.0 status/self-test checks passed against them.
+parity, the custom-font fix, the standalone all-live multiview window and
+vertical flip; the unpacked 0.30.0 status/self-test checks passed against them.
 
 ## OBS model we are following
 

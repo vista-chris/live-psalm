@@ -45,6 +45,8 @@ are `v<version>` and must match that version.
   renderer (`layer-flip-vertical`, renderer 0.30.0 with `vertical-flip`) for
   camera/capture/browser/NDI layers. Browser/NDI flip respects rounded clip and
   element animation.
+- Rebuilt Windows installer/portable packages with the capture quality/framing
+  fix and flip-vertical controls included (native renderer 0.30.0).
 - Rebuilt Windows installer/portable packages with the standalone all-live
   multiview window included; status/self-test verified on the packaged native
   renderer.
