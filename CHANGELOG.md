@@ -139,6 +139,9 @@ are `v<version>` and must match that version.
 - Aligned native text-shadow offset/alpha with Chromium (4 px, 55% black);
   soft Gaussian canvas shadow blur remains approximated by the offset draw.
   Renderer 0.26.0 with `text-shadow-parity`.
+- Rebuilt the Windows installer and portable package after the native-engine
+  work. The packaged unpacked `live_psalms_renderer.exe` reports 0.26.0 and
+  passes its hardware D3D11 multi-projector/self-test.
 - Native projection now refreshes when the live slide or theme changes, not
   only when the scene document changes; scene control updates are serialized
   to avoid concurrent scene-event races.

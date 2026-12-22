@@ -9,6 +9,12 @@ JPEG/WebRTC frames between Electron windows.
 
 Current baseline before this work: commit `7d835ca`, tag `v1.5.39`.
 
+The Windows Electron installer was rebuilt after the native-engine work with
+renderer `0.26.0` included at `resources/app.asar.unpacked/native/render/`.
+The packaged `live_psalms_renderer.exe --status/--selftest` checks were run
+against that unpacked artifact (Direct3D 11 hardware, two projectors, rendered
+program once, projected pixels match, text pixels present).
+
 ## OBS model we are following
 
 - One program compositor owns the scene render.
