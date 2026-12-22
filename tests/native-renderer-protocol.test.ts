@@ -116,4 +116,21 @@ describe('native renderer protocol', () => {
     const radialResult = buildNativeSceneProtocol(createScene('Radial shape', { elements: [radial] }));
     expect(radialResult.lines[2]).toBe('layer-gradient 0 0 1 1 255 0 0 255 0 0 255 255 90 0 2');
   });
+
+  it('uses a pre-resolved local path for a media-vault image', () => {
+    const image = createImageElement({
+      src: '',
+      assetId: 'vault-image-1',
+      frame: { x: 0, y: 0, width: 1920, height: 1080 }
+    });
+    const scene = createScene('Vault image', { elements: [image] });
+    expect(buildNativeSceneProtocol(scene).supported).toBe(false);
+    const resolved = buildNativeSceneProtocol(scene, {
+      resolvedImageById: { [image.id]: 'C:\\Users\\test\\AppData\\Local\\Temp\\vault.png' }
+    });
+    expect(resolved.supported).toBe(true);
+    expect(decodeNativeBase64(resolved.lines[2].split(' ')[6])).toBe(
+      'C:\\Users\\test\\AppData\\Local\\Temp\\vault.png'
+    );
+  });
 });

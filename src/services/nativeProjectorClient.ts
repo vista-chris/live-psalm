@@ -1,6 +1,11 @@
 import { getElectronIpc } from './electronBridge';
 import { getActiveScene, sceneLibrary } from '../scene/store';
-import { buildNativeSceneProtocol, type NativeSceneProtocol } from './nativeRendererProtocol';
+import { loadAssetUrls, resolveSource } from '../scene/assetUrls';
+import {
+  buildNativeSceneProtocol,
+  nativeBase64Bytes,
+  type NativeSceneProtocol
+} from './nativeRendererProtocol';
 
 let nativeProjectorOpen = false;
 const stateListeners = new Set<() => void>();
@@ -22,10 +27,70 @@ export function subscribeNativeProjectorState(listener: () => void): () => void 
   };
 }
 
-function protocolForActiveScene(): NativeSceneProtocol {
+function extensionForMime(mime: string): string | null {
+  const normalized = mime.toLowerCase();
+  if (normalized.includes('png')) return 'png';
+  if (normalized.includes('jpeg') || normalized.includes('jpg')) return 'jpg';
+  if (normalized.includes('bmp')) return 'bmp';
+  if (normalized.includes('gif')) return 'gif';
+  if (normalized.includes('tiff') || normalized.includes('tif')) return 'tiff';
+  return null;
+}
+
+/**
+ * Media-vault images are blob URLs in the renderer. Materialize those (and
+ * data/http images) as content-addressed files the native WIC decoder can
+ * open, without changing the persisted SceneDocument.
+ */
+async function resolveNativeImagePaths(): Promise<Record<string, string> | null> {
+  const ipc = getElectronIpc();
+  const scene = getActiveScene(sceneLibrary.get());
+  if (!scene || !ipc) return null;
+  const images = scene.elements.filter(
+    element => element.type === 'image' && element.visible
+  );
+  if (images.length === 0) return {};
+  let assets: Record<string, string> = {};
+  try {
+    assets = await loadAssetUrls();
+  } catch {
+    assets = {};
+  }
+  const resolved: Record<string, string> = {};
+  for (const image of images) {
+    if (image.type !== 'image') continue;
+    const source = resolveSource(image.src, image.assetId, assets);
+    if (!source) continue;
+    if (/^[A-Za-z]:[\\/]/.test(source) || source.startsWith('\\\\') || source.startsWith('file://')) {
+      continue;
+    }
+    const dataMimeMatch = source.match(/^data:([^;,]+)/);
+    let mime = dataMimeMatch ? dataMimeMatch[1] : '';
+    try {
+      const response = await fetch(source);
+      if (!response.ok) continue;
+      if (!mime) mime = response.headers.get('content-type') || '';
+      const extension = extensionForMime(mime) || extensionForMime((await response.clone().blob()).type);
+      if (!extension) continue;
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.length === 0 || bytes.length > 40 * 1024 * 1024) continue;
+      const cached = await ipc.invoke('native-renderer-cache-image', {
+        base64: nativeBase64Bytes(bytes),
+        extension
+      });
+      if (cached?.success && cached.path) resolved[image.id] = cached.path;
+    } catch {
+      /* leave unresolved so the scene can stay on Chromium fallback */
+    }
+  }
+  return resolved;
+}
+
+async function protocolForActiveScene(): Promise<NativeSceneProtocol> {
   const scene = getActiveScene(sceneLibrary.get());
   if (!scene) return { supported: false, lines: [], reason: 'No live scene is selected.' };
-  return buildNativeSceneProtocol(scene);
+  const resolvedImageById = (await resolveNativeImagePaths()) || undefined;
+  return buildNativeSceneProtocol(scene, { resolvedImageById });
 }
 
 /**
@@ -36,7 +101,7 @@ function protocolForActiveScene(): NativeSceneProtocol {
 export async function syncNativeProjectorScene(): Promise<{ success: boolean; reason?: string }> {
   const ipc = getElectronIpc();
   if (!ipc) return { success: false, reason: 'Native projector needs the desktop app.' };
-  const protocol = protocolForActiveScene();
+  const protocol = await protocolForActiveScene();
   if (!protocol.supported) {
     if (nativeProjectorOpen) await closeNativeProgramProjectors();
     return { success: false, reason: protocol.reason || 'This scene is not supported by the native renderer yet.' };

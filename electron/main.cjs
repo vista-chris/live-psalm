@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, screen, Menu, dialog, session, shell, powerSaveBlocker, webContents } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const http = require('http');
 const net = require('net');
 const os = require('os');
@@ -2657,6 +2658,31 @@ registerHandle('native-renderer-status', async () => {
 registerHandle('native-renderer-ensure', async () => {
   const host = ensureNativeRendererHost();
   return await host.start();
+});
+
+registerHandle('native-renderer-cache-image', async (_event, payload) => {
+  if (!payload || typeof payload.base64 !== 'string') {
+    return { success: false, error: 'Image data is required.' };
+  }
+  const extension = ['png', 'jpg', 'jpeg', 'bmp', 'gif', 'tif', 'tiff'].includes(
+    String(payload.extension || 'png').toLowerCase()
+  )
+    ? String(payload.extension || 'png').toLowerCase()
+    : 'png';
+  const bytes = Buffer.from(payload.base64, 'base64');
+  if (bytes.length === 0 || bytes.length > 40 * 1024 * 1024) {
+    return { success: false, error: 'Image must be between 1 byte and 40 MB.' };
+  }
+  try {
+    const directory = path.join(app.getPath('temp'), 'live-psalms-native-images');
+    fs.mkdirSync(directory, { recursive: true });
+    const digest = crypto.createHash('sha256').update(bytes).digest('hex');
+    const file = path.join(directory, `${digest}.${extension}`);
+    if (!fs.existsSync(file)) fs.writeFileSync(file, bytes);
+    return { success: true, path: file };
+  } catch (error) {
+    return { success: false, error: error?.message || 'Could not cache the image for the native renderer.' };
+  }
 });
 
 registerHandle('native-renderer-scene', async (event, lines) => {

@@ -10,7 +10,10 @@ const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
 /** UTF-8 base64 without depending on browser btoa quirks for non-Latin text. */
 export function nativeBase64(value: string): string {
-  const bytes = new TextEncoder().encode(value);
+  return nativeBase64Bytes(new TextEncoder().encode(value));
+}
+
+export function nativeBase64Bytes(bytes: Uint8Array): string {
   let output = '';
   for (let index = 0; index < bytes.length; index += 3) {
     const a = bytes[index];
@@ -78,7 +81,10 @@ function colorTokens(color: [number, number, number, number] | null): string | n
  * control host. Unsupported elements return `supported: false` so the caller
  * must keep using the Chromium/WebRTC path for that scene.
  */
-export function buildNativeSceneProtocol(scene: SceneDocument): NativeSceneProtocol {
+export function buildNativeSceneProtocol(
+  scene: SceneDocument,
+  options?: { resolvedImageById?: Record<string, string> }
+): NativeSceneProtocol {
   const background = scene.canvas.background;
   const lines = [`scene-begin ${scene.canvas.width} ${scene.canvas.height}`];
   if (background.type === 'gradient') {
@@ -148,7 +154,7 @@ export function buildNativeSceneProtocol(scene: SceneDocument): NativeSceneProto
         lines.push(`layer-solid ${rect} ${withOpacity(color)} ${Math.max(0, element.radius ?? 0)}`);
       }
     } else if (element.type === 'image') {
-      let source = element.src;
+      let source = options?.resolvedImageById?.[element.id] || element.src;
       if (!source && element.assetId) {
         return { supported: false, lines: [], reason: 'Media-library images need native asset resolution.' };
       }

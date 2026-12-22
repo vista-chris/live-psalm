@@ -96,9 +96,12 @@ Started:
 - `src/services/nativeRendererProtocol.ts` converts a SceneDocument into
   native commands. It returns `supported: false` for unsupported elements so
   the existing Chromium/WebRTC/JPEG path remains the safe fallback.
-- Native-supported subset so far: solid background, solid rectangular shapes,
-  linear gradient backgrounds, rounded solid rectangles, padded plain text and
-  local-file images (contain/cover).
+- Native-supported subset so far: solid/linear-gradient backgrounds, rounded
+  rectangles with solid/linear/radial fills, padded plain text with line
+  height/vertical alignment, and images (contain/cover).
+- Media-vault, data-URL and http images are resolved by the Electron client and
+  cached as content-addressed files through `native-renderer-cache-image` so
+  WIC can decode them; the persisted SceneDocument keeps its original asset refs.
 
 Planned:
 
@@ -113,8 +116,7 @@ Planned:
   available; preview interaction must not restart native program sources.
 - Streaming output comes from the native program texture (shared D3D11 handle
   or native encoder), removing canvas capture from the stream path too.
-- Add native gradient/image backgrounds, rounded shapes, text padding/line
-  spacing, media-library image path resolution and native media/camera/source
+- Add native image backgrounds and native media/camera/browser/NDI source
   decoders before widening the auto-switch subset.
 
 ### Phase 3 — Packaging/operations

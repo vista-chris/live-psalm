@@ -51,6 +51,10 @@ are `v<version>` and must match that version.
   text line height and top/middle/bottom vertical alignment. The control
   protocol, serializer tests and live native protocol test now exercise
   gradients, rounded shapes and multi-line text layout.
+- Native projector image layers now resolve media-vault, data-URL and http
+  images through a content-addressed cache (`native-renderer-cache-image`) so
+  WIC can open them while the persisted SceneDocument keeps its original
+  asset references.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are
