@@ -109,8 +109,6 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({
     y: number;
     elementId: string | null;
   } | null>(null);
-  const [contextSubmenu, setContextSubmenu] = React.useState<'transform' | null>(null);
-  const [sourceDialogId, setSourceDialogId] = React.useState<string | null>(null);
   const [history, setHistory] = React.useState<SceneDocument[]>(scene ? [scene] : []);
   const [historyIndex, setHistoryIndex] = React.useState(0);
   const [layerDragId, setLayerDragId] = React.useState<string | null>(null);
@@ -421,7 +419,6 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({
       y: Math.max(8, Math.min(anchorY, maxY)),
       elementId: hit?.id || null
     });
-    setContextSubmenu(null);
   };
 
   const moveState = React.useRef<{
@@ -893,23 +890,6 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({
   const contextElement = contextMenu?.elementId
     ? draft.elements.find(element => element.id === contextMenu.elementId) || null
     : null;
-  const sourceDialogElement = sourceDialogId
-    ? draft.elements.find(element => element.id === sourceDialogId) || null
-    : null;
-  const canFlipContext = Boolean(contextElement && [
-    'camera', 'videoDevice', 'display', 'window', 'browser'
-  ].includes(contextElement.type));
-  const canMirrorContext = contextElement?.type === 'camera' || contextElement?.type === 'videoDevice';
-  const canFitContext = Boolean(contextElement && 'fit' in contextElement);
-  const canOpenSourceProperties = Boolean(contextElement && (
-    contextElement.type === 'camera' || contextElement.type === 'display' ||
-    contextElement.type === 'window' || contextElement.type === 'videoDevice' ||
-    contextElement.type === 'audioInput' || contextElement.type === 'media' ||
-    contextElement.type === 'scene' || contextElement.type === 'browser'
-  ));
-  const contextSubmenuOnLeft = contextMenu
-    ? (dialogContentRef.current?.clientWidth || window.innerWidth) - contextMenu.x < 440
-    : false;
   const cropPreviewElement = cropPreview
     ? draft.elements.find(element => element.id === cropPreview.elementId) || null
     : null;
@@ -1477,12 +1457,30 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({
                       onChange={patch => patchElement(selected.id, patch, false)}
                     />
                   )}
+                  {selected.type === 'camera' && (
+                    <CameraProperties element={selected} onChange={patch => patchElement(selected.id, patch, false)} />
+                  )}
                   {selected.type === 'presentation' && (
                     <PresentationProperties
                       element={selected}
                       onChange={patch => patchElement(selected.id, patch as Partial<SceneElement>, false)}
                     />
                   )}
+                  {(selected.type === 'display' ||
+                    selected.type === 'window' ||
+                    selected.type === 'videoDevice' ||
+                    selected.type === 'audioInput' ||
+                    selected.type === 'media' ||
+                    selected.type === 'scene' ||
+                    selected.type === 'browser') && (
+                    <SourceProperties
+                      element={selected}
+                      mediaList={mediaList}
+                      currentSceneId={scene.id}
+                      onChange={patch => patchElement(selected.id, patch as Partial<SceneElement>, false)}
+                    />
+                  )}
+
                   <AnimationProperties
                     label="Element animation"
                     value={selected.animation}
@@ -1566,61 +1564,6 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({
                   <div className="truncate px-2 py-1 text-2xs text-muted-foreground">
                     {contextElement.name}
                   </div>
-                  {canFlipContext && (
-                    <div
-                      className="relative"
-                      onMouseEnter={() => setContextSubmenu('transform')}
-                    >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        aria-haspopup="menu"
-                        aria-expanded={contextSubmenu === 'transform'}
-                        onClick={() => setContextSubmenu(contextSubmenu === 'transform' ? null : 'transform')}
-                        className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-2xs hover:bg-accent"
-                      >
-                        <span>Transform</span>
-                        <span aria-hidden>▸</span>
-                      </button>
-                      {contextSubmenu === 'transform' && (
-                        <div
-                          role="menu"
-                          aria-label="Source transform"
-                          className={cn(
-                            'absolute top-0 z-[82] min-w-[12.5rem] rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-xl',
-                            contextSubmenuOnLeft ? 'right-full mr-1' : 'left-full ml-1'
-                          )}
-                        >
-                          {canMirrorContext && menuButton(
-                            `${contextElement.type === 'camera' || contextElement.type === 'videoDevice' ? 'Flip horizontally (mirror)' : 'Flip horizontally'}`,
-                            () => patchElement(contextElement.id, {
-                              mirror: !('mirror' in contextElement && contextElement.mirror)
-                            } as Partial<SceneElement>, false)
-                          )}
-                          {menuButton(
-                            `Flip vertically${contextElement.flipVertical ? '  ✓' : ''}`,
-                            () => patchElement(contextElement.id, { flipVertical: !contextElement.flipVertical }, false)
-                          )}
-                          {canFitContext && 'fit' in contextElement && (
-                            <>
-                              <div className="my-1 h-px bg-border" />
-                              <div className="px-2 py-1 text-2xs text-muted-foreground">Fit</div>
-                              {menuButton(
-                                `Contain${contextElement.fit === 'contain' ? '  ✓' : ''}`,
-                                () => patchElement(contextElement.id, { fit: 'contain' } as Partial<SceneElement>, false)
-                              )}
-                              {menuButton(
-                                `Cover${contextElement.fit === 'cover' ? '  ✓' : ''}`,
-                                () => patchElement(contextElement.id, { fit: 'cover' } as Partial<SceneElement>, false)
-                              )}
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  {canOpenSourceProperties && menuButton('Source properties…', () => setSourceDialogId(contextElement.id))}
-                  {(canFlipContext || canOpenSourceProperties) && <div className="my-1 h-px bg-border" />}
                   {contextElement.type === 'text' && !contextElement.binding &&
                     menuButton('Edit text', () => {
                       selectSingle(contextElement.id);
@@ -1672,46 +1615,6 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({
                   <div className="my-1 h-px bg-border" />
                   {menuButton('Fit to view', fitToView)}
                 </>
-              )}
-            </div>
-          </>
-        )}
-        {sourceDialogElement && (sourceDialogElement.type === 'camera' ||
-          sourceDialogElement.type === 'display' || sourceDialogElement.type === 'window' ||
-          sourceDialogElement.type === 'videoDevice' || sourceDialogElement.type === 'audioInput' ||
-          sourceDialogElement.type === 'media' || sourceDialogElement.type === 'scene' ||
-          sourceDialogElement.type === 'browser') && (
-          <>
-            <div
-              className="absolute inset-0 z-[85] bg-black/30"
-              onPointerDown={() => setSourceDialogId(null)}
-            />
-            <div
-              role="dialog"
-              aria-label="Source properties"
-              className="absolute left-1/2 top-1/2 z-[86] max-h-[85%] w-[22rem] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-md border border-border bg-card p-3 text-card-foreground shadow-2xl"
-              onPointerDown={event => event.stopPropagation()}
-            >
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="field-label">Source properties — {sourceDialogElement.name}</span>
-                <Button size="xs" variant="ghost" onClick={() => setSourceDialogId(null)}>Done</Button>
-              </div>
-              {sourceDialogElement.type === 'camera' ? (
-                <div className="flex flex-col gap-2">
-                  <CameraProperties
-                    element={sourceDialogElement}
-                    onChange={patch => patchElement(sourceDialogElement.id, patch, false)}
-                  />
-                </div>
-              ) : (
-                <div className="flex flex-col gap-2">
-                  <SourceProperties
-                    element={sourceDialogElement as SourceElement}
-                    mediaList={mediaList}
-                    currentSceneId={scene.id}
-                    onChange={patch => patchElement(sourceDialogElement.id, patch as Partial<SceneElement>, false)}
-                  />
-                </div>
               )}
             </div>
           </>
