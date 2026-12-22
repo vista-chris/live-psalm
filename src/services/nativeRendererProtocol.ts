@@ -265,6 +265,13 @@ export function buildNativeSceneProtocol(
       layerIndex += 1;
     }
   }
+  const transition = scene.transition;
+  if (transition && transition.type !== 'cut' && transition.durationMs > 0) {
+    const transitionCode =
+      transition.type === 'slide-left' ? 2 :
+      transition.type === 'zoom' ? 3 : 1;
+    lines.push(`transition ${transitionCode} ${Math.max(0, transition.durationMs)}`);
+  }
   lines.push('scene-commit');
   return { supported: true, lines };
 }

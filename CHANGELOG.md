@@ -87,6 +87,9 @@ are `v<version>` and must match that version.
   loopback LPR1 raw stream from a D3D11 staging readback of the program
   texture, and WebCodecs consumes it from a frame canvas while native
   projection is open. Native test asserts a real 640×360 LPR1 encoder frame.
+- Added native scene transitions: crossfade, previous-scene slide-out and
+  zoom/fade, serialized from each SceneDocument's transition settings.
+  Integration test commits a second scene with a real 180 ms crossfade.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are

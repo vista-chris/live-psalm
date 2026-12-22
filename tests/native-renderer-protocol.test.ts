@@ -74,7 +74,8 @@ describe('native renderer protocol', () => {
     expect(textTokens[15]).toBe('24');
     expect(textTokens[16]).toBe('1.25');
     expect(textTokens[17]).toBe('1');
-    expect(result.lines[5]).toBe('scene-commit');
+    expect(result.lines.at(-1)).toBe('scene-commit');
+    expect(result.lines).toContain('transition 1 400');
   });
 
   it('falls back to Chromium when a scene uses unsupported sources', () => {
@@ -260,5 +261,25 @@ describe('native renderer protocol', () => {
     });
     expect(result.supported).toBe(true);
     expect(result.lines[2]).toMatch(/^layer-ndi 0 0 1 1 /);
+  });
+
+  it('serializes native scene transition types and duration', () => {
+    const base = createScene('Transitions', {
+      elements: [],
+      transition: { type: 'slide-left', durationMs: 250 }
+    });
+    const slide = buildNativeSceneProtocol(base);
+    expect(slide.lines).toContain('transition 2 250');
+    expect(slide.lines.at(-1)).toBe('scene-commit');
+    const cut = buildNativeSceneProtocol({
+      ...base,
+      transition: { type: 'cut', durationMs: 500 }
+    });
+    expect(cut.lines.some(line => line.startsWith('transition '))).toBe(false);
+    const zoom = buildNativeSceneProtocol({
+      ...base,
+      transition: { type: 'zoom', durationMs: 300 }
+    });
+    expect(zoom.lines).toContain('transition 3 300');
   });
 });

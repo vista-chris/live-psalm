@@ -146,7 +146,7 @@ async function testControlProtocol() {
   try {
     const ready = await waitForEvent('ready');
     assert.strictEqual(ready.backend, 'Direct3D 11');
-    assert.strictEqual(ready.renderer, '0.12.0');
+    assert.strictEqual(ready.renderer, '0.13.0');
     send([
       'scene-begin 1920 1080',
       'background-gradient 6 8 18 255 20 25 40 255 135',
@@ -206,6 +206,13 @@ async function testControlProtocol() {
     assert.deepStrictEqual(encoderFrame, {
       magic: 'LPR1', width: 640, height: 360, format: 1, payload: 640 * 360 * 4
     });
+    events.length = 0;
+    send(['scene-begin 1920 1080', 'background 0 0 0 255', 'transition 1 180', 'scene-commit']);
+    const transitionScene = await waitForEvent('scene');
+    assert.strictEqual(transitionScene.layers, 0);
+    send(['present']);
+    const transitionFrame = await waitForEvent('presented');
+    assert.strictEqual(transitionFrame.ok, true);
     send(['projector-clear', 'quit']);
     await new Promise(resolve => child.once('exit', resolve));
     return { ready, scene, presented };

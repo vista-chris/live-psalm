@@ -1905,9 +1905,13 @@ int runControl(const std::string &sizeArgument) {
   UINT frameStagingWidth = 0;
   UINT frameStagingHeight = 0;
   uint64_t lastFrameServedAt = 0;
+  Target transitionSnapshot;
+  uint64_t transitionStartedAt = 0;
+  float transitionDurationMs = 0.0f;
+  bool transitionActive = false;
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.12.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.13.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1,\"framePort\":%u}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight, framePort);
   std::fflush(stdout);
@@ -2029,9 +2033,29 @@ int runControl(const std::string &sizeArgument) {
       layer.fit = numeric(tokens[5], 0.0f) != 0.0f ? 1 : 0;
       layer.imagePath = utf8ToWide(decodeBase64(tokens[6]));
       pendingScene.layers.push_back(layer);
+    } else if (command == "transition" && tokens.size() >= 3) {
+      pendingScene.transitionType = std::max(0, std::min(3, static_cast<int>(numeric(tokens[1], 0.0f))));
+      pendingScene.transitionDurationMs = std::max(0.0f, numeric(tokens[2], 0.0f));
     } else if (command == "scene-commit") {
+      const uint64_t commitNow = GetTickCount64();
+      const bool hasTransition = sceneReady && pendingScene.transitionType > 0 &&
+                                 pendingScene.transitionDurationMs > 0.0f;
+      if (hasTransition) {
+        if (!transitionSnapshot.texture) {
+          createTarget(gpu, programWidth, programHeight, transitionSnapshot);
+        }
+        if (transitionSnapshot.texture) {
+          renderScene(gpu, transitionSnapshot, activeScene,
+                      static_cast<float>(commitNow - sceneStartedAt));
+          transitionStartedAt = commitNow;
+          transitionDurationMs = pendingScene.transitionDurationMs;
+          transitionActive = true;
+        }
+      } else {
+        transitionActive = false;
+      }
       activeScene = pendingScene;
-      sceneStartedAt = GetTickCount64();
+      sceneStartedAt = commitNow;
       sceneReady = true;
       dirty = true;
       std::printf("{\"event\":\"scene\",\"width\":%d,\"height\":%d,\"layers\":%zu}\n",
@@ -2107,12 +2131,46 @@ int runControl(const std::string &sizeArgument) {
     const bool animated = sceneReady && sceneHasAnimation(activeScene);
     const bool frameStreaming = sceneReady && !frameClients.empty();
     const uint64_t nowTick = GetTickCount64();
-    if (!dirty && (animated || frameStreaming) && nowTick - lastRenderAt < 15) {
+    if (transitionActive && transitionDurationMs > 0.0f &&
+        static_cast<float>(nowTick - transitionStartedAt) >= transitionDurationMs) {
+      transitionActive = false;
+    }
+    const bool transitioning = transitionActive;
+    if (!dirty && (animated || frameStreaming || transitioning) && nowTick - lastRenderAt < 15) {
       Sleep(4);
       continue;
     }
-    if ((dirty && sceneReady) || animated || frameStreaming) {
+    if ((dirty && sceneReady) || animated || frameStreaming || transitioning) {
       renderScene(gpu, program, activeScene, static_cast<float>(nowTick - sceneStartedAt));
+      if (transitioning && transitionSnapshot.texture) {
+        const float progress = std::max(0.0f, std::min(1.0f, static_cast<float>(nowTick - transitionStartedAt) /
+                                                                   transitionDurationMs));
+        ID2D1DeviceContext *context = gpu.d2dContext;
+        context->SetTarget(program.d2dTarget);
+        context->BeginDraw();
+        context->SetTransform(D2D1::Matrix3x2F::Identity());
+        const D2D1_RECT_F fullRect = D2D1::RectF(0.0f, 0.0f, static_cast<float>(programWidth),
+                                                  static_cast<float>(programHeight));
+        if (activeScene.transitionType == 2) {  // previous scene slides out to the left
+          context->SetTransform(D2D1::Matrix3x2F::Translation(-progress * programWidth, 0.0f));
+          context->DrawBitmap(transitionSnapshot.d2dTarget, fullRect, 1.0f,
+                              D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, nullptr);
+        } else if (activeScene.transitionType == 3) {  // previous scene zooms/fades out
+          const float centerX = programWidth * 0.5f;
+          const float centerY = programHeight * 0.5f;
+          const float zoom = 1.0f + 0.18f * progress;
+          context->SetTransform(D2D1::Matrix3x2F::Translation(centerX, centerY) *
+                                D2D1::Matrix3x2F::Scale(zoom, zoom) *
+                                D2D1::Matrix3x2F::Translation(-centerX, -centerY));
+          context->DrawBitmap(transitionSnapshot.d2dTarget, fullRect, 1.0f - progress,
+                              D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, nullptr);
+        } else {  // crossfade
+          context->DrawBitmap(transitionSnapshot.d2dTarget, fullRect, 1.0f - progress,
+                              D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, nullptr);
+        }
+        context->SetTransform(D2D1::Matrix3x2F::Identity());
+        context->EndDraw();
+      }
       bool presented = true;
       for (ProjectorWindow &projector : projectors) {
         Target backbuffer{};
@@ -2151,6 +2209,7 @@ int runControl(const std::string &sizeArgument) {
   frameClients.clear();
   if (frameListener != INVALID_SOCKET) closesocket(frameListener);
   release(frameStaging);
+  destroyTarget(transitionSnapshot);
   destroyTarget(program);
   destroyGpu(gpu);
   std::printf("{\"event\":\"stopped\"}\n");
@@ -2161,7 +2220,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.12.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.13.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -2172,6 +2231,7 @@ int printStatus() {
       "\"gdi-screen-window-capture\","
       "\"ndi-raw-texture\","
       "\"program-frame-server\","
+      "\"scene-transitions\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {

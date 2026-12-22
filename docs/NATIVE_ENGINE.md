@@ -69,6 +69,8 @@ Implemented:
   that DirectWrite text was rasterised into the program texture.
 - The control loop repaints animated scenes continuously (~60 fps) and
   evaluates entrance/loop motion from the scene-commit clock.
+- Scene commits support native transitions: crossfade, previous-scene slide-out
+  and zoom/fade, rendered from a previous-program snapshot at program size.
 - Line-oriented control protocol (`--control [--size WxH]`) for the Electron
   host: `scene-begin`, `background`, `layer-solid`, `layer-text`, `layer-image`,
   `scene-commit`, `projector-add fullscreen <index>|window`,
@@ -100,6 +102,8 @@ Control protocol encoding:
   1 fade-in, 2 slide-left, 3 slide-right, 4 slide-up, 5 slide-down, 6 zoom-in,
   7 pulse, 8 float, 9 spin, 10 shake. Easing: 0 linear, 1 ease-out (default),
   2 ease-in-out.
+- `transition TYPE DURATION_MS` sets the next scene-commit transition
+  (1 crossfade, 2 slide-left, 3 zoom/fade); omit it for a cut.
 
 Build: `npm run build:native:win` → `native/render/live_psalms_renderer.exe`
 
@@ -121,8 +125,8 @@ Planned:
   hardening and audio sync still remain.
 - Presentation: design-snapshot slides use the raw texture path; fully native
   slide/theme object rendering is still a follow-up.
-- Element/group animation presets are evaluated on the native render clock;
-  full scene-to-scene transition rendering still remains.
+- Element/group animation presets and scene-level crossfade/slide/zoom
+  transitions are evaluated on the native render clock.
 - Scene JSON control protocol generated from the existing SceneDocument model.
 
 ### Phase 2 — Electron control bridge and parity switch
