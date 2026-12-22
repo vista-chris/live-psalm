@@ -159,6 +159,8 @@ are `v<version>` and must match that version.
   as aliased custom fonts (`register-font`), so lyric/theme text uses the
   uploaded font instead of falling back to a system family. Renderer 0.29.0
   with `custom-font-files`.
+- Rebuilt Windows installer/portable packages with renderer 0.29.0 including
+  the custom slide-font fix; packaged status/self-test verified.
 - Native projection now refreshes when the live slide or theme changes, not
   only when the scene document changes; scene control updates are serialized
   to avoid concurrent scene-event races.
