@@ -50,6 +50,7 @@ namespace {
 
 const wchar_t *kWindowClass = L"LivePsalmsNativeProjector";
 bool gQuitOnDestroy = true;
+std::vector<RECT> monitorRects();
 
 template <typename T>
 void release(T *&p) {
@@ -74,7 +75,9 @@ struct Gpu {
   IWICImagingFactory *wicFactory = nullptr;
   std::unordered_map<std::wstring, ID2D1Bitmap1 *> images;
   std::unordered_map<std::wstring, struct MediaState *> media;
+  std::unordered_map<std::wstring, struct CaptureState *> captures;
   unsigned long long mediaFramesDecoded = 0;
+  unsigned long long captureFramesCaptured = 0;
   bool hardware = false;
 };
 
@@ -90,6 +93,19 @@ struct MediaState {
   bool failed = false;
   bool hasFrame = false;
   LONG stride = 0;
+};
+
+struct CaptureState {
+  HDC memoryDC = nullptr;
+  HBITMAP bitmapHandle = nullptr;
+  void *bits = nullptr;
+  UINT width = 0;
+  UINT height = 0;
+  uint64_t nextCaptureAt = 0;
+  ID2D1Bitmap *bitmap = nullptr;
+  bool failed = false;
+  RECT sourceRect{};
+  HWND hwnd = nullptr;
 };
 
 struct Target {
@@ -157,6 +173,15 @@ void destroyGpu(Gpu &gpu) {
     }
   }
   gpu.media.clear();
+  for (auto &entry : gpu.captures) {
+    if (entry.second) {
+      release(entry.second->bitmap);
+      if (entry.second->memoryDC) DeleteDC(entry.second->memoryDC);
+      if (entry.second->bitmapHandle) DeleteObject(entry.second->bitmapHandle);
+      delete entry.second;
+    }
+  }
+  gpu.captures.clear();
   for (auto &image : gpu.images) release(image.second);
   gpu.images.clear();
   release(gpu.wicFactory);
@@ -653,6 +678,103 @@ ID2D1Bitmap *mediaBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
   return state->bitmap;
 }
 
+bool parseCaptureSource(const std::wstring &sourceId, CaptureState &state) {
+  if (sourceId.rfind(L"screen:", 0) == 0) {
+    const std::wstring rest = sourceId.substr(7);
+    const size_t colon = rest.find(L':');
+    const int index = std::max(0, static_cast<int>(std::wcstol(rest.substr(0, colon).c_str(), nullptr, 10)));
+    const std::vector<RECT> monitors = monitorRects();
+    if (index >= static_cast<int>(monitors.size())) return false;
+    state.sourceRect = monitors[static_cast<size_t>(index)];
+    state.width = static_cast<UINT>(state.sourceRect.right - state.sourceRect.left);
+    state.height = static_cast<UINT>(state.sourceRect.bottom - state.sourceRect.top);
+    return state.width > 0 && state.height > 0;
+  }
+  if (sourceId.rfind(L"window:", 0) == 0) {
+    const std::wstring rest = sourceId.substr(7);
+    const size_t colon = rest.find(L':');
+    const unsigned long long handle = std::wcstoull(rest.substr(0, colon).c_str(), nullptr, 10);
+    state.hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(handle));
+    RECT bounds{};
+    if (!state.hwnd || !IsWindow(state.hwnd) || !GetClientRect(state.hwnd, &bounds)) return false;
+    state.width = static_cast<UINT>(bounds.right - bounds.left);
+    state.height = static_cast<UINT>(bounds.bottom - bounds.top);
+    return state.width > 0 && state.height > 0;
+  }
+  return false;
+}
+
+CaptureState *openCaptureSource(Gpu &gpu, const std::wstring &sourceId) {
+  CaptureState *state = new CaptureState();
+  if (!parseCaptureSource(sourceId, *state)) {
+    state->failed = true;
+    return state;
+  }
+  state->memoryDC = CreateCompatibleDC(nullptr);
+  BITMAPINFO info{};
+  info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  info.bmiHeader.biWidth = static_cast<LONG>(state->width);
+  info.bmiHeader.biHeight = -static_cast<LONG>(state->height);
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  info.bmiHeader.biCompression = BI_RGB;
+  state->bitmapHandle = CreateDIBSection(state->memoryDC, &info, DIB_RGB_COLORS, &state->bits, nullptr, 0);
+  if (!state->memoryDC || !state->bitmapHandle || !state->bits) {
+    state->failed = true;
+    return state;
+  }
+  SelectObject(state->memoryDC, state->bitmapHandle);
+  const D2D1_BITMAP_PROPERTIES properties = D2D1::BitmapProperties(
+      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96.0f, 96.0f);
+  HRESULT hr = gpu.d2dContext->CreateBitmap(D2D1::SizeU(state->width, state->height), state->bits,
+                                            state->width * 4, properties, &state->bitmap);
+  if (FAILED(hr) || !state->bitmap) state->failed = true;
+  return state;
+}
+
+bool captureScreenFrame(Gpu &gpu, CaptureState &state) {
+  if (state.failed || !state.memoryDC || !state.bits) return false;
+  if (state.hwnd) {
+    HDC windowDC = GetWindowDC(state.hwnd);
+    if (!windowDC) return false;
+    const BOOL copied = BitBlt(state.memoryDC, 0, 0, static_cast<int>(state.width),
+                               static_cast<int>(state.height), windowDC, 0, 0, SRCCOPY | CAPTUREBLT);
+    ReleaseDC(state.hwnd, windowDC);
+    if (!copied) return false;
+  } else {
+    HDC screenDC = GetDC(nullptr);
+    if (!screenDC) return false;
+    const BOOL copied = BitBlt(state.memoryDC, 0, 0, static_cast<int>(state.width),
+                               static_cast<int>(state.height), screenDC, state.sourceRect.left,
+                               state.sourceRect.top, SRCCOPY | CAPTUREBLT);
+    ReleaseDC(nullptr, screenDC);
+    if (!copied) return false;
+  }
+  state.bitmap->CopyFromMemory(nullptr, state.bits, state.width * 4);
+  gpu.captureFramesCaptured += 1;
+  return true;
+}
+
+ID2D1Bitmap *captureBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
+  const std::wstring &sourceId = layer.imagePath;
+  auto existing = gpu.captures.find(sourceId);
+  CaptureState *state = nullptr;
+  if (existing == gpu.captures.end()) {
+    state = openCaptureSource(gpu, sourceId);
+    gpu.captures.emplace(sourceId, state);
+    if (!state->failed) captureScreenFrame(gpu, *state);
+    state->nextCaptureAt = static_cast<uint64_t>(std::max(0.0f, timeMs)) + 33;
+  } else {
+    state = existing->second;
+  }
+  if (!state || state->failed) return nullptr;
+  if (static_cast<uint64_t>(std::max(0.0f, timeMs)) >= state->nextCaptureAt) {
+    captureScreenFrame(gpu, *state);
+    state->nextCaptureAt = static_cast<uint64_t>(std::max(0.0f, timeMs)) + 33;
+  }
+  return state->bitmap;
+}
+
 void drawFittedBitmap(ID2D1DeviceContext *context, ID2D1Bitmap *bitmap, const D2D1_RECT_F &rect, int fit,
                       float opacity) {
   const D2D1_SIZE_F imageSize = bitmap->GetSize();
@@ -758,7 +880,10 @@ Motion layerMotion(const Layer &layer, float timeMs) {
 
 bool sceneHasAnimation(const Scene &scene) {
   for (const Layer &layer : scene.layers) {
-    if (layer.animationPreset > 0 || layer.kind == LayerKind::Media || layer.kind == LayerKind::Camera) return true;
+    if (layer.animationPreset > 0 || layer.kind == LayerKind::Media || layer.kind == LayerKind::Camera ||
+        layer.kind == LayerKind::Capture) {
+      return true;
+    }
   }
   return false;
 }
@@ -928,6 +1053,9 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
     } else if ((layer.kind == LayerKind::Media && !layer.imagePath.empty()) ||
                layer.kind == LayerKind::Camera) {
       ID2D1Bitmap *bitmap = mediaBitmap(gpu, layer, timeMs);
+      if (bitmap) drawFittedBitmap(context, bitmap, rect, layer.fit, motion.opacity);
+    } else if (layer.kind == LayerKind::Capture && !layer.imagePath.empty()) {
+      ID2D1Bitmap *bitmap = captureBitmap(gpu, layer, timeMs);
       if (bitmap) drawFittedBitmap(context, bitmap, rect, layer.fit, motion.opacity);
     } else if (layer.kind == LayerKind::Image && !layer.imagePath.empty()) {
       ID2D1Bitmap1 *bitmap = imageBitmap(gpu, layer.imagePath);
@@ -1454,7 +1582,7 @@ int runControl(const std::string &sizeArgument) {
   const std::vector<RECT> monitors = monitorRects();
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.9.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.10.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight);
   std::fflush(stdout);
@@ -1562,6 +1690,13 @@ int runControl(const std::string &sizeArgument) {
       layer.mirror = numeric(tokens[6], 0.0f) != 0.0f;
       layer.deviceIndex = std::max(0, static_cast<int>(numeric(tokens[7], 0.0f)));
       pendingScene.layers.push_back(layer);
+    } else if (command == "layer-capture" && tokens.size() >= 7) {
+      Layer layer;
+      layer.kind = LayerKind::Capture;
+      layer.rect = {numeric(tokens[1]), numeric(tokens[2]), numeric(tokens[3]), numeric(tokens[4])};
+      layer.fit = numeric(tokens[5], 0.0f) != 0.0f ? 1 : 0;
+      layer.imagePath = utf8ToWide(decodeBase64(tokens[6]));
+      pendingScene.layers.push_back(layer);
     } else if (command == "scene-commit") {
       activeScene = pendingScene;
       sceneStartedAt = GetTickCount64();
@@ -1657,9 +1792,9 @@ int runControl(const std::string &sizeArgument) {
       if (dirty) {
         std::printf(
             "{\"event\":\"presented\",\"frame\":%u,\"projectors\":%zu,\"ok\":%s,"
-            "\"program\":\"%ux%u\",\"animated\":%s,\"mediaFrames\":%llu}\n",
+            "\"program\":\"%ux%u\",\"animated\":%s,\"mediaFrames\":%llu,\"captureFrames\":%llu}\n",
             framesPresented, projectors.size(), presented ? "true" : "false", programWidth, programHeight,
-            animated ? "true" : "false", gpu.mediaFramesDecoded);
+            animated ? "true" : "false", gpu.mediaFramesDecoded, gpu.captureFramesCaptured);
         std::fflush(stdout);
       }
       dirty = false;
@@ -1680,7 +1815,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.9.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.10.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -1688,6 +1823,7 @@ int printStatus() {
       "\"animation-timeline\","
       "\"media-foundation-video\","
       "\"media-foundation-camera\","
+      "\"gdi-screen-window-capture\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {

@@ -7,6 +7,7 @@ import {
 import {
   createImageElement,
   createCameraElement,
+  createCaptureElement,
   createMediaElement,
   createScene,
   createShapeElement,
@@ -193,5 +194,22 @@ describe('native renderer protocol', () => {
       frame: { x: 0, y: 0, width: 1920, height: 1080 }
     });
     expect(buildNativeSceneProtocol(createScene('Specific camera', { elements: [specific] })).supported).toBe(false);
+  });
+
+  it('serializes desktop and window capture layers', () => {
+    const display = createCaptureElement('display', {
+      sourceId: 'screen:1:0',
+      fit: 'cover',
+      frame: { x: 0, y: 0, width: 1920, height: 1080 }
+    });
+    const displayResult = buildNativeSceneProtocol(createScene('Display', { elements: [display] }));
+    expect(displayResult.supported).toBe(true);
+    expect(displayResult.lines[2]).toMatch(/^layer-capture 0 0 1 1 1 /);
+    expect(decodeNativeBase64(displayResult.lines[2].split(' ')[6])).toBe('screen:1:0');
+    const window = createCaptureElement('window', {
+      sourceId: 'window:12345:0',
+      frame: { x: 0, y: 0, width: 1920, height: 1080 }
+    });
+    expect(buildNativeSceneProtocol(createScene('Window', { elements: [window] })).supported).toBe(true);
   });
 });

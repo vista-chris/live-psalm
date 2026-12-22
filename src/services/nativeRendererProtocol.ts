@@ -207,6 +207,14 @@ export function buildNativeSceneProtocol(
         `layer-media ${rect} ${element.fit === 'cover' ? 1 : 0} ${element.loop ? 1 : 0} ${nativeBase64(source)}`
       );
       emitted = true;
+    } else if (element.type === 'display' || element.type === 'window') {
+      if (!element.sourceId) {
+        return { supported: false, lines: [], reason: 'Capture source id is missing.' };
+      }
+      lines.push(
+        `layer-capture ${rect} ${element.fit === 'cover' ? 1 : 0} ${nativeBase64(element.sourceId)}`
+      );
+      emitted = true;
     } else if (element.type === 'camera') {
       if (element.deviceId && element.deviceId !== 'default') {
         return { supported: false, lines: [], reason: 'Specific camera device mapping is not native yet.' };

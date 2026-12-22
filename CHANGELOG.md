@@ -68,7 +68,9 @@ are `v<version>` and must match that version.
   and fall back to the existing Electron feed for unsupported live scenes.
 - Added native camera capture through Media Foundation video device sources
   with fit/mirror rendering and layer-camera protocol support. Specific opaque
-  browser device IDs and desktop/window capture are still fallback-only.
+  browser device IDs are still fallback-only.
+- Added native GDI desktop and window capture layers (`layer-capture`) with
+  fit/cover drawing; the native protocol test now captures a real screen frame.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are
