@@ -77,10 +77,23 @@ Planned:
 
 ### Phase 2 — Electron control bridge and parity switch
 
+Started:
+
+- `electron/native-renderer-host.cjs` owns the renderer process, frames stdout
+  JSON events, awaits acknowledgements and implements start/stop, scene apply,
+  projector add/clear and present.
+- Main-process IPC channels: `native-renderer-status`,
+  `native-renderer-ensure`, `native-renderer-scene`,
+  `native-renderer-projector-add`, `native-renderer-projector-clear`,
+  `native-renderer-present`, `native-renderer-stop`.
+- `src/services/nativeRendererProtocol.ts` converts a SceneDocument into
+  native commands. It returns `supported: false` for unsupported elements so
+  the existing Chromium/WebRTC/JPEG path remains the safe fallback.
+- Native-supported subset so far: solid background, solid rectangular shapes,
+  plain text and local-file images (contain/cover).
+
 Planned:
 
-- Main process starts one native host and sends scene/layer updates over a
-  local control protocol (stdin JSON or named pipe).
 - Projector commands map the existing monitor choices to native windows.
 - Electron `ProgramFeedView` becomes a fallback until every element type used
   by a scene is supported natively; then it switches to the native path.
@@ -88,6 +101,9 @@ Planned:
   available; preview interaction must not restart native program sources.
 - Streaming output comes from the native program texture (shared D3D11 handle
   or native encoder), removing canvas capture from the stream path too.
+- Add native gradient/image backgrounds, rounded shapes, text padding/line
+  spacing, media-library image path resolution and native media/camera/source
+  decoders before widening the auto-switch subset.
 
 ### Phase 3 — Packaging/operations
 

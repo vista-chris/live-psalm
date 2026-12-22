@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildNativeSceneProtocol,
+  nativeBase64,
+  nativeColor
+} from '../src/services/nativeRendererProtocol';
+import {
+  createImageElement,
+  createMediaElement,
+  createScene,
+  createShapeElement,
+  createTextElement
+} from '../src/scene/types';
+
+function decodeNativeBase64(value: string) {
+  return Buffer.from(value, 'base64').toString('utf8');
+}
+
+describe('native renderer protocol', () => {
+  it('parses scene colours into RGBA protocol channels', () => {
+    expect(nativeColor('#0e0e10')).toEqual([14, 14, 16, 255]);
+    expect(nativeColor('#fff')).toEqual([255, 255, 255, 255]);
+    expect(nativeColor('rgba(10, 20, 30, 0.5)')).toEqual([10, 20, 30, 128]);
+    expect(nativeColor('not-a-colour')).toBeNull();
+    expect(decodeNativeBase64(nativeBase64('LIVE — Ψαλμοί'))).toBe('LIVE — Ψαλμοί');
+  });
+
+  it('serializes solid backgrounds, shapes, text and local images', () => {
+    const text = createTextElement({
+      content: 'Welcome to worship',
+      fontFamily: 'Segoe UI',
+      fontSize: 72,
+      fontWeight: '700',
+      color: '#fefefe',
+      shadow: true,
+      binding: null,
+      letterSpacing: 0,
+      backgroundOpacity: 0,
+      frame: { x: 160, y: 120, width: 1600, height: 300 },
+      zIndex: 2
+    });
+    const shape = createShapeElement({
+      fill: 'rgba(10, 10, 12, 0.72)',
+      fillType: 'solid',
+      frame: { x: 0, y: 820, width: 1920, height: 180 },
+      zIndex: 1
+    });
+    const image = createImageElement({
+      src: 'C:\\Live Psalms\\media\\logo.png',
+      fit: 'contain',
+      frame: { x: 1600, y: 80, width: 200, height: 120 },
+      zIndex: 0
+    });
+    const scene = createScene('Native protocol test', {
+      canvas: { width: 1920, height: 1080, background: { type: 'solid', color: '#0e0e10' } },
+      elements: [text, shape, image]
+    });
+    const result = buildNativeSceneProtocol(scene);
+    expect(result.supported).toBe(true);
+    expect(result.lines[0]).toBe('scene-begin 1920 1080');
+    expect(result.lines[1]).toBe('background 14 14 16 255');
+    expect(result.lines[2]).toMatch(/^layer-image 0\.833333 0\.074074 0\.104167 0\.111111 0 /);
+    expect(decodeNativeBase64(result.lines[2].split(' ')[6])).toBe('C:\\Live Psalms\\media\\logo.png');
+    expect(result.lines[3]).toBe('layer-solid 0 0.759259 1 0.166667 10 10 12 184');
+    expect(result.lines[4]).toMatch(/^layer-text 0\.083333 0\.111111 0\.833333 0\.277778 72 700 1 1 254 254 254 255 /);
+    const textTokens = result.lines[4].split(' ');
+    expect(decodeNativeBase64(textTokens[13])).toBe('Segoe UI');
+    expect(decodeNativeBase64(textTokens[14])).toBe('Welcome to worship');
+    expect(result.lines[5]).toBe('scene-commit');
+  });
+
+  it('falls back to Chromium when a scene uses unsupported sources', () => {
+    const base = {
+      canvas: { width: 1920, height: 1080, background: { type: 'solid' as const, color: '#000000' } }
+    };
+    const media = createMediaElement({ src: 'https://example.com/loop.mp4' });
+    expect(buildNativeSceneProtocol(createScene('Media', { ...base, elements: [media] }))).toMatchObject({
+      supported: false,
+      reason: expect.stringContaining('media sources')
+    });
+    const gradient = createScene('Gradient', {
+      canvas: { width: 1920, height: 1080, background: { type: 'gradient', from: '#000000', to: '#ffffff' } }
+    });
+    expect(buildNativeSceneProtocol(gradient).supported).toBe(false);
+  });
+});

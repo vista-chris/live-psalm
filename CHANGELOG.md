@@ -36,6 +36,10 @@ are `v<version>` and must match that version.
 - Added WIC image-layer decoding into cached Direct2D bitmaps with contain and
   cover fitting; the control-protocol integration test now presents a scene
   containing an image.
+- Added the Electron-side `NativeRendererHost`, main-process IPC channels for
+  scene sync/projector lifecycle/presentation, and a conservative
+  SceneDocument→native protocol serializer. Scenes with unsupported elements
+  still use the existing Chromium/WebRTC/JPEG path.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are

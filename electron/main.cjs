@@ -18,6 +18,7 @@ const { BroadcastDiagnostics } = require('./broadcast-diagnostics.cjs');
 const { attachRendererLifecycle } = require('./renderer-lifecycle.cjs');
 const { SseHub } = require('./sse-hub.cjs');
 const { programMirrorEnabledForOutput, programMirrorFeedQuery } = require('./output-display-mode.cjs');
+const { NativeRendererHost } = require('./native-renderer-host.cjs');
 const {
   BroadcastSessionRegistry,
   raceWithCancellation,
@@ -2579,6 +2580,33 @@ function getNdiReceiverPath() {
   return null;
 }
 
+function getNativeRendererPath() {
+  if (process.platform !== 'win32') return null;
+  const binName = 'live_psalms_renderer.exe';
+  const asarSegment = `app.asar${path.sep}`;
+  const candidates = [
+    path.join(process.resourcesPath || '', 'app.asar.unpacked', 'native', 'render', binName),
+    path.join(process.resourcesPath || '', 'native', 'render', binName),
+    path.join(__dirname, '..', 'native', 'render', binName)
+  ];
+  for (const candidate of candidates) {
+    if (candidate && !candidate.includes(asarSegment) && fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+let nativeRendererHost = null;
+let nativeRendererPeer = null;
+
+function ensureNativeRendererHost() {
+  const executable = getNativeRendererPath();
+  if (!executable) throw new Error('Native renderer binary is not available. Run npm run build:native:win.');
+  if (!nativeRendererHost) {
+    nativeRendererHost = new NativeRendererHost(executable, { size: '1280x720' });
+  }
+  return nativeRendererHost;
+}
+
 // The receiver is a native build, so a source checkout without a compiled
 // binary still has to explain how to produce one.
 function ndiReceiverMissingMessage() {
@@ -2609,6 +2637,77 @@ registerHandle('get-native-engine-status', async () => {
   const res = await runNativeEngine(['--status'], 2500);
   if (res && res.available) return res;
   return { available: false, engine: 'ffmpeg-fallback' };
+});
+
+registerHandle('native-renderer-status', async () => {
+  const executable = getNativeRendererPath();
+  if (!executable) return { available: false, error: 'Native renderer binary not built.' };
+  return await new Promise(resolve => {
+    execFile(executable, ['--status'], { timeout: 2500 }, (error, stdout = '') => {
+      try {
+        const status = JSON.parse(stdout.trim());
+        resolve({ available: !error && Boolean(status.ok), ...status, path: executable });
+      } catch {
+        resolve({ available: false, error: error?.message || 'Native renderer status failed.' });
+      }
+    });
+  });
+});
+
+registerHandle('native-renderer-ensure', async () => {
+  const host = ensureNativeRendererHost();
+  return await host.start();
+});
+
+registerHandle('native-renderer-scene', async (event, lines) => {
+  if (!Array.isArray(lines) || lines.length === 0 || lines.length > 20000 ||
+      lines.some(line => typeof line !== 'string' || line.length > 200000)) {
+    return { success: false, error: 'Invalid native scene command list.' };
+  }
+  if (nativeRendererPeer && nativeRendererPeer !== event.sender.id) {
+    return { success: false, error: 'The native renderer is owned by another window.' };
+  }
+  nativeRendererPeer = event.sender.id;
+  event.sender.once('destroyed', () => {
+    if (nativeRendererPeer === event.sender.id) nativeRendererPeer = null;
+  });
+  const host = ensureNativeRendererHost();
+  const scene = await host.applyScene(lines);
+  return { success: true, scene };
+});
+
+registerHandle('native-renderer-projector-add', async (_event, options) => {
+  const host = ensureNativeRendererHost();
+  const projector = await host.addProjector({
+    fullscreen: Boolean(options?.fullscreen),
+    monitor: Number(options?.monitor) || 0
+  });
+  return { success: true, projector };
+});
+
+registerHandle('native-renderer-projector-clear', async () => {
+  if (!nativeRendererHost) return { success: true, projector: { count: 0 } };
+  return { success: true, projector: await nativeRendererHost.clearProjectors() };
+});
+
+registerHandle('native-renderer-present', async () => {
+  const host = ensureNativeRendererHost();
+  return { success: true, presented: await host.present() };
+});
+
+registerHandle('native-renderer-stop', async () => {
+  if (nativeRendererHost) await nativeRendererHost.stop();
+  nativeRendererHost = null;
+  nativeRendererPeer = null;
+  return { success: true };
+});
+
+app.on('before-quit', () => {
+  if (nativeRendererHost) {
+    const host = nativeRendererHost;
+    nativeRendererHost = null;
+    void host.stop().catch(() => {});
+  }
 });
 
 const activeMjpegProxies = new Map();
