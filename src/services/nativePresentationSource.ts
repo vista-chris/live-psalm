@@ -20,6 +20,13 @@ export function getNativePresentationTheme(): Theme | null {
   return currentTheme;
 }
 
+export function subscribeNativePresentationChanges(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 /**
  * Publishes a design-snapshot slide as an RGBA raw texture for the native
  * renderer. Lyric slides without a snapshot remain on the Chromium fallback.
@@ -64,11 +71,12 @@ export function setNativePresentationSlide(slide: Slide | null) {
   if (currentSlide === slide) return;
   currentSlide = slide;
   listeners.forEach(listener => listener());
-  if (publishStarted) void publishPresentationSlide(slide);
 }
 
 export function setNativePresentationTheme(theme: Theme | null) {
+  if (currentTheme === theme) return;
   currentTheme = theme;
+  listeners.forEach(listener => listener());
 }
 
 export function refreshNativePresentationTexture(): Promise<void> {

@@ -100,6 +100,9 @@ are `v<version>` and must match that version.
 - Hardened the native encoder raw stream to send complete frames or drop a
   stalled client after 250 ms; Native test now verifies the full 640×360 RGBA
   payload arrives. Crop/blur elements now explicitly fall back to Chromium.
+- Native projection now refreshes when the live slide or theme changes, not
+  only when the scene document changes; scene control updates are serialized
+  to avoid concurrent scene-event races.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are

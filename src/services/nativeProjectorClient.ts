@@ -6,7 +6,8 @@ import {
   getNativePresentationSlide,
   getNativePresentationTheme,
   NATIVE_PRESENTATION_SOURCE_URL,
-  refreshNativePresentationTexture
+  refreshNativePresentationTexture,
+  subscribeNativePresentationChanges
 } from './nativePresentationSource';
 import {
   buildNativeSceneProtocol,
@@ -283,7 +284,10 @@ async function protocolForActiveScene(): Promise<NativeSceneProtocol> {
  * rendered once into the shared program texture; unsupported scenes close the
  * native projector rather than showing a stale or partial program.
  */
-export async function syncNativeProjectorScene(): Promise<{ success: boolean; reason?: string }> {
+let sceneSyncQueue: Promise<{ success: boolean; reason?: string }> =
+  Promise.resolve({ success: true });
+
+async function syncNativeProjectorSceneNow(): Promise<{ success: boolean; reason?: string }> {
   const ipc = getElectronIpc();
   if (!ipc) return { success: false, reason: 'Native projector needs the desktop app.' };
   const protocol = await protocolForActiveScene();
@@ -294,6 +298,16 @@ export async function syncNativeProjectorScene(): Promise<{ success: boolean; re
   const result = await ipc.invoke('native-renderer-scene', protocol.lines);
   if (!result?.success) return { success: false, reason: result?.error || 'Native scene update failed.' };
   return { success: true };
+}
+
+/**
+ * Scene updates can come from both the scene library and the live slide/theme.
+ * Serialize them so control-protocol scene events can never cross-resolve.
+ */
+export function syncNativeProjectorScene(): Promise<{ success: boolean; reason?: string }> {
+  const run = sceneSyncQueue.catch(() => ({ success: false })).then(syncNativeProjectorSceneNow);
+  sceneSyncQueue = run;
+  return run;
 }
 
 /** Opens one native D3D11 projector for the live program on the chosen display. */
@@ -349,11 +363,17 @@ export async function closeNativeProgramProjectors(): Promise<void> {
 
 /** Called once by App while native projection is open; tracks live scene changes. */
 export function startNativeSceneSync(): () => void {
-  return sceneLibrary.subscribe(() => {
+  const sync = () => {
     if (!nativeProjectorOpen) return;
     void syncNativeProjectorScene().catch(error => {
       console.warn('Native projector scene sync failed', error);
       void closeNativeProgramProjectors();
     });
-  });
+  };
+  const unsubscribeScene = sceneLibrary.subscribe(sync);
+  const unsubscribePresentation = subscribeNativePresentationChanges(sync);
+  return () => {
+    unsubscribeScene();
+    unsubscribePresentation();
+  };
 }

@@ -61,6 +61,10 @@ Implemented:
   and serialize as native text layers. When a presentation snapshot is present,
   slide-bound text is skipped exactly like the Chromium renderer to avoid
   drawing text twice. Countdown bindings still use the fallback.
+- While the native projector is open, live slide/theme changes resubscribe the
+  native scene sync so bound lyric text and theme bindings refresh in the same
+  program texture. Scene updates are serialized through one promise queue so
+  concurrent scene-library and presentation events cannot cross-resolve.
 - The native control host exposes a loopback `/program/raw` LPR1 frame server
   backed by a GPU staging readback of the program texture. When a native
   projector is open, WebCodecs consumes that stream into a frame canvas and
