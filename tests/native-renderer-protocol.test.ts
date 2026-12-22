@@ -317,4 +317,19 @@ describe('native renderer protocol', () => {
     expect(croppedResult.supported).toBe(true);
     expect(croppedResult.lines).toContain('layer-crop 0 0.1 0 0 0');
   });
+
+  it('serializes rounded background-backed text', () => {
+    const backed = createTextElement({
+      content: 'Caption',
+      backgroundColor: '#112233',
+      backgroundOpacity: 0.6,
+      radius: 20,
+      frame: { x: 100, y: 800, width: 1000, height: 160 },
+      zIndex: 0
+    });
+    const result = buildNativeSceneProtocol(createScene('Backed text', { elements: [backed] }));
+    expect(result.supported).toBe(true);
+    const textLine = result.lines.find(line => line.startsWith('layer-text '))!;
+    expect(textLine.endsWith('0.6 17 34 51 255 20')).toBe(true);
+  });
 });

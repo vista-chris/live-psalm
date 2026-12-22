@@ -140,9 +140,6 @@ export function buildNativeSceneProtocol(
     const rect = normalizeFrame(scene, element).join(' ');
     let emitted = false;
     if (element.type === 'text') {
-      if ((element.backgroundOpacity ?? 0) > 0) {
-        return { supported: false, lines: [], reason: 'Background-backed text is not native yet.' };
-      }
       let content = element.content;
       if (element.binding) {
         const resolved = options?.resolvedTextById?.[element.id];
@@ -164,12 +161,17 @@ export function buildNativeSceneProtocol(
         rawWeight === 'semibold' ? 600 : Math.round(Number(rawWeight) || 600);
       const align = element.align === 'left' ? 0 : element.align === 'right' ? 2 : 1;
       content = element.uppercase ? content.toUpperCase() : content;
-      lines.push(
+      let textLine =
         `layer-text ${rect} ${element.fontSize} ${weight} ${align} ${element.shadow ? 1 : 0} ` +
         `${color.join(' ')} ${nativeBase64(element.fontFamily || 'Segoe UI')} ${nativeBase64(content)} ` +
         `${Math.max(0, element.padding ?? 0)} ${element.lineHeight ?? 1.25} ` +
-        `${element.verticalAlign === 'top' ? 0 : element.verticalAlign === 'bottom' ? 2 : 1}`
-      );
+        `${element.verticalAlign === 'top' ? 0 : element.verticalAlign === 'bottom' ? 2 : 1}`;
+      if ((element.backgroundOpacity ?? 0) > 0) {
+        const background = nativeColor(element.backgroundColor || '#000000');
+        if (!background) return { supported: false, lines: [], reason: 'Unsupported text background colour.' };
+        textLine += ` ${element.backgroundOpacity} ${background.join(' ')} ${Math.max(0, element.radius ?? 0)}`;
+      }
+      lines.push(textLine);
       emitted = true;
     } else if (element.type === 'shape') {
       if (element.kind !== 'rect') {

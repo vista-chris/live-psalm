@@ -103,6 +103,9 @@ are `v<version>` and must match that version.
 - Added native normalized source cropping (`layer-crop`) for images, video,
   camera, desktop/window capture, browser and NDI layers, including
   crop-aware cover fitting. Blur still falls back to Chromium.
+- Added native rounded text backgrounds with configurable color, opacity and
+  radius. Text layers no longer fall back to Chromium just because they have a
+  background. Renderer 0.16.0 with `text-background`.
 - Native projection now refreshes when the live slide or theme changes, not
   only when the scene document changes; scene control updates are serialized
   to avoid concurrent scene-event races.

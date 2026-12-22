@@ -61,6 +61,9 @@ Implemented:
   and serialize as native text layers. When a presentation snapshot is present,
   slide-bound text is skipped exactly like the Chromium renderer to avoid
   drawing text twice. Countdown bindings still use the fallback.
+- Text layers support a rounded background fill (`backgroundColor`,
+  `backgroundOpacity`, `radius`) drawn behind the DirectWrite text with the
+  element animation opacity applied.
 - While the native projector is open, live slide/theme changes resubscribe the
   native scene sync so bound lyric text and theme bindings refresh in the same
   program texture. Scene updates are serialized through one promise queue so

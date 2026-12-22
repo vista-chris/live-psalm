@@ -48,6 +48,9 @@ struct Layer {
   int verticalAlign = 1;  // 0 top, 1 middle, 2 bottom
   float lineHeight = 1.25f;
   bool shadow = false;
+  Color textBackground{0.0f, 0.0f, 0.0f, 0.0f};
+  float textBackgroundOpacity = 0.0f;
+  float textRadius = 0.0f;
   float padding = 0.0f;
   float radius = 0.0f;
   // Shape fill: 0 solid, 1 linear gradient, 2 radial gradient.

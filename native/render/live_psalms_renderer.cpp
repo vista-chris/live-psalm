@@ -1352,6 +1352,18 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
       IDWriteTextFormat *format = nullptr;
       const float fontSize = layer.fontSize * scale;
       if (fontSize <= 0.0f) continue;
+      if (layer.textBackgroundOpacity > 0.0f && layer.textBackground.a > 0.0f) {
+        ID2D1SolidColorBrush *backgroundBrush = nullptr;
+        if (SUCCEEDED(context->CreateSolidColorBrush(toD2D(layer.textBackground), &backgroundBrush)) &&
+            backgroundBrush) {
+          backgroundBrush->SetOpacity(std::max(0.0f, std::min(1.0f, layer.textBackgroundOpacity)) *
+                                      motion.opacity);
+          const float backgroundRadius = std::max(0.0f, layer.textRadius * scale);
+          context->FillRoundedRectangle(D2D1::RoundedRect(rect, backgroundRadius, backgroundRadius),
+                                        backgroundBrush);
+          release(backgroundBrush);
+        }
+      }
       HRESULT hr = gpu.dwriteFactory->CreateTextFormat(
           layer.fontFamily.c_str(), nullptr, static_cast<DWRITE_FONT_WEIGHT>(layer.fontWeight),
           DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, fontSize, L"en-us", &format);
@@ -1911,7 +1923,7 @@ int runControl(const std::string &sizeArgument) {
   bool transitionActive = false;
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.15.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.16.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1,\"framePort\":%u}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight, framePort);
   std::fflush(stdout);
@@ -2000,6 +2012,13 @@ int runControl(const std::string &sizeArgument) {
       if (tokens.size() >= 17) layer.lineHeight = std::max(0.5f, numeric(tokens[16], 1.25f));
       if (tokens.size() >= 18) {
         layer.verticalAlign = std::max(0, std::min(2, static_cast<int>(numeric(tokens[17], 1.0f))));
+      }
+      if (tokens.size() >= 23) {
+        layer.textBackgroundOpacity = std::max(0.0f, numeric(tokens[18], 0.0f));
+        layer.textBackground = colorFromTokens(tokens, 19);
+      }
+      if (tokens.size() >= 24) {
+        layer.textRadius = std::max(0.0f, numeric(tokens[23], 0.0f));
       }
       layer.fontFamily = utf8ToWide(decodeBase64(tokens[13]));
       if (layer.fontFamily.empty()) layer.fontFamily = L"Segoe UI";
@@ -2240,7 +2259,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.15.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.16.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -2254,6 +2273,7 @@ int printStatus() {
       "\"scene-transitions\","
       "\"per-projector-remove\","
       "\"element-crop\","
+      "\"text-background\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {
