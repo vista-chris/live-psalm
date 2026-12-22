@@ -121,3 +121,29 @@ if (-not (Test-Path $Output)) { throw "gcc reported success but $Output is missi
 $size = [math]::Round((Get-Item $Output).Length / 1KB, 1)
 Write-Host "Built    : $Output ($size KB)"
 Write-Host "Hint     : run '& '$Output' --version' to smoke-test it."
+
+# Native D3D11 broadcast renderer / shared-texture projector core.
+# It is Windows-only (Direct3D 11) and shares the same MinGW toolchain.
+$gxx = Join-Path $gccDir 'g++.exe'
+if (-not (Test-Path $gxx)) {
+  throw "g++.exe was not found next to gcc at $gccDir. Install a MinGW-w64 C++ toolchain."
+}
+$rendererDir = Join-Path $nativeDir 'render'
+$rendererSource = Join-Path $rendererDir 'live_psalms_renderer.cpp'
+$rendererOutput = Join-Path $rendererDir 'live_psalms_renderer.exe'
+if (Test-Path $rendererOutput) { Remove-Item $rendererOutput -Force }
+Write-Host "Building : $rendererOutput"
+& $gxx @(
+  '-std=c++17', '-O2', '-g', '-Wall', '-Wextra', '-Wno-unused-parameter',
+  '-fstack-protector-strong',
+  '-I', $rendererDir,
+  '-o', $rendererOutput, $rendererSource,
+  '-ld3d11', '-ldxgi', '-ld3dcompiler', '-lgdi32', '-luser32',
+  '-static', '-static-libgcc', '-static-libstdc++',
+  '-Wl,--dynamicbase', '-Wl,--nxcompat', '-Wl,--high-entropy-va'
+)
+if ($LASTEXITCODE -ne 0) { throw "g++ failed with exit code $LASTEXITCODE" }
+if (-not (Test-Path $rendererOutput)) { throw "g++ reported success but $rendererOutput is missing" }
+$rendererSize = [math]::Round((Get-Item $rendererOutput).Length / 1KB, 1)
+Write-Host "Built    : $rendererOutput ($rendererSize KB)"
+Write-Host "Hint     : run '& '$rendererOutput' --selftest' to verify shared-texture projection."

@@ -1,0 +1,96 @@
+# Live Psalms native broadcast engine
+
+## Goal
+
+Render the live broadcast scene **once** with a native GPU renderer and let every
+Audience/LED/projector window draw that same program texture. This follows OBS's
+projection model rather than re-rendering scenes per display or transporting
+JPEG/WebRTC frames between Electron windows.
+
+Current baseline before this work: commit `7d835ca`, tag `v1.5.39`.
+
+## OBS model we are following
+
+- One program compositor owns the scene render.
+- Program output is a single GPU texture on one graphics device.
+- A projector is a thin window that samples that texture into its own swap
+  chain with aspect-preserving scaling.
+- Projectors do not own scenes or sources, and a new projector never causes
+  sources (camera/browser/media/NDI) to be reopened.
+- Preview/editor surfaces are separate consumers; they are not the program
+  source of truth.
+
+## Native phases
+
+### Phase 0 — Projection/renderer core (present in `native/render`)
+
+Implemented:
+
+- Direct3D 11 device and HLSL renderer.
+- A program render target (optionally DXGI-shared).
+- Native scene-layer model (`scene_model.h`): background, solid layers,
+  normalized rectangles, texture-layer hooks.
+- `renderScene()` composites the program **once**.
+- `renderProjector()` samples that one program texture into a destination
+  target, preserving aspect ratio and letterboxing.
+- Win32 projector windows, swap chains and a message loop (`--present`).
+- Headless self-test (`--selftest`) renders one program texture once and proves
+  two independent projector targets receive identical center/corner pixels.
+
+Build: `npm run build:native:win` → `native/render/live_psalms_renderer.exe`
+
+The current demo scene uses solid layers. It is intentionally a foundation, not
+yet the default Live Psalms projector path.
+
+### Phase 1 — Source texture registry and native scene decoders
+
+Planned:
+
+- GPU texture registry keyed by source ID; layers reference textures.
+- Text: DirectWrite/Direct2D glyph atlas rendered at output resolution.
+- Images: WIC decode + GPU texture cache.
+- Media: Media Foundation decode (hardware where available), seeking/loop,
+  audio separately routed to the existing programme mix.
+- Camera/capture: Media Foundation/Windows Graphics Capture into source textures.
+- Browser: native offscreen browser source (CEF) or a native frame producer;
+  NDI continues through the existing receiver into a GPU texture.
+- Scene transitions/animations evaluated on the native render clock.
+- Scene JSON control protocol generated from the existing SceneDocument model.
+
+### Phase 2 — Electron control bridge and parity switch
+
+Planned:
+
+- Main process starts one native host and sends scene/layer updates over a
+  local control protocol (stdin JSON or named pipe).
+- Projector commands map the existing monitor choices to native windows.
+- Electron `ProgramFeedView` becomes a fallback until every element type used
+  by a scene is supported natively; then it switches to the native path.
+- Preview/editor rendering remains Chromium until native preview surfaces are
+  available; preview interaction must not restart native program sources.
+- Streaming output comes from the native program texture (shared D3D11 handle
+  or native encoder), removing canvas capture from the stream path too.
+
+### Phase 3 — Packaging/operations
+
+Planned:
+
+- Bundle and verify `live_psalms_renderer.exe` on clean Windows machines.
+- Startup self-test, device-loss recovery, monitor hot-plug handling.
+- Diagnostics: render FPS, present time, dropped frames, device backend.
+- Telemetry and crash cleanup with the existing native supervisor.
+
+## Non-goals for phase 0
+
+- No silent replacement of the current Electron scene path.
+- No claim of source parity yet (browser/camera/media/NDI decoders are not in
+  the phase-0 binary).
+- No new Python/Node runtime dependency; the renderer is C++17 + Win32 + D3D11.
+
+## Why not cross-window Chromium canvas sharing?
+
+A DOM canvas's GPU texture is private to its Chromium compositor. JavaScript
+has no API to hand that texture to another Electron BrowserWindow or a native
+device without a readback/encode step. OBS avoids that because its main
+compositor and projectors live in one native graphics process. Phase 0 builds
+that same ownership boundary; phase 1 moves the sources into it.

@@ -53,3 +53,4 @@ build/*.png
 native/ndi_receiver
 native/ndi_receiver.exe
 native/live_psalms_engine.exe
+native/render/live_psalms_renderer.exe

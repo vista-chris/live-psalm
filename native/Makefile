@@ -16,7 +16,7 @@ all:
 	powershell -NoProfile -ExecutionPolicy Bypass -File build-win.ps1
 
 clean:
-	-@del /Q ndi_receiver.exe 2>NUL
+	-@del /Q ndi_receiver.exe render\live_psalms_renderer.exe 2>NUL
 
 .PHONY: all clean
 

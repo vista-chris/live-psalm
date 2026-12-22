@@ -1,0 +1,634 @@
+// Live Psalms native broadcast renderer (Direct3D 11, Windows).
+//
+// The renderer composites the program scene once into a single GPU texture.
+// Every projector window then draws that same texture into its own swap chain,
+// matching OBS's shared main-texture projection model: no per-display scene
+// rendering, no JPEG/WebRTC encode-decode round trip, no CPU frame copies.
+//
+// Phase 1 (this core): D3D11 camera-less renderer for solid scene layers,
+// one program texture, multiple projector windows and a headless self-test.
+// Source decoders (image, text, media, camera, browser, NDI) and the Electron
+// control bridge attach to the texture registry in following phases.
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <d3dcompiler.h>
+
+#include <cfloat>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "scene_model.h"
+
+using lp::Color;
+using lp::Layer;
+using lp::LayerKind;
+using lp::RectF;
+using lp::Scene;
+
+namespace {
+
+const wchar_t *kWindowClass = L"LivePsalmsNativeProjector";
+
+template <typename T>
+void release(T *&p) {
+  if (p) {
+    p->Release();
+    p = nullptr;
+  }
+}
+
+struct Gpu {
+  ID3D11Device *device = nullptr;
+  ID3D11DeviceContext *context = nullptr;
+  ID3D11VertexShader *vertexShader = nullptr;
+  ID3D11PixelShader *solidPixelShader = nullptr;
+  ID3D11PixelShader *texturePixelShader = nullptr;
+  ID3D11Buffer *colorBuffer = nullptr;
+  ID3D11SamplerState *sampler = nullptr;
+  bool hardware = false;
+};
+
+struct Target {
+  ID3D11Texture2D *texture = nullptr;
+  ID3D11RenderTargetView *rtv = nullptr;
+  ID3D11ShaderResourceView *srv = nullptr;
+  UINT width = 0;
+  UINT height = 0;
+};
+
+struct ProjectorWindow {
+  HWND hwnd = nullptr;
+  IDXGISwapChain1 *swapChain = nullptr;
+  ID3D11RenderTargetView *rtv = nullptr;
+  UINT width = 0;
+  UINT height = 0;
+};
+
+const char *kShaderSource = R"HLSL(
+struct VSOut {
+  float4 pos : SV_Position;
+  float2 uv : TEXCOORD0;
+};
+
+VSOut VSMain(uint id : SV_VertexID) {
+  // Clockwise full-screen triangle (D3D's default front-face winding).
+  float2 p = float2((id == 2) ? 3.0 : -1.0, (id == 1) ? 3.0 : -1.0);
+  VSOut o;
+  o.pos = float4(p, 0.0, 1.0);
+  o.uv = float2((p.x + 1.0) * 0.5, (1.0 - p.y) * 0.5);
+  return o;
+}
+
+cbuffer SolidColor : register(b0) {
+  float4 color;
+};
+
+float4 PS_Solid(VSOut input) : SV_Target {
+  return color;
+}
+
+Texture2D programTexture : register(t0);
+SamplerState programSampler : register(s0);
+
+float4 PS_Texture(VSOut input) : SV_Target {
+  return programTexture.Sample(programSampler, input.uv);
+}
+)HLSL";
+
+void destroyTarget(Target &target) {
+  release(target.srv);
+  release(target.rtv);
+  release(target.texture);
+  target.width = target.height = 0;
+}
+
+void destroyGpu(Gpu &gpu) {
+  release(gpu.colorBuffer);
+  release(gpu.sampler);
+  release(gpu.texturePixelShader);
+  release(gpu.solidPixelShader);
+  release(gpu.vertexShader);
+  release(gpu.context);
+  release(gpu.device);
+}
+
+bool compileShader(const char *entry, const char *profile, ID3DBlob **outBlob) {
+  ID3DBlob *errors = nullptr;
+  HRESULT hr = D3DCompile(kShaderSource, std::strlen(kShaderSource), "live_psalms_renderer.hlsl", nullptr,
+                          nullptr, entry, profile, D3DCOMPILE_ENABLE_STRICTNESS, 0, outBlob, &errors);
+  if (FAILED(hr)) {
+    if (errors) {
+      std::fprintf(stderr, "native renderer shader error: %.*s\n",
+                   static_cast<int>(errors->GetBufferSize()), static_cast<const char *>(errors->GetBufferPointer()));
+      release(errors);
+    }
+    return false;
+  }
+  release(errors);
+  return true;
+}
+
+bool createGpu(Gpu &gpu) {
+  const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
+  D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+  const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+  // The requested-level array and the chosen-level output must be distinct
+  // pointers on Windows; reusing one variable returns E_INVALIDARG here.
+  HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels, 1,
+                                 D3D11_SDK_VERSION, &gpu.device, &level, &gpu.context);
+  gpu.hardware = SUCCEEDED(hr);
+  if (FAILED(hr)) {
+    hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, levels, 1, D3D11_SDK_VERSION,
+                           &gpu.device, &level, &gpu.context);
+  }
+  if (FAILED(hr) || !gpu.device || !gpu.context) {
+    std::fprintf(stderr, "native renderer: D3D11 device creation failed (0x%08lx)\n",
+                 static_cast<unsigned long>(hr));
+    return false;
+  }
+
+  ID3DBlob *vsBlob = nullptr;
+  ID3DBlob *solidBlob = nullptr;
+  ID3DBlob *textureBlob = nullptr;
+  bool ok = compileShader("VSMain", "vs_5_0", &vsBlob) &&
+            compileShader("PS_Solid", "ps_5_0", &solidBlob) &&
+            compileShader("PS_Texture", "ps_5_0", &textureBlob);
+  if (ok) {
+    ok = SUCCEEDED(gpu.device->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr,
+                                                  &gpu.vertexShader)) &&
+         SUCCEEDED(gpu.device->CreatePixelShader(solidBlob->GetBufferPointer(), solidBlob->GetBufferSize(),
+                                                 nullptr, &gpu.solidPixelShader)) &&
+         SUCCEEDED(gpu.device->CreatePixelShader(textureBlob->GetBufferPointer(), textureBlob->GetBufferSize(),
+                                                 nullptr, &gpu.texturePixelShader));
+  }
+  release(vsBlob);
+  release(solidBlob);
+  release(textureBlob);
+  if (!ok) return false;
+
+  D3D11_BUFFER_DESC cb{};
+  cb.ByteWidth = 16;
+  cb.Usage = D3D11_USAGE_DYNAMIC;
+  cb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+  cb.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+  if (FAILED(gpu.device->CreateBuffer(&cb, nullptr, &gpu.colorBuffer))) return false;
+
+  D3D11_SAMPLER_DESC sd{};
+  sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+  sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+  sd.ComparisonFunc = D3D11_COMPARISON_ALWAYS;
+  sd.MaxLOD = FLT_MAX;
+  if (FAILED(gpu.device->CreateSamplerState(&sd, &gpu.sampler))) return false;
+  return true;
+}
+
+bool createTarget(Gpu &gpu, UINT width, UINT height, Target &target, bool shared = false) {
+  destroyTarget(target);
+  if (width == 0 || height == 0) return false;
+  target.width = width;
+  target.height = height;
+  D3D11_TEXTURE2D_DESC desc{};
+  desc.Width = width;
+  desc.Height = height;
+  desc.MipLevels = 1;
+  desc.ArraySize = 1;
+  desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+  desc.SampleDesc.Count = 1;
+  desc.Usage = D3D11_USAGE_DEFAULT;
+  desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+  if (shared) desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+  if (FAILED(gpu.device->CreateTexture2D(&desc, nullptr, &target.texture)) ||
+      FAILED(gpu.device->CreateRenderTargetView(target.texture, nullptr, &target.rtv)) ||
+      FAILED(gpu.device->CreateShaderResourceView(target.texture, nullptr, &target.srv))) {
+    destroyTarget(target);
+    return false;
+  }
+  return true;
+}
+
+void setViewport(ID3D11DeviceContext *context, float x, float y, float width, float height) {
+  D3D11_VIEWPORT vp{};
+  vp.TopLeftX = x;
+  vp.TopLeftY = y;
+  vp.Width = width;
+  vp.Height = height;
+  vp.MinDepth = 0.0f;
+  vp.MaxDepth = 1.0f;
+  context->RSSetViewports(1, &vp);
+}
+
+void clearTarget(ID3D11DeviceContext *context, ID3D11RenderTargetView *rtv, Color color) {
+  const float values[4] = {color.r, color.g, color.b, color.a};
+  context->ClearRenderTargetView(rtv, values);
+}
+
+void drawSolid(Gpu &gpu, Target &target, const RectF &rect, const Color &color) {
+  const float x = rect.x * target.width;
+  const float y = rect.y * target.height;
+  const float w = rect.w * target.width;
+  const float h = rect.h * target.height;
+  if (w <= 0.0f || h <= 0.0f) return;
+  setViewport(gpu.context, x, y, w, h);
+  D3D11_MAPPED_SUBRESOURCE mapped{};
+  if (SUCCEEDED(gpu.context->Map(gpu.colorBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+    const float rgba[4] = {color.r, color.g, color.b, color.a};
+    std::memcpy(mapped.pData, rgba, sizeof(rgba));
+    gpu.context->Unmap(gpu.colorBuffer, 0);
+  }
+  gpu.context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  gpu.context->IASetInputLayout(nullptr);
+  gpu.context->VSSetShader(gpu.vertexShader, nullptr, 0);
+  gpu.context->PSSetShader(gpu.solidPixelShader, nullptr, 0);
+  gpu.context->PSSetConstantBuffers(0, 1, &gpu.colorBuffer);
+  gpu.context->Draw(3, 0);
+}
+
+void drawTexture(Gpu &gpu, Target &target, const RectF &rect, ID3D11ShaderResourceView *srv) {
+  if (!srv) return;
+  setViewport(gpu.context, rect.x * target.width, rect.y * target.height, rect.w * target.width,
+              rect.h * target.height);
+  gpu.context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  gpu.context->IASetInputLayout(nullptr);
+  gpu.context->VSSetShader(gpu.vertexShader, nullptr, 0);
+  gpu.context->PSSetShader(gpu.texturePixelShader, nullptr, 0);
+  gpu.context->PSSetShaderResources(0, 1, &srv);
+  gpu.context->PSSetSamplers(0, 1, &gpu.sampler);
+  gpu.context->Draw(3, 0);
+  ID3D11ShaderResourceView *nullSrv = nullptr;
+  gpu.context->PSSetShaderResources(0, 1, &nullSrv);
+}
+
+void renderScene(Gpu &gpu, Target &target, const Scene &scene) {
+  gpu.context->OMSetRenderTargets(1, &target.rtv, nullptr);
+  clearTarget(gpu.context, target.rtv, scene.background);
+  setViewport(gpu.context, 0.0f, 0.0f, static_cast<float>(target.width), static_cast<float>(target.height));
+  for (const Layer &layer : scene.layers) {
+    if (layer.kind == LayerKind::SolidColor) {
+      drawSolid(gpu, target, layer.rect, layer.color);
+    }
+    // LayerKind::Texture resolves through the GPU source-texture registry in
+    // the next phase (camera, media, image, browser and NDI decoders).
+  }
+  ID3D11RenderTargetView *nullRtv = nullptr;
+  gpu.context->OMSetRenderTargets(1, &nullRtv, nullptr);
+}
+
+void renderProjector(Gpu &gpu, Target &program, Target &destination) {
+  gpu.context->OMSetRenderTargets(1, &destination.rtv, nullptr);
+  clearTarget(gpu.context, destination.rtv, {0.0f, 0.0f, 0.0f, 1.0f});
+  const float srcAspect = static_cast<float>(program.width) / static_cast<float>(program.height);
+  const float dstAspect = static_cast<float>(destination.width) / static_cast<float>(destination.height);
+  RectF fit{0.0f, 0.0f, 1.0f, 1.0f};
+  if (dstAspect > srcAspect) {
+    fit.w = srcAspect / dstAspect;
+    fit.x = (1.0f - fit.w) * 0.5f;
+  } else {
+    fit.h = dstAspect / srcAspect;
+    fit.y = (1.0f - fit.h) * 0.5f;
+  }
+  drawTexture(gpu, destination, fit, program.srv);
+  ID3D11RenderTargetView *nullRtv = nullptr;
+  gpu.context->OMSetRenderTargets(1, &nullRtv, nullptr);
+}
+
+bool readPixel(Gpu &gpu, ID3D11Texture2D *texture, UINT x, UINT y, uint8_t out[4]) {
+  D3D11_TEXTURE2D_DESC desc{};
+  texture->GetDesc(&desc);
+  desc.Usage = D3D11_USAGE_STAGING;
+  desc.BindFlags = 0;
+  desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+  desc.MiscFlags = 0;
+  ID3D11Texture2D *staging = nullptr;
+  if (FAILED(gpu.device->CreateTexture2D(&desc, nullptr, &staging))) return false;
+  gpu.context->CopyResource(staging, texture);
+  D3D11_MAPPED_SUBRESOURCE mapped{};
+  bool ok = false;
+  if (SUCCEEDED(gpu.context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped))) {
+    std::memcpy(out, static_cast<uint8_t *>(mapped.pData) + y * mapped.RowPitch + x * 4, 4);
+    gpu.context->Unmap(staging, 0);
+    ok = true;
+  }
+  release(staging);
+  return ok;
+}
+
+bool samePixel(const uint8_t a[4], const uint8_t b[4], int tolerance = 2) {
+  for (int i = 0; i < 4; ++i) {
+    if (std::abs(static_cast<int>(a[i]) - static_cast<int>(b[i])) > tolerance) return false;
+  }
+  return true;
+}
+
+Scene selftestScene() {
+  Scene scene;
+  scene.id = "native-selftest";
+  scene.width = 320;
+  scene.height = 180;
+  scene.background = {0.05f, 0.10f, 0.16f, 1.0f};
+  Layer card;
+  card.kind = LayerKind::SolidColor;
+  card.rect = {0.25f, 0.25f, 0.5f, 0.5f};
+  card.color = {0.80f, 0.30f, 0.10f, 1.0f};
+  scene.layers.push_back(card);
+  return scene;
+}
+
+int runSelftest() {
+  Gpu gpu;
+  if (!createGpu(gpu)) {
+    destroyGpu(gpu);
+    std::printf("{\"ok\":false,\"error\":\"d3d11-device-unavailable\"}\n");
+    return 1;
+  }
+  bool ok = false;
+  uint8_t programCenter[4]{};
+  uint8_t firstCenter[4]{};
+  uint8_t secondCenter[4]{};
+  uint8_t programCorner[4]{};
+  uint8_t firstCorner[4]{};
+  uint8_t secondCorner[4]{};
+  {
+    Target program;
+    Target first;
+    Target second;
+    if (createTarget(gpu, 320, 180, program, true) && createTarget(gpu, 320, 180, first) &&
+        createTarget(gpu, 320, 180, second)) {
+      const Scene scene = selftestScene();
+      renderScene(gpu, program, scene);  // render the scene once
+      renderProjector(gpu, program, first);
+      renderProjector(gpu, program, second);
+      gpu.context->Flush();
+      ok = readPixel(gpu, program.texture, 160, 90, programCenter) &&
+           readPixel(gpu, first.texture, 160, 90, firstCenter) &&
+           readPixel(gpu, second.texture, 160, 90, secondCenter) &&
+           readPixel(gpu, program.texture, 8, 8, programCorner) &&
+           readPixel(gpu, first.texture, 8, 8, firstCorner) &&
+           readPixel(gpu, second.texture, 8, 8, secondCorner) &&
+           samePixel(programCenter, firstCenter) && samePixel(programCenter, secondCenter) &&
+           samePixel(firstCenter, secondCenter) && samePixel(programCorner, firstCorner) &&
+           samePixel(programCorner, secondCorner) && !samePixel(programCenter, programCorner);
+    }
+    destroyTarget(second);
+    destroyTarget(first);
+    destroyTarget(program);
+  }
+  std::printf(
+      "{\"ok\":%s,\"backend\":\"Direct3D 11\",\"hardware\":%s,\"program\":\"320x180\","
+      "\"projectors\":2,\"renderedProgramOnce\":true,\"projectedPixelsMatch\":%s,"
+      "\"center\":[%u,%u,%u,%u],\"projectedCenter\":[%u,%u,%u,%u,%u,%u,%u,%u],"
+      "\"corner\":[%u,%u,%u,%u],\"projectedCorner\":[%u,%u,%u,%u,%u,%u,%u,%u]}\n",
+      ok ? "true" : "false", gpu.hardware ? "true" : "false", ok ? "true" : "false",
+      programCenter[0], programCenter[1], programCenter[2], programCenter[3],
+      firstCenter[0], firstCenter[1], firstCenter[2], firstCenter[3],
+      secondCenter[0], secondCenter[1], secondCenter[2], secondCenter[3],
+      programCorner[0], programCorner[1], programCorner[2], programCorner[3],
+      firstCorner[0], firstCorner[1], firstCorner[2], firstCorner[3],
+      secondCorner[0], secondCorner[1], secondCorner[2], secondCorner[3]);
+  destroyGpu(gpu);
+  return ok ? 0 : 1;
+}
+
+std::vector<RECT> monitorRects() {
+  std::vector<RECT> monitors;
+  EnumDisplayMonitors(
+      nullptr, nullptr,
+      [](HMONITOR monitor, HDC, LPRECT, LPARAM param) -> BOOL {
+        auto *list = reinterpret_cast<std::vector<RECT> *>(param);
+        MONITORINFO info{};
+        info.cbSize = sizeof(info);
+        if (GetMonitorInfoW(monitor, &info)) list->push_back(info.rcMonitor);
+        return TRUE;
+      },
+      reinterpret_cast<LPARAM>(&monitors));
+  return monitors;
+}
+
+LRESULT CALLBACK projectorProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+  switch (message) {
+    case WM_CLOSE:
+      DestroyWindow(hwnd);
+      return 0;
+    case WM_DESTROY:
+      PostQuitMessage(0);
+      return 0;
+    case WM_KEYDOWN:
+      if (wparam == VK_ESCAPE) PostQuitMessage(0);
+      return 0;
+    default:
+      return DefWindowProcW(hwnd, message, wparam, lparam);
+  }
+}
+
+bool registerProjectorClass(HINSTANCE instance) {
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof(wc);
+  wc.style = CS_HREDRAW | CS_VREDRAW;
+  wc.lpfnWndProc = projectorProc;
+  wc.hInstance = instance;
+  wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+  wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+  wc.lpszClassName = kWindowClass;
+  return RegisterClassExW(&wc) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+}
+
+bool createSwapChain(Gpu &gpu, ProjectorWindow &projector) {
+  RECT rect{};
+  GetClientRect(projector.hwnd, &rect);
+  projector.width = static_cast<UINT>(rect.right - rect.left);
+  projector.height = static_cast<UINT>(rect.bottom - rect.top);
+  if (projector.width == 0 || projector.height == 0) return false;
+  IDXGIFactory2 *factory = nullptr;
+  if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory2), reinterpret_cast<void **>(&factory)))) return false;
+  DXGI_SWAP_CHAIN_DESC1 desc{};
+  desc.Width = projector.width;
+  desc.Height = projector.height;
+  desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+  desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+  desc.BufferCount = 2;
+  desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+  desc.SampleDesc.Count = 1;
+  HRESULT hr = factory->CreateSwapChainForHwnd(gpu.device, projector.hwnd, &desc, nullptr, nullptr,
+                                               &projector.swapChain);
+  if (SUCCEEDED(hr)) factory->MakeWindowAssociation(projector.hwnd, DXGI_MWA_NO_ALT_ENTER);
+  release(factory);
+  if (FAILED(hr) || !projector.swapChain) return false;
+  ID3D11Texture2D *backBuffer = nullptr;
+  if (FAILED(projector.swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void **>(&backBuffer)))) {
+    return false;
+  }
+  hr = gpu.device->CreateRenderTargetView(backBuffer, nullptr, &projector.rtv);
+  release(backBuffer);
+  return SUCCEEDED(hr) && projector.rtv;
+}
+
+ProjectorWindow createProjector(HINSTANCE instance, size_t index, const std::vector<RECT> &monitors, bool fullscreen) {
+  ProjectorWindow projector;
+  RECT bounds = fullscreen && index < monitors.size() ? monitors[index] : RECT{80, 80, 1040, 620};
+  DWORD style = fullscreen ? (WS_POPUP | WS_VISIBLE) : (WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+  if (!fullscreen) AdjustWindowRectEx(&bounds, style, FALSE, 0);
+  std::wstring title = L"Live Psalms — Native Program Projector " + std::to_wstring(index);
+  projector.hwnd = CreateWindowExW(0, kWindowClass, title.c_str(), style, bounds.left, bounds.top,
+                                   bounds.right - bounds.left, bounds.bottom - bounds.top, nullptr, nullptr,
+                                   instance, nullptr);
+  if (projector.hwnd) {
+    ShowWindow(projector.hwnd, fullscreen ? SW_SHOW : SW_SHOWNORMAL);
+    UpdateWindow(projector.hwnd);
+  }
+  return projector;
+}
+
+Scene demoScene(uint64_t tick) {
+  Scene scene;
+  scene.id = "native-demo";
+  scene.width = 1280;
+  scene.height = 720;
+  const float phase = static_cast<float>((tick / 600) % 360) / 60.0f;
+  scene.background = {0.025f + 0.02f * std::sin(phase), 0.045f, 0.075f + 0.04f * std::cos(phase), 1.0f};
+  Layer header;
+  header.kind = LayerKind::SolidColor;
+  header.rect = {0.04f, 0.06f, 0.92f, 0.10f};
+  header.color = {0.10f, 0.16f, 0.24f, 1.0f};
+  scene.layers.push_back(header);
+  Layer moving;
+  moving.kind = LayerKind::SolidColor;
+  const float x = 0.08f + 0.60f * (0.5f + 0.5f * std::sin(phase));
+  moving.rect = {x, 0.32f, 0.24f, 0.32f};
+  moving.color = {0.15f, 0.62f, 0.86f, 1.0f};
+  scene.layers.push_back(moving);
+  return scene;
+}
+
+int runPresentation(const std::vector<int> &monitorIndices, bool windowed, unsigned frameLimit) {
+  HINSTANCE instance = GetModuleHandleW(nullptr);
+  if (!registerProjectorClass(instance)) return 1;
+  Gpu gpu;
+  if (!createGpu(gpu)) {
+    destroyGpu(gpu);
+    return 1;
+  }
+  Target program;
+  if (!createTarget(gpu, 1280, 720, program, true)) {
+    destroyGpu(gpu);
+    return 1;
+  }
+  const std::vector<RECT> monitors = monitorRects();
+  std::vector<ProjectorWindow> projectors;
+  for (int index : monitorIndices) {
+    projectors.push_back(createProjector(instance, static_cast<size_t>(index), monitors, true));
+  }
+  if (windowed || monitorIndices.empty()) {
+    projectors.push_back(createProjector(instance, 0, monitors, false));
+  }
+  bool ok = true;
+  for (ProjectorWindow &projector : projectors) {
+    if (!projector.hwnd || !createSwapChain(gpu, projector)) {
+      ok = false;
+      break;
+    }
+  }
+  if (!ok) {
+    for (ProjectorWindow &projector : projectors) {
+      release(projector.rtv);
+      release(projector.swapChain);
+      if (projector.hwnd) DestroyWindow(projector.hwnd);
+    }
+    destroyTarget(program);
+    destroyGpu(gpu);
+    return 1;
+  }
+
+  std::printf(
+      "{\"ok\":true,\"backend\":\"Direct3D 11\",\"hardware\":%s,\"projectors\":%zu,"
+      "\"program\":\"1280x720\",\"mode\":\"native-shared-texture\"}\n",
+      gpu.hardware ? "true" : "false", projectors.size());
+  std::fflush(stdout);
+
+  unsigned frames = 0;
+  bool running = true;
+  while (running) {
+    MSG message{};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+      if (message.message == WM_QUIT) {
+        running = false;
+        break;
+      }
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+    if (!running) break;
+
+    const Scene scene = demoScene(GetTickCount64());
+    renderScene(gpu, program, scene);  // ONE program render per frame
+    for (ProjectorWindow &projector : projectors) {
+      Target backbuffer;
+      backbuffer.texture = nullptr;
+      backbuffer.rtv = projector.rtv;
+      backbuffer.width = projector.width;
+      backbuffer.height = projector.height;
+      renderProjector(gpu, program, backbuffer);  // every projector samples the same texture
+      projector.swapChain->Present(1, 0);
+    }
+    ++frames;
+    if (frameLimit > 0 && frames >= frameLimit) running = false;
+  }
+
+  for (ProjectorWindow &projector : projectors) {
+    release(projector.rtv);
+    release(projector.swapChain);
+    if (projector.hwnd) DestroyWindow(projector.hwnd);
+  }
+  destroyTarget(program);
+  destroyGpu(gpu);
+  return 0;
+}
+
+int printStatus() {
+  const std::vector<RECT> monitors = monitorRects();
+  std::printf(
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.1.0\","
+      "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
+      "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\"],"
+      "\"monitors\":[");
+  for (size_t i = 0; i < monitors.size(); ++i) {
+    if (i) std::printf(",");
+    std::printf("{\"x\":%ld,\"y\":%ld,\"width\":%ld,\"height\":%ld}", monitors[i].left,
+                monitors[i].top, monitors[i].right - monitors[i].left,
+                monitors[i].bottom - monitors[i].top);
+  }
+  std::printf("]}\n");
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char **argv) {
+  SetProcessDPIAware();
+  if (argc >= 2 && std::strcmp(argv[1], "--status") == 0) return printStatus();
+  if (argc >= 2 && std::strcmp(argv[1], "--selftest") == 0) return runSelftest();
+  if (argc >= 2 && std::strcmp(argv[1], "--present") == 0) {
+    std::vector<int> monitors;
+    bool windowed = false;
+    unsigned frameLimit = 0;
+    for (int i = 2; i < argc; ++i) {
+      if (std::strcmp(argv[i], "--windowed") == 0) {
+        windowed = true;
+      } else if (std::strcmp(argv[i], "--monitor") == 0 && i + 1 < argc) {
+        monitors.push_back(std::atoi(argv[++i]));
+      } else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
+        frameLimit = static_cast<unsigned>(std::atoi(argv[++i]));
+      }
+    }
+    return runPresentation(monitors, windowed, frameLimit);
+  }
+  std::printf(
+      "{\"ok\":false,\"error\":\"usage\",\"commands\":[\"--status\",\"--selftest\","
+      "\"--present [--monitor N|--windowed] [--frames N]\"]}\n");
+  return 2;
+}

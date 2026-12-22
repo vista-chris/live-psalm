@@ -20,6 +20,18 @@ are `v<version>` and must match that version.
   separate timer; the capture track is now driven by actual canvas paints,
   removing irregular duplicate/dropped frames in MediaRecorder's WebM feed.
 
+### Native engine foundation (not yet the default projection path)
+
+- Added `native/render/live_psalms_renderer.cpp`, a C++17 / Direct3D 11 core
+  that composites one program texture and lets multiple projector windows
+  sample that same texture into their own swap chains (OBS's projection
+  model). Includes a Win32 projector host and a headless self-test proving
+  two independent projectors receive identical rendered pixels.
+- Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
+- Architecture, phase plan and current limitations are documented in
+  `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are
+  the next phases.
+
 ## [1.5.38] - 2026-12-22
 
 ### Changed — live media transport tidied
