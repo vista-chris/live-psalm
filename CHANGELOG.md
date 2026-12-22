@@ -47,6 +47,10 @@ are `v<version>` and must match that version.
 - Expanded native scene fidelity with linear gradient backgrounds, rounded
   solid rectangle radii and text padding; serializer and control protocol
   tests cover the new fields.
+- Added native linear/radial shape-gradient fills, rounded gradient shapes,
+  text line height and top/middle/bottom vertical alignment. The control
+  protocol, serializer tests and live native protocol test now exercise
+  gradients, rounded shapes and multi-line text layout.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are

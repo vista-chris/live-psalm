@@ -67,6 +67,8 @@ describe('native renderer protocol', () => {
     expect(decodeNativeBase64(textTokens[13])).toBe('Segoe UI');
     expect(decodeNativeBase64(textTokens[14])).toBe('Welcome to worship');
     expect(textTokens[15]).toBe('24');
+    expect(textTokens[16]).toBe('1.25');
+    expect(textTokens[17]).toBe('1');
     expect(result.lines[5]).toBe('scene-commit');
   });
 
@@ -89,5 +91,29 @@ describe('native renderer protocol', () => {
       canvas: { width: 1920, height: 1080, background: { type: 'image', src: 'C:\\images\\bg.jpg' } }
     });
     expect(buildNativeSceneProtocol(imageBackground).supported).toBe(false);
+  });
+
+  it('serializes linear and radial shape gradients', () => {
+    const linear = createShapeElement({
+      fillType: 'linear',
+      gradientFrom: '#000000',
+      gradientTo: '#ffffff',
+      gradientAngle: 90,
+      radius: 12,
+      frame: { x: 0, y: 0, width: 1920, height: 1080 }
+    });
+    const linearResult = buildNativeSceneProtocol(createScene('Linear shape', { elements: [linear] }));
+    expect(linearResult.supported).toBe(true);
+    expect(linearResult.lines[2]).toBe('layer-gradient 0 0 1 1 0 0 0 255 255 255 255 255 90 12 1');
+
+    const radial = createShapeElement({
+      fillType: 'radial',
+      gradientFrom: '#ff0000',
+      gradientTo: '#0000ff',
+      radius: 0,
+      frame: { x: 0, y: 0, width: 1920, height: 1080 }
+    });
+    const radialResult = buildNativeSceneProtocol(createScene('Radial shape', { elements: [radial] }));
+    expect(radialResult.lines[2]).toBe('layer-gradient 0 0 1 1 255 0 0 255 0 0 255 255 90 0 2');
   });
 });

@@ -41,10 +41,15 @@ struct Layer {
   float fontSize = 48.0f;
   int fontWeight = 600;
   int textAlign = 0;  // 0 left, 1 center, 2 right
-  float lineHeight = 1.2f;
+  int verticalAlign = 1;  // 0 top, 1 middle, 2 bottom
+  float lineHeight = 1.25f;
   bool shadow = false;
   float padding = 0.0f;
   float radius = 0.0f;
+  // Shape fill: 0 solid, 1 linear gradient, 2 radial gradient.
+  int fillGradient = 0;
+  Color gradientTo;
+  float gradientAngle = 90.0f;
   // Image layer (WIC decoded to a Direct2D bitmap).
   std::wstring imagePath;
   int fit = 0;  // 0 contain, 1 cover

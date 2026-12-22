@@ -123,19 +123,30 @@ export function buildNativeSceneProtocol(scene: SceneDocument): NativeSceneProto
       lines.push(
         `layer-text ${rect} ${element.fontSize} ${weight} ${align} ${element.shadow ? 1 : 0} ` +
         `${color.join(' ')} ${nativeBase64(element.fontFamily || 'Segoe UI')} ${nativeBase64(content)} ` +
-        `${Math.max(0, element.padding ?? 0)}`
+        `${Math.max(0, element.padding ?? 0)} ${element.lineHeight ?? 1.25} ` +
+        `${element.verticalAlign === 'top' ? 0 : element.verticalAlign === 'bottom' ? 2 : 1}`
       );
     } else if (element.type === 'shape') {
-      if (element.kind !== 'rect' || (element.fillType && element.fillType !== 'solid')) {
-        return { supported: false, lines: [], reason: 'Only solid rectangular shapes are native so far.' };
+      if (element.kind !== 'rect') {
+        return { supported: false, lines: [], reason: 'Only rectangular shapes are native so far.' };
       }
-      const color = nativeColor(element.fill);
-      if (!color) return { supported: false, lines: [], reason: 'Unsupported shape colour.' };
       const fillOpacity = element.fillOpacity ?? 1;
-      const finalColor: [number, number, number, number] = [
-        color[0], color[1], color[2], Math.round(color[3] * fillOpacity)
-      ];
-      lines.push(`layer-solid ${rect} ${finalColor.join(' ')} ${Math.max(0, element.radius ?? 0)}`);
+      const withOpacity = (color: [number, number, number, number]) =>
+        [color[0], color[1], color[2], Math.round(color[3] * fillOpacity)].join(' ');
+      if (element.fillType === 'linear' || element.fillType === 'radial') {
+        const from = nativeColor(element.gradientFrom || element.fill);
+        const to = nativeColor(element.gradientTo || element.fill);
+        if (!from || !to) return { supported: false, lines: [], reason: 'Unsupported shape gradient colour.' };
+        lines.push(
+          `layer-gradient ${rect} ${withOpacity(from)} ${withOpacity(to)} ` +
+          `${element.gradientAngle ?? 90} ${Math.max(0, element.radius ?? 0)} ` +
+          `${element.fillType === 'radial' ? 2 : 1}`
+        );
+      } else {
+        const color = nativeColor(element.fill);
+        if (!color) return { supported: false, lines: [], reason: 'Unsupported shape colour.' };
+        lines.push(`layer-solid ${rect} ${withOpacity(color)} ${Math.max(0, element.radius ?? 0)}`);
+      }
     } else if (element.type === 'image') {
       let source = element.src;
       if (!source && element.assetId) {

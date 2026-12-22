@@ -32,8 +32,8 @@ Implemented:
   normalized rectangles, texture-layer hooks.
 - `renderScene()` composites the program **once**, including solid or linear
   gradient backgrounds.
-- Direct2D/DirectWrite text, rounded solid-shape layers and gradients share the
-  D3D11 device and render directly into the program texture.
+- Direct2D/DirectWrite text and rounded shapes (solid, linear or radial gradient)
+  render on the D3D11 device into the program texture.
 - Image layers decode through Windows Imaging Component (WIC) into a cached
   Direct2D bitmap, with contain/cover fitting.
 - `renderProjector()` samples that one program texture into a destination
@@ -55,8 +55,10 @@ Control protocol encoding:
 - Text/font values are base64-encoded UTF-8 tokens, so arbitrary scene text is
   safe in the line protocol.
 - `layer-text` token order:
-  `x y w h fontSize fontWeight align shadow r g b a fontFamilyB64 textB64 [padding]`.
+  `x y w h fontSize fontWeight align shadow r g b a fontFamilyB64 textB64 [padding lineHeight verticalAlign]`.
 - `layer-solid` accepts an optional radius token after the RGBA channels.
+- `layer-gradient x y w h FROM_RGBA TO_RGBA ANGLE RADIUS 1|2`
+  (`1` linear, `2` radial).
 - `layer-image` token order: `x y w h fit pathB64` (`fit 0=contain, 1=cover`).
 - `background-gradient FROM_RGBA TO_RGBA ANGLE` sets a linear gradient.
 
