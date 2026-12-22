@@ -28,6 +28,9 @@ are `v<version>` and must match that version.
   enabling all feeds does not add that paint load to the operator window.
   Preview content and countdown are broadcast to the window; Escape or the
   Multiview button closes it.
+- Rebuilt Windows installer/portable packages with the standalone all-live
+  multiview window included; status/self-test verified on the packaged native
+  renderer.
 
 ### Native engine foundation (not yet the default projection path)
 

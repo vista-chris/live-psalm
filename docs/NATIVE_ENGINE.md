@@ -16,12 +16,12 @@ against that unpacked artifact (Direct3D 11 hardware, two projectors, rendered
 program once, projected pixels match, text pixels present).
 
 Latest installer SHA-256:
-`871CD5A1219BFE9C87F9AB8CD546E66F19728EDD3C0DDB923EB36CE4588E7503`.
+`D7566671FF01D8FBC800159ACA333BA266B02CD22B56917F5C222D62A8A251AB`.
 Portable SHA-256:
-`4BDE6AD2F0D7A6407A0DF6F86E1F2D099FFA95C55632B3C449B9C284AE928BEF`.
+`2654126AB60BA9FE0166A016801D61EAFD50CED748FE8679DE8D427CA5F4402C`.
 These packages were rebuilt after image Gaussian blur and vertical-only shadow
-parity and the custom-font fix; the unpacked 0.29.0 status/self-test checks
-passed against them.
+parity, the custom-font fix and the standalone all-live multiview window; the
+unpacked 0.29.0 status/self-test checks passed against them.
 
 ## OBS model we are following
 
