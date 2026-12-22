@@ -16,9 +16,9 @@ against that unpacked artifact (Direct3D 11 hardware, two projectors, rendered
 program once, projected pixels match, text pixels present).
 
 Latest installer SHA-256:
-`D7566671FF01D8FBC800159ACA333BA266B02CD22B56917F5C222D62A8A251AB`.
+`2CB5FE3082D4BA8D591C6BCDAECE2A18BBE320824F60A1BABFA8985087F82332`.
 Portable SHA-256:
-`2654126AB60BA9FE0166A016801D61EAFD50CED748FE8679DE8D427CA5F4402C`.
+`0E2196B38840C41EDED79D97BCEC4844CABE98111DF32E9025FB61EBCFF0A9F2`.
 These packages were rebuilt after image Gaussian blur and vertical-only shadow
 parity, the custom-font fix and the standalone all-live multiview window; the
 unpacked 0.29.0 status/self-test checks passed against them.
