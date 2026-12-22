@@ -52,6 +52,8 @@ are `v<version>` and must match that version.
   flip vertically, Fit Contain/Cover) and **Source properties…** dialog for
   device/source URL/frame-rate/fit settings, including camera settings. Keeps
   the right column focused on common element properties and animation.
+- Rebuilt installer/portable packages with the element context-menu source
+  settings and Transform submenu.
 - Rebuilt Windows installer/portable packages with the standalone all-live
   multiview window included; status/self-test verified on the packaged native
   renderer.
