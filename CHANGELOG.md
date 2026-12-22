@@ -148,6 +148,9 @@ are `v<version>` and must match that version.
 - Rebuilt the Windows installer and portable package after the native-engine
   work. The packaged unpacked `live_psalms_renderer.exe` reports 0.26.0 and
   passes its hardware D3D11 multi-projector/self-test.
+- Rebuilt packages again with renderer 0.28.0 (image Gaussian blur,
+  vertical-only shadow parity and all prior native work); packaged
+  `--status`/`--selftest` verified.
 - Native projection now refreshes when the live slide or theme changes, not
   only when the scene document changes; scene control updates are serialized
   to avoid concurrent scene-event races.

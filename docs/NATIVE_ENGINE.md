@@ -10,10 +10,17 @@ JPEG/WebRTC frames between Electron windows.
 Current baseline before this work: commit `7d835ca`, tag `v1.5.39`.
 
 The Windows Electron installer was rebuilt after the native-engine work with
-renderer `0.26.0` included at `resources/app.asar.unpacked/native/render/`.
+renderer `0.28.0` included at `resources/app.asar.unpacked/native/render/`.
 The packaged `live_psalms_renderer.exe --status/--selftest` checks were run
 against that unpacked artifact (Direct3D 11 hardware, two projectors, rendered
 program once, projected pixels match, text pixels present).
+
+Latest installer SHA-256:
+`8D1EB2BC63A55BDAD4998A9710076E723742874E88930480DF18A6EB44FFA047`.
+Portable SHA-256:
+`A13EE9BC1EAD4043CE5EC507A706930E74D5F3D2DC00D0F4A84AFC0CA4254805`.
+These packages were rebuilt after image Gaussian blur and vertical-only shadow
+parity; the unpacked 0.28.0 status/self-test checks passed against them.
 
 ## OBS model we are following
 
