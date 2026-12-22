@@ -26,6 +26,7 @@ struct RectF {
 enum class LayerKind {
   SolidColor,
   Text,
+  Image,
   Texture
 };
 
@@ -42,6 +43,9 @@ struct Layer {
   int textAlign = 0;  // 0 left, 1 center, 2 right
   float lineHeight = 1.2f;
   bool shadow = false;
+  // Image layer (WIC decoded to a Direct2D bitmap).
+  std::wstring imagePath;
+  int fit = 0;  // 0 contain, 1 cover
   // GPU texture registry key once native source decoders are attached.
   std::string textureKey;
 };

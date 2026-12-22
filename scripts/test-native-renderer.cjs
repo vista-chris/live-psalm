@@ -7,6 +7,8 @@
 //    reports one shared program presentation.
 
 const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 
@@ -19,6 +21,33 @@ const renderer = path.join(
 );
 
 async function testControlProtocol() {
+  // A tiny 24-bit BMP exercises the WIC -> Direct2D image layer decoder.
+  const imagePath = path.join(os.tmpdir(), `live-psalms-native-test-${process.pid}.bmp`);
+  const width = 8;
+  const height = 8;
+  const rowBytes = Math.ceil((width * 3) / 4) * 4;
+  const image = Buffer.alloc(54 + rowBytes * height);
+  image.write('BM', 0);
+  image.writeUInt32LE(image.length, 2);
+  image.writeUInt32LE(54, 10);
+  image.writeUInt32LE(40, 14);
+  image.writeInt32LE(width, 18);
+  image.writeInt32LE(height, 22);
+  image.writeUInt16LE(1, 26);
+  image.writeUInt16LE(24, 28);
+  image.writeUInt32LE(rowBytes * height, 34);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const offset = 54 + y * rowBytes + x * 3;
+      image[offset] = 40;
+      image[offset + 1] = (x < width / 2 ? 80 : 200);
+      image[offset + 2] = 230;
+    }
+  }
+  fs.writeFileSync(imagePath, image);
+  const cleanupImage = () => {
+    try { fs.unlinkSync(imagePath); } catch {}
+  };
   const child = spawn(renderer, ['--control', '--size', '640x360'], { stdio: ['pipe', 'pipe', 'pipe'] });
   let buffer = '';
   let stderr = '';
@@ -62,16 +91,17 @@ async function testControlProtocol() {
   try {
     const ready = await waitForEvent('ready');
     assert.strictEqual(ready.backend, 'Direct3D 11');
-    assert.strictEqual(ready.renderer, '0.3.0');
+    assert.strictEqual(ready.renderer, '0.4.0');
     send([
       'scene-begin 1920 1080',
       'background 6 8 18 255',
       'layer-solid 0.25 0.25 0.5 0.5 25 76 204 255',
+      `layer-image 0.06 0.06 0.16 0.16 0 ${Buffer.from(imagePath).toString('base64')}`,
       `layer-text 0.25 0.35 0.5 0.3 42 700 1 0 250 250 250 255 ${Buffer.from('Segoe UI').toString('base64')} ${Buffer.from('LIVE').toString('base64')}`,
       'scene-commit'
     ]);
     const scene = await waitForEvent('scene');
-    assert.strictEqual(scene.layers, 2);
+    assert.strictEqual(scene.layers, 3);
     send(['projector-add window']);
     const projector = await waitForEvent('projector');
     assert.strictEqual(projector.count, 1);
@@ -86,6 +116,7 @@ async function testControlProtocol() {
     return { ready, scene, presented };
   } finally {
     if (child.exitCode === null) child.kill();
+    cleanupImage();
   }
 }
 

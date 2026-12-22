@@ -33,6 +33,8 @@ Implemented:
 - `renderScene()` composites the program **once**.
 - Direct2D/DirectWrite text and solid-shape layers share the D3D11 device and
   render directly into the program texture.
+- Image layers decode through Windows Imaging Component (WIC) into a cached
+  Direct2D bitmap, with contain/cover fitting.
 - `renderProjector()` samples that one program texture into a destination
   target, preserving aspect ratio and letterboxing.
 - Win32 projector windows, swap chains and a message loop (`--present`).
@@ -40,7 +42,7 @@ Implemented:
   two independent projector targets receive identical center/corner pixels and
   that DirectWrite text was rasterised into the program texture.
 - Line-oriented control protocol (`--control [--size WxH]`) for the Electron
-  host: `scene-begin`, `background`, `layer-solid`, `layer-text`,
+  host: `scene-begin`, `background`, `layer-solid`, `layer-text`, `layer-image`,
   `scene-commit`, `projector-add fullscreen <index>|window`,
   `projector-clear`, `present`, `quit`. Every state change is acknowledged as
   a JSON line on stdout.
@@ -53,6 +55,7 @@ Control protocol encoding:
   safe in the line protocol.
 - `layer-text` token order:
   `x y w h fontSize fontWeight align shadow r g b a fontFamilyB64 textB64`.
+- `layer-image` token order: `x y w h fit pathB64` (`fit 0=contain, 1=cover`).
 
 Build: `npm run build:native:win` → `native/render/live_psalms_renderer.exe`
 
@@ -64,7 +67,6 @@ yet the default Live Psalms projector path.
 Planned:
 
 - GPU texture registry keyed by source ID; layers reference textures.
-- Images: WIC decode + GPU texture cache.
 - Media: Media Foundation decode (hardware where available), seeking/loop,
   audio separately routed to the existing programme mix.
 - Camera/capture: Media Foundation/Windows Graphics Capture into source textures.

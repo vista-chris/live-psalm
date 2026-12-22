@@ -138,7 +138,7 @@ Write-Host "Building : $rendererOutput"
   '-fstack-protector-strong',
   '-I', $rendererDir,
   '-o', $rendererOutput, $rendererSource,
-  '-ld3d11', '-ldxgi', '-ld3dcompiler', '-ld2d1', '-ldwrite', '-lgdi32', '-luser32', '-lole32',
+  '-ld3d11', '-ldxgi', '-ld3dcompiler', '-ld2d1', '-ldwrite', '-lwindowscodecs', '-lgdi32', '-luser32', '-lole32',
   '-static', '-static-libgcc', '-static-libstdc++',
   '-Wl,--dynamicbase', '-Wl,--nxcompat', '-Wl,--high-entropy-va'
 )

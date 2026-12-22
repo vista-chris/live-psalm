@@ -17,6 +17,7 @@
 #include <d3dcompiler.h>
 #include <d2d1_1.h>
 #include <dwrite.h>
+#include <wincodec.h>
 
 #include <cfloat>
 #include <cmath>
@@ -30,6 +31,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "scene_model.h"
@@ -65,6 +67,8 @@ struct Gpu {
   ID2D1Device *d2dDevice = nullptr;
   ID2D1DeviceContext *d2dContext = nullptr;
   IDWriteFactory *dwriteFactory = nullptr;
+  IWICImagingFactory *wicFactory = nullptr;
+  std::unordered_map<std::wstring, ID2D1Bitmap1 *> images;
   bool hardware = false;
 };
 
@@ -125,6 +129,9 @@ void destroyTarget(Target &target) {
 }
 
 void destroyGpu(Gpu &gpu) {
+  for (auto &image : gpu.images) release(image.second);
+  gpu.images.clear();
+  release(gpu.wicFactory);
   release(gpu.d2dContext);
   release(gpu.d2dDevice);
   release(gpu.dwriteFactory);
@@ -196,6 +203,13 @@ bool createGpu(Gpu &gpu) {
                            reinterpret_cast<IUnknown **>(&gpu.dwriteFactory));
   if (FAILED(hr) || !gpu.dwriteFactory) {
     std::fprintf(stderr, "native renderer: DirectWrite setup failed (0x%08lx)\n",
+                 static_cast<unsigned long>(hr));
+    return false;
+  }
+  hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                        __uuidof(IWICImagingFactory), reinterpret_cast<void **>(&gpu.wicFactory));
+  if (FAILED(hr) || !gpu.wicFactory) {
+    std::fprintf(stderr, "native renderer: WIC imaging factory setup failed (0x%08lx)\n",
                  static_cast<unsigned long>(hr));
     return false;
   }
@@ -334,6 +348,31 @@ D2D1_COLOR_F toD2D(const Color &color) {
   return D2D1::ColorF(color.r, color.g, color.b, color.a);
 }
 
+ID2D1Bitmap1 *imageBitmap(Gpu &gpu, const std::wstring &path) {
+  auto existing = gpu.images.find(path);
+  if (existing != gpu.images.end()) return existing->second;
+  if (!gpu.wicFactory || path.empty()) return nullptr;
+  IWICBitmapDecoder *decoder = nullptr;
+  IWICBitmapFrameDecode *frame = nullptr;
+  IWICFormatConverter *converter = nullptr;
+  ID2D1Bitmap1 *bitmap = nullptr;
+  HRESULT hr = gpu.wicFactory->CreateDecoderFromFilename(
+      path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &decoder);
+  if (SUCCEEDED(hr) && decoder) hr = decoder->GetFrame(0, &frame);
+  if (SUCCEEDED(hr) && frame) hr = gpu.wicFactory->CreateFormatConverter(&converter);
+  if (SUCCEEDED(hr) && converter) {
+    hr = converter->Initialize(frame, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0f,
+                               WICBitmapPaletteTypeCustom);
+  }
+  if (SUCCEEDED(hr) && converter) hr = gpu.d2dContext->CreateBitmapFromWicBitmap(converter, nullptr, &bitmap);
+  release(converter);
+  release(frame);
+  release(decoder);
+  if (FAILED(hr) || !bitmap) return nullptr;
+  gpu.images.emplace(path, bitmap);
+  return bitmap;
+}
+
 void renderScene(Gpu &gpu, Target &target, const Scene &scene) {
   if (!gpu.d2dContext || !gpu.dwriteFactory || !target.d2dTarget) return;
   ID2D1DeviceContext *context = gpu.d2dContext;
@@ -387,6 +426,42 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene) {
         release(brush);
       }
       release(format);
+    } else if (layer.kind == LayerKind::Image && !layer.imagePath.empty()) {
+      ID2D1Bitmap1 *bitmap = imageBitmap(gpu, layer.imagePath);
+      if (!bitmap) continue;
+      const D2D1_SIZE_F imageSize = bitmap->GetSize();
+      const float frameWidth = rect.right - rect.left;
+      const float frameHeight = rect.bottom - rect.top;
+      if (imageSize.width <= 0.0f || imageSize.height <= 0.0f || frameWidth <= 0.0f || frameHeight <= 0.0f) {
+        continue;
+      }
+      if (layer.fit == 1) {
+        // Cover: take the centre crop from the image, filling the frame.
+        const float frameAspect = frameWidth / frameHeight;
+        const float imageAspect = imageSize.width / imageSize.height;
+        D2D1_RECT_F source = D2D1::RectF(0.0f, 0.0f, imageSize.width, imageSize.height);
+        if (imageAspect > frameAspect) {
+          const float cropWidth = imageSize.height * frameAspect;
+          const float inset = (imageSize.width - cropWidth) * 0.5f;
+          source.left = inset;
+          source.right = inset + cropWidth;
+        } else {
+          const float cropHeight = imageSize.width / frameAspect;
+          const float inset = (imageSize.height - cropHeight) * 0.5f;
+          source.top = inset;
+          source.bottom = inset + cropHeight;
+        }
+        context->DrawBitmap(bitmap, rect, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
+      } else {
+        // Contain: fit inside the frame and centre the letterboxed image.
+        const float scale = std::min(frameWidth / imageSize.width, frameHeight / imageSize.height);
+        const float width = imageSize.width * scale;
+        const float height = imageSize.height * scale;
+        const D2D1_RECT_F destination = D2D1::RectF(
+            rect.left + (frameWidth - width) * 0.5f, rect.top + (frameHeight - height) * 0.5f,
+            rect.left + (frameWidth + width) * 0.5f, rect.top + (frameHeight + height) * 0.5f);
+        context->DrawBitmap(bitmap, destination, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, nullptr);
+      }
     }
     // LayerKind::Texture resolves through the GPU source-texture registry in
     // the next phase (camera, media, image, browser and NDI decoders).
@@ -869,7 +944,7 @@ int runControl(const std::string &sizeArgument) {
   const std::vector<RECT> monitors = monitorRects();
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.3.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.4.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight);
   std::fflush(stdout);
@@ -921,6 +996,13 @@ int runControl(const std::string &sizeArgument) {
       layer.fontFamily = utf8ToWide(decodeBase64(tokens[13]));
       if (layer.fontFamily.empty()) layer.fontFamily = L"Segoe UI";
       layer.text = utf8ToWide(decodeBase64(tokens[14]));
+      pendingScene.layers.push_back(layer);
+    } else if (command == "layer-image" && tokens.size() >= 7) {
+      Layer layer;
+      layer.kind = LayerKind::Image;
+      layer.rect = {numeric(tokens[1]), numeric(tokens[2]), numeric(tokens[3]), numeric(tokens[4])};
+      layer.fit = numeric(tokens[5], 0.0f) != 0.0f ? 1 : 0;
+      layer.imagePath = utf8ToWide(decodeBase64(tokens[6]));
       pendingScene.layers.push_back(layer);
     } else if (command == "scene-commit") {
       activeScene = pendingScene;
@@ -1018,10 +1100,10 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.3.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.4.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
-      "\"line-control-protocol\"],"
+      "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {
     if (i) std::printf(",");
@@ -1037,6 +1119,7 @@ int printStatus() {
 
 int main(int argc, char **argv) {
   SetProcessDPIAware();
+  CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   if (argc >= 2 && std::strcmp(argv[1], "--status") == 0) return printStatus();
   if (argc >= 2 && std::strcmp(argv[1], "--selftest") == 0) return runSelftest();
   if (argc >= 2 && std::strcmp(argv[1], "--control") == 0) {

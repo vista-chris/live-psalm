@@ -33,6 +33,9 @@ are `v<version>` and must match that version.
 - Added the native control host (`--control`) with a line protocol for scene
   layers, projector add/remove and one-shot present acknowledgements; the
   renderer test now creates a real projector through that protocol.
+- Added WIC image-layer decoding into cached Direct2D bitmaps with contain and
+  cover fitting; the control-protocol integration test now presents a scene
+  containing an image.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are
