@@ -75,6 +75,10 @@ are `v<version>` and must match that version.
   receiver, the renderer connects to its `/raw` LPR1 stream over a
   non-blocking loopback socket, converts RGBA→BGRA and composites it from a
   shared GPU texture. Native test drives a mock raw-frame server.
+- Added the browser-source texture path: Chromium's persistent browser-source
+  capture manager publishes RGBA frames to a loopback LPR1 server, which the
+  native renderer consumes as `layer-ndi` raw texture layers. This keeps
+  browser execution in Chromium while moving compositing/projection native.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are

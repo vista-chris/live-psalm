@@ -1,6 +1,7 @@
 import { getElectronIpc } from './electronBridge';
 import { getActiveScene, sceneLibrary } from '../scene/store';
 import { loadAssetUrls, resolveSource } from '../scene/assetUrls';
+import { resolveDirectMjpegUrls } from '../scene/mjpegStreams';
 import {
   buildNativeSceneProtocol,
   nativeBase64Bytes,
@@ -173,13 +174,41 @@ async function resolveNativeNdiPaths(): Promise<Record<string, string> | null> {
   return resolved;
 }
 
+async function resolveNativeBrowserPaths(): Promise<Record<string, string> | null> {
+  const ipc = getElectronIpc();
+  const scene = getActiveScene(sceneLibrary.get());
+  if (!scene || !ipc) return null;
+  const browsers = scene.elements.filter(
+    element => element.type === 'browser' && element.visible &&
+      /^https?:\/\//i.test(element.url) && !resolveDirectMjpegUrls(element.url).length
+  );
+  if (browsers.length === 0) return {};
+  const resolved: Record<string, string> = {};
+  for (const element of browsers) {
+    if (element.type !== 'browser') continue;
+    try {
+      const result = await ipc.invoke('native-browser-source-resolve', element.url);
+      if (result?.success && typeof result.url === 'string') resolved[element.id] = result.url;
+    } catch {
+      /* unresolved browser source keeps this scene on Chromium fallback */
+    }
+  }
+  return resolved;
+}
+
 async function protocolForActiveScene(): Promise<NativeSceneProtocol> {
   const scene = getActiveScene(sceneLibrary.get());
   if (!scene) return { supported: false, lines: [], reason: 'No live scene is selected.' };
   const resolvedImageById = (await resolveNativeImagePaths()) || undefined;
   const resolvedMediaById = (await resolveNativeMediaPaths()) || undefined;
   const resolvedNdiById = (await resolveNativeNdiPaths()) || undefined;
-  return buildNativeSceneProtocol(scene, { resolvedImageById, resolvedMediaById, resolvedNdiById });
+  const resolvedBrowserById = (await resolveNativeBrowserPaths()) || undefined;
+  return buildNativeSceneProtocol(scene, {
+    resolvedImageById,
+    resolvedMediaById,
+    resolvedNdiById,
+    resolvedBrowserById
+  });
 }
 
 /**

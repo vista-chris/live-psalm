@@ -14,6 +14,7 @@
  */
 
 import { getElectronIpc } from '../services/electronBridge';
+import { isNativeProjectorOpen } from '../services/nativeProjectorClient';
 import { acquireMjpegStream, resolveDirectMjpegUrls } from './mjpegStreams';
 import { sceneLibrary } from './store';
 
@@ -39,6 +40,33 @@ interface BrowserSourceEntry {
   disposeBackend: (() => void) | null;
   backendStarted: boolean;
   disposed: boolean;
+}
+
+let nativePublishCanvas: HTMLCanvasElement | null = null;
+
+function publishNativeBrowserFrame(url: string, bitmap: ImageBitmap) {
+  if (!isNativeProjectorOpen()) return;
+  const ipc = getElectronIpc();
+  if (!ipc) return;
+  try {
+    const canvas = nativePublishCanvas || (nativePublishCanvas = document.createElement('canvas'));
+    if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+    }
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) return;
+    context.drawImage(bitmap, 0, 0);
+    const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    ipc.send('native-browser-source-frame', {
+      url,
+      width: bitmap.width,
+      height: bitmap.height,
+      data: pixels
+    });
+  } catch {
+    /* native browser texture is best-effort; Chromium still draws the source */
+  }
 }
 
 export interface BrowserSourceLease {
@@ -183,6 +211,7 @@ function mountWebview(entry: BrowserSourceEntry) {
       }
       // Keep the bitmap alive while canvases read it; the next capture (or
       // disposal) closes the previous bitmap after swapping the reference.
+      publishNativeBrowserFrame(entry.url, bitmap);
       acceptFrame(entry, bitmap);
     } catch {
       /* capture can fail while the page loads */

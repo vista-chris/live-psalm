@@ -101,6 +101,7 @@ export function buildNativeSceneProtocol(
     resolvedImageById?: Record<string, string>;
     resolvedMediaById?: Record<string, string>;
     resolvedNdiById?: Record<string, string>;
+    resolvedBrowserById?: Record<string, string>;
   }
 ): NativeSceneProtocol {
   const background = scene.canvas.background;
@@ -231,6 +232,13 @@ export function buildNativeSceneProtocol(
       const rawUrl = options?.resolvedNdiById?.[element.id];
       if (!rawUrl) {
         return { supported: false, lines: [], reason: 'NDI raw stream is not resolved yet.' };
+      }
+      lines.push(`layer-ndi ${rect} 0 ${nativeBase64(rawUrl)}`);
+      emitted = true;
+    } else if (element.type === 'browser') {
+      const rawUrl = options?.resolvedBrowserById?.[element.id];
+      if (!rawUrl) {
+        return { supported: false, lines: [], reason: 'Browser source raw texture is not resolved yet.' };
       }
       lines.push(`layer-ndi ${rect} 0 ${nativeBase64(rawUrl)}`);
       emitted = true;

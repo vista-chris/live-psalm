@@ -46,6 +46,11 @@ Implemented:
 - NDI sources are supplied by the existing NDI receiver's `/raw` LPR1 endpoint
   and streamed over a non-blocking loopback socket into a GPU texture; RGBA is
   converted to BGRA once per received frame, shared by every projector.
+- Browser-source textures follow the same raw path: Electron's Chromium
+  browser-source manager publishes captured RGBA frames to a loopback
+  `NativeBrowserSourceServer`, and the native renderer consumes its `/raw`
+  endpoint. This keeps Chromium for browser execution while the program
+  composite/projectors stay native; a fully embedded CEF source is not used.
 - `renderProjector()` samples that one program texture into a destination
   target, preserving aspect ratio and letterboxing.
 - Win32 projector windows, swap chains and a message loop (`--present`).
@@ -101,9 +106,9 @@ Planned:
 - Camera/capture: default Media Foundation capture and GDI desktop/window
   capture are implemented; Chromium device-id mapping, Windows Graphics
   Capture-backed performance, and device hot-plug remain.
-- Browser: native offscreen browser source (CEF) or a native frame producer is
-  still missing. NDI has a native raw-frame texture path via the existing
-  receiver; per-source receiver lifecycle and audio sync still need hardening.
+- Browser: Chromium source frames now reach the native composite via the
+  loopback raw texture server; an in-process CEF renderer, receiver lifecycle
+  hardening and audio sync still remain.
 - Element/group animation presets are evaluated on the native render clock;
   full scene-to-scene transition rendering still remains.
 - Scene JSON control protocol generated from the existing SceneDocument model.

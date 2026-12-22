@@ -9,6 +9,7 @@ import {
   createCameraElement,
   createCaptureElement,
   createNdiElement,
+  createBrowserElement,
   createMediaElement,
   createScene,
   createShapeElement,
@@ -226,5 +227,22 @@ describe('native renderer protocol', () => {
     expect(result.supported).toBe(true);
     expect(result.lines[2]).toMatch(/^layer-ndi 0 0 1 1 0 /);
     expect(decodeNativeBase64(result.lines[2].split(' ')[6])).toBe('http://127.0.0.1:4567/raw');
+  });
+
+  it('serializes an Electron browser-source raw texture endpoint', () => {
+    const browser = createBrowserElement({
+      url: 'https://example.com/animated',
+      frame: { x: 0, y: 0, width: 1920, height: 1080 }
+    });
+    const scene = createScene('Browser', { elements: [browser] });
+    expect(buildNativeSceneProtocol(scene).supported).toBe(false);
+    const result = buildNativeSceneProtocol(scene, {
+      resolvedBrowserById: { [browser.id]: 'http://127.0.0.1:5678/browser/abc/raw' }
+    });
+    expect(result.supported).toBe(true);
+    expect(result.lines[2]).toMatch(/^layer-ndi 0 0 1 1 0 /);
+    expect(decodeNativeBase64(result.lines[2].split(' ')[6])).toBe(
+      'http://127.0.0.1:5678/browser/abc/raw'
+    );
   });
 });

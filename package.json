@@ -20,7 +20,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:node": "node --test tests/obs-bridge.test.cjs tests/native-renderer-host.test.cjs",
+    "test:node": "node --test tests/obs-bridge.test.cjs tests/native-renderer-host.test.cjs tests/native-browser-source-server.test.cjs",
     "test:native": "bash tests/native-engine.test.sh && bash tests/native-supervisor.test.sh",
     "test:native:renderer": "node scripts/test-native-renderer.cjs",
     "test:all": "npm run typecheck && npm run test && npm run test:node && npm run test:native && npm run test:soak",

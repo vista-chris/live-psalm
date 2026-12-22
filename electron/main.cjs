@@ -20,6 +20,7 @@ const { attachRendererLifecycle } = require('./renderer-lifecycle.cjs');
 const { SseHub } = require('./sse-hub.cjs');
 const { programMirrorEnabledForOutput, programMirrorFeedQuery } = require('./output-display-mode.cjs');
 const { NativeRendererHost } = require('./native-renderer-host.cjs');
+const { NativeBrowserSourceServer } = require('./native-browser-source-server.cjs');
 const {
   BroadcastSessionRegistry,
   raceWithCancellation,
@@ -2598,6 +2599,13 @@ function getNativeRendererPath() {
 
 let nativeRendererHost = null;
 let nativeRendererPeer = null;
+let nativeBrowserSourceServer = null;
+
+async function ensureNativeBrowserSourceServer() {
+  if (!nativeBrowserSourceServer) nativeBrowserSourceServer = new NativeBrowserSourceServer();
+  await nativeBrowserSourceServer.start();
+  return nativeBrowserSourceServer;
+}
 
 function ensureNativeRendererHost() {
   const executable = getNativeRendererPath();
@@ -2685,6 +2693,26 @@ registerHandle('native-renderer-cache-image', async (_event, payload) => {
   }
 });
 
+registerHandle('native-browser-source-resolve', async (_event, url) => {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) {
+    return { success: false, error: 'Only http(s) browser sources can be resolved natively.' };
+  }
+  const server = await ensureNativeBrowserSourceServer();
+  return { success: true, url: server.urlFor(url) };
+});
+
+registerOn('native-browser-source-frame', (_event, payload) => {
+  if (!nativeBrowserSourceServer || typeof payload?.url !== 'string') return;
+  const width = Math.floor(Number(payload.width) || 0);
+  const height = Math.floor(Number(payload.height) || 0);
+  if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return;
+  const data = payload.data;
+  if (!data) return;
+  const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : data;
+  if (bytes.byteLength !== width * height * 4) return;
+  nativeBrowserSourceServer.publish(payload.url, width, height, bytes);
+});
+
 registerHandle('native-renderer-scene', async (event, lines) => {
   if (!Array.isArray(lines) || lines.length === 0 || lines.length > 20000 ||
       lines.some(line => typeof line !== 'string' || line.length > 200000)) {
@@ -2746,6 +2774,11 @@ app.on('before-quit', () => {
     const host = nativeRendererHost;
     nativeRendererHost = null;
     void host.stop().catch(() => {});
+  }
+  if (nativeBrowserSourceServer) {
+    const server = nativeBrowserSourceServer;
+    nativeBrowserSourceServer = null;
+    void server.stop().catch(() => {});
   }
 });
 
