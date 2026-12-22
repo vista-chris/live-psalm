@@ -18,6 +18,10 @@
 #include <d2d1_1.h>
 #include <dwrite.h>
 #include <wincodec.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <mferror.h>
 
 #include <cfloat>
 #include <cmath>
@@ -69,7 +73,23 @@ struct Gpu {
   IDWriteFactory *dwriteFactory = nullptr;
   IWICImagingFactory *wicFactory = nullptr;
   std::unordered_map<std::wstring, ID2D1Bitmap1 *> images;
+  std::unordered_map<std::wstring, struct MediaState *> media;
+  unsigned long long mediaFramesDecoded = 0;
   bool hardware = false;
+};
+
+struct MediaState {
+  IMFSourceReader *reader = nullptr;
+  ID2D1Bitmap *bitmap = nullptr;
+  UINT width = 0;
+  UINT height = 0;
+  LONGLONG duration100ns = 0;
+  LONGLONG nextDueMs = 0;
+  float frameDurationMs = 33.333f;
+  bool ended = false;
+  bool failed = false;
+  bool hasFrame = false;
+  LONG stride = 0;
 };
 
 struct Target {
@@ -129,6 +149,14 @@ void destroyTarget(Target &target) {
 }
 
 void destroyGpu(Gpu &gpu) {
+  for (auto &entry : gpu.media) {
+    if (entry.second) {
+      release(entry.second->bitmap);
+      release(entry.second->reader);
+      delete entry.second;
+    }
+  }
+  gpu.media.clear();
   for (auto &image : gpu.images) release(image.second);
   gpu.images.clear();
   release(gpu.wicFactory);
@@ -373,6 +401,200 @@ ID2D1Bitmap1 *imageBitmap(Gpu &gpu, const std::wstring &path) {
   return bitmap;
 }
 
+MediaState *openMediaSource(Gpu &gpu, const std::wstring &path) {
+  MediaState *state = new MediaState();
+  IMFAttributes *attributes = nullptr;
+  MFCreateAttributes(&attributes, 1);
+  if (attributes) attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
+  HRESULT hr = MFCreateSourceReaderFromURL(path.c_str(), attributes, &state->reader);
+  release(attributes);
+  if (FAILED(hr) || !state->reader) {
+    std::fprintf(stderr, "native media: source reader open failed (0x%08lx)\n", static_cast<unsigned long>(hr));
+    state->failed = true;
+    return state;
+  }
+  state->reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS), FALSE);
+  state->reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), TRUE);
+  IMFMediaType *outputType = nullptr;
+  if (SUCCEEDED(MFCreateMediaType(&outputType)) && outputType) {
+    outputType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+    outputType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+    hr = state->reader->SetCurrentMediaType(
+        static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), nullptr, outputType);
+  } else {
+    hr = E_FAIL;
+  }
+  release(outputType);
+  if (FAILED(hr)) {
+    std::fprintf(stderr, "native media: RGB32 type setup failed (0x%08lx)\n", static_cast<unsigned long>(hr));
+    state->failed = true;
+    return state;
+  }
+  IMFMediaType *currentType = nullptr;
+  if (FAILED(state->reader->GetCurrentMediaType(
+          static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), &currentType)) ||
+      !currentType) {
+    state->failed = true;
+    return state;
+  }
+  UINT32 width = 0;
+  UINT32 height = 0;
+  MFGetAttributeSize(currentType, MF_MT_FRAME_SIZE, &width, &height);
+  UINT32 strideAttribute = 0;
+  if (FAILED(currentType->GetUINT32(MF_MT_DEFAULT_STRIDE, &strideAttribute))) {
+    strideAttribute = width * 4;
+  }
+  release(currentType);
+  state->width = width;
+  state->height = height;
+  state->stride = static_cast<LONG>(strideAttribute);
+  if (state->width == 0 || state->height == 0) {
+    state->failed = true;
+    return state;
+  }
+  const D2D1_BITMAP_PROPERTIES properties = D2D1::BitmapProperties(
+      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96.0f, 96.0f);
+  hr = gpu.d2dContext->CreateBitmap(D2D1::SizeU(state->width, state->height), nullptr, 0,
+                                    properties, &state->bitmap);
+  if (FAILED(hr) || !state->bitmap) state->failed = true;
+  if (state->failed) {
+    std::fprintf(stderr, "native media: bitmap setup failed (0x%08lx, %ux%u)\n",
+                 static_cast<unsigned long>(hr), state->width, state->height);
+  }
+  return state;
+}
+
+void seekMediaStart(MediaState *state) {
+  if (!state->reader) return;
+  PROPVARIANT position{};
+  position.vt = VT_EMPTY;
+  state->reader->SetCurrentPosition(GUID_NULL, position);
+  state->ended = false;
+}
+
+bool decodeMediaFrame(Gpu &gpu, MediaState *state) {
+  if (!state || !state->reader || state->failed) return false;
+  for (int attempt = 0; attempt < 8; ++attempt) {
+    DWORD flags = 0;
+    LONGLONG timestamp = 0;
+    IMFSample *sample = nullptr;
+    const HRESULT readResult = state->reader->ReadSample(
+        static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), 0, nullptr, &flags, &timestamp, &sample);
+    if (FAILED(readResult)) {
+      std::fprintf(stderr, "native media: ReadSample failed (0x%08lx)\n", static_cast<unsigned long>(readResult));
+      state->failed = true;
+      release(sample);
+      return false;
+    }
+    if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
+      state->ended = true;
+      release(sample);
+      return false;
+    }
+    if (!sample) continue;
+    LONGLONG duration = 0;
+    if (SUCCEEDED(sample->GetSampleDuration(&duration)) && duration > 0) {
+      state->frameDurationMs = static_cast<float>(duration / 10000.0);
+    }
+    IMFMediaBuffer *buffer = nullptr;
+    HRESULT hr = sample->ConvertToContiguousBuffer(&buffer);
+    BYTE *data = nullptr;
+    DWORD maxLength = 0;
+    DWORD currentLength = 0;
+    if (SUCCEEDED(hr) && buffer) hr = buffer->Lock(&data, &maxLength, &currentLength);
+    if (SUCCEEDED(hr) && data && state->bitmap) {
+      const LONG stride = state->stride != 0 ? state->stride : static_cast<LONG>(state->width * 4);
+      if (stride < 0) {
+        const LONG absoluteStride = -stride;
+        std::vector<uint8_t> flipped(static_cast<size_t>(state->width) * state->height * 4);
+        for (UINT y = 0; y < state->height; ++y) {
+          const uint8_t *source = data + static_cast<size_t>(state->height - 1 - y) *
+                                           static_cast<size_t>(absoluteStride);
+          std::memcpy(flipped.data() + static_cast<size_t>(y) * state->width * 4, source,
+                      static_cast<size_t>(state->width) * 4);
+        }
+        state->bitmap->CopyFromMemory(nullptr, flipped.data(), state->width * 4);
+      } else {
+        state->bitmap->CopyFromMemory(nullptr, data, static_cast<UINT32>(stride));
+      }
+      state->hasFrame = true;
+      gpu.mediaFramesDecoded += 1;
+    }
+    if (buffer) buffer->Unlock();
+    release(buffer);
+    release(sample);
+    return state->hasFrame;
+  }
+  return false;
+}
+
+ID2D1Bitmap *mediaBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
+  if (layer.imagePath.empty()) return nullptr;
+  const std::wstring key = layer.imagePath + (layer.mediaLoop ? L"|loop" : L"|once");
+  auto existing = gpu.media.find(key);
+  MediaState *state = nullptr;
+  if (existing == gpu.media.end()) {
+    state = openMediaSource(gpu, layer.imagePath);
+    gpu.media.emplace(key, state);
+  } else {
+    state = existing->second;
+  }
+  if (!state || state->failed || !state->bitmap) return nullptr;
+  if (!state->hasFrame) {
+    if (!decodeMediaFrame(gpu, state)) return nullptr;
+    state->nextDueMs = static_cast<LONGLONG>(timeMs + state->frameDurationMs);
+    return state->bitmap;
+  }
+  if (timeMs > static_cast<float>(state->nextDueMs) + 500.0f) {
+    state->nextDueMs = static_cast<LONGLONG>(timeMs);
+  }
+  int decoded = 0;
+  while (timeMs >= static_cast<float>(state->nextDueMs) && decoded < 4) {
+    bool ok = decodeMediaFrame(gpu, state);
+    if (!ok && state->ended && layer.mediaLoop) {
+      seekMediaStart(state);
+      ok = decodeMediaFrame(gpu, state);
+    }
+    if (!ok) break;
+    state->nextDueMs += static_cast<LONGLONG>(std::max(1.0f, state->frameDurationMs));
+    ++decoded;
+  }
+  return state->bitmap;
+}
+
+void drawFittedBitmap(ID2D1DeviceContext *context, ID2D1Bitmap *bitmap, const D2D1_RECT_F &rect, int fit,
+                      float opacity) {
+  const D2D1_SIZE_F imageSize = bitmap->GetSize();
+  const float frameWidth = rect.right - rect.left;
+  const float frameHeight = rect.bottom - rect.top;
+  if (imageSize.width <= 0.0f || imageSize.height <= 0.0f || frameWidth <= 0.0f || frameHeight <= 0.0f) return;
+  if (fit == 1) {
+    const float frameAspect = frameWidth / frameHeight;
+    const float imageAspect = imageSize.width / imageSize.height;
+    D2D1_RECT_F source = D2D1::RectF(0.0f, 0.0f, imageSize.width, imageSize.height);
+    if (imageAspect > frameAspect) {
+      const float cropWidth = imageSize.height * frameAspect;
+      const float inset = (imageSize.width - cropWidth) * 0.5f;
+      source.left = inset;
+      source.right = inset + cropWidth;
+    } else {
+      const float cropHeight = imageSize.width / frameAspect;
+      const float inset = (imageSize.height - cropHeight) * 0.5f;
+      source.top = inset;
+      source.bottom = inset + cropHeight;
+    }
+    context->DrawBitmap(bitmap, rect, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
+  } else {
+    const float scale = std::min(frameWidth / imageSize.width, frameHeight / imageSize.height);
+    const float width = imageSize.width * scale;
+    const float height = imageSize.height * scale;
+    const D2D1_RECT_F destination = D2D1::RectF(
+        rect.left + (frameWidth - width) * 0.5f, rect.top + (frameHeight - height) * 0.5f,
+        rect.left + (frameWidth + width) * 0.5f, rect.top + (frameHeight + height) * 0.5f);
+    context->DrawBitmap(bitmap, destination, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, nullptr);
+  }
+}
+
 struct Motion {
   float opacity = 1.0f;
   float translateX = 0.0f;
@@ -445,7 +667,7 @@ Motion layerMotion(const Layer &layer, float timeMs) {
 
 bool sceneHasAnimation(const Scene &scene) {
   for (const Layer &layer : scene.layers) {
-    if (layer.animationPreset > 0) return true;
+    if (layer.animationPreset > 0 || layer.kind == LayerKind::Media) return true;
   }
   return false;
 }
@@ -601,6 +823,9 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
         release(brush);
       }
       release(format);
+    } else if (layer.kind == LayerKind::Media && !layer.imagePath.empty()) {
+      ID2D1Bitmap *bitmap = mediaBitmap(gpu, layer, timeMs);
+      if (bitmap) drawFittedBitmap(context, bitmap, rect, layer.fit, motion.opacity);
     } else if (layer.kind == LayerKind::Image && !layer.imagePath.empty()) {
       ID2D1Bitmap1 *bitmap = imageBitmap(gpu, layer.imagePath);
       if (!bitmap) continue;
@@ -1126,7 +1351,7 @@ int runControl(const std::string &sizeArgument) {
   const std::vector<RECT> monitors = monitorRects();
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.7.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.8.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight);
   std::fflush(stdout);
@@ -1217,6 +1442,14 @@ int runControl(const std::string &sizeArgument) {
       layer.rect = {numeric(tokens[1]), numeric(tokens[2]), numeric(tokens[3]), numeric(tokens[4])};
       layer.fit = numeric(tokens[5], 0.0f) != 0.0f ? 1 : 0;
       layer.imagePath = utf8ToWide(decodeBase64(tokens[6]));
+      pendingScene.layers.push_back(layer);
+    } else if (command == "layer-media" && tokens.size() >= 8) {
+      Layer layer;
+      layer.kind = LayerKind::Media;
+      layer.rect = {numeric(tokens[1]), numeric(tokens[2]), numeric(tokens[3]), numeric(tokens[4])};
+      layer.fit = numeric(tokens[5], 0.0f) != 0.0f ? 1 : 0;
+      layer.mediaLoop = numeric(tokens[6], 1.0f) != 0.0f;
+      layer.imagePath = utf8ToWide(decodeBase64(tokens[7]));
       pendingScene.layers.push_back(layer);
     } else if (command == "scene-commit") {
       activeScene = pendingScene;
@@ -1313,9 +1546,9 @@ int runControl(const std::string &sizeArgument) {
       if (dirty) {
         std::printf(
             "{\"event\":\"presented\",\"frame\":%u,\"projectors\":%zu,\"ok\":%s,"
-            "\"program\":\"%ux%u\",\"animated\":%s}\n",
+            "\"program\":\"%ux%u\",\"animated\":%s,\"mediaFrames\":%llu}\n",
             framesPresented, projectors.size(), presented ? "true" : "false", programWidth, programHeight,
-            animated ? "true" : "false");
+            animated ? "true" : "false", gpu.mediaFramesDecoded);
         std::fflush(stdout);
       }
       dirty = false;
@@ -1336,12 +1569,13 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.7.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.8.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
       "\"text-line-height\",\"text-vertical-align\","
       "\"animation-timeline\","
+      "\"media-foundation-video\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {
@@ -1359,6 +1593,7 @@ int printStatus() {
 int main(int argc, char **argv) {
   SetProcessDPIAware();
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  MFStartup(MF_VERSION, MFSTARTUP_LITE);
   if (argc >= 2 && std::strcmp(argv[1], "--status") == 0) return printStatus();
   if (argc >= 2 && std::strcmp(argv[1], "--selftest") == 0) return runSelftest();
   if (argc >= 2 && std::strcmp(argv[1], "--control") == 0) {

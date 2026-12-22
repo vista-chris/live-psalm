@@ -97,7 +97,7 @@ function colorTokens(color: [number, number, number, number] | null): string | n
  */
 export function buildNativeSceneProtocol(
   scene: SceneDocument,
-  options?: { resolvedImageById?: Record<string, string> }
+  options?: { resolvedImageById?: Record<string, string>; resolvedMediaById?: Record<string, string> }
 ): NativeSceneProtocol {
   const background = scene.canvas.background;
   const lines = [`scene-begin ${scene.canvas.width} ${scene.canvas.height}`];
@@ -187,6 +187,25 @@ export function buildNativeSceneProtocol(
         return { supported: false, lines: [], reason: 'Only local file images are native so far.' };
       }
       lines.push(`layer-image ${rect} ${element.fit === 'cover' ? 1 : 0} ${nativeBase64(source)}`);
+      emitted = true;
+    } else if (element.type === 'media') {
+      let source = options?.resolvedMediaById?.[element.id] || element.src;
+      if (!source && element.assetId) {
+        return { supported: false, lines: [], reason: 'Media-library video needs native asset resolution.' };
+      }
+      if (source.startsWith('file://')) {
+        try {
+          source = decodeURIComponent(new URL(source).pathname).replace(/^\/([A-Za-z]:)/, '$1');
+        } catch {
+          return { supported: false, lines: [], reason: 'Invalid media file URL.' };
+        }
+      }
+      if (!/^[A-Za-z]:[\\/]/.test(source) && !source.startsWith('\\\\')) {
+        return { supported: false, lines: [], reason: 'Only local file video is native so far.' };
+      }
+      lines.push(
+        `layer-media ${rect} ${element.fit === 'cover' ? 1 : 0} ${element.loop ? 1 : 0} ${nativeBase64(source)}`
+      );
       emitted = true;
     } else {
       return { supported: false, lines: [], reason: `${element.type} sources are not native yet.` };

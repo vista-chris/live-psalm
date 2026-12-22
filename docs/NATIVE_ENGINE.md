@@ -36,6 +36,9 @@ Implemented:
   render on the D3D11 device into the program texture.
 - Image layers decode through Windows Imaging Component (WIC) into a cached
   Direct2D bitmap, with contain/cover fitting.
+- Local video files decode through Media Foundation Source Reader (RGB32
+  conversion) into cached Direct2D bitmaps, with frame-duration paced playback
+  and looping in the native render loop.
 - `renderProjector()` samples that one program texture into a destination
   target, preserving aspect ratio and letterboxing.
 - Win32 projector windows, swap chains and a message loop (`--present`).
@@ -62,6 +65,8 @@ Control protocol encoding:
 - `layer-gradient x y w h FROM_RGBA TO_RGBA ANGLE RADIUS 1|2`
   (`1` linear, `2` radial).
 - `layer-image` token order: `x y w h fit pathB64` (`fit 0=contain, 1=cover`).
+- `layer-media x y w h fit loop pathB64` attaches a local video; frames are
+  advanced on the native scene clock.
 - `background-gradient FROM_RGBA TO_RGBA ANGLE` sets a linear gradient.
 - `layer-animation INDEX PRESET DURATION_MS DELAY_MS LOOP EASING` attaches a
   motion preset to the zero-based scene layer index:
@@ -79,8 +84,8 @@ yet the default Live Psalms projector path.
 Planned:
 
 - GPU texture registry keyed by source ID; layers reference textures.
-- Media: Media Foundation decode (hardware where available), seeking/loop,
-  audio separately routed to the existing programme mix.
+- Media: foundational local-file video decode/loop is implemented; native
+  audio mixing and seeking transport still remain.
 - Camera/capture: Media Foundation/Windows Graphics Capture into source textures.
 - Browser: native offscreen browser source (CEF) or a native frame producer;
   NDI continues through the existing receiver into a GPU texture.

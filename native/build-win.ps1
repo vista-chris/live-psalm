@@ -139,6 +139,8 @@ Write-Host "Building : $rendererOutput"
   '-I', $rendererDir,
   '-o', $rendererOutput, $rendererSource,
   '-ld3d11', '-ldxgi', '-ld3dcompiler', '-ld2d1', '-ldwrite', '-lwindowscodecs', '-lgdi32', '-luser32', '-lole32',
+  '-lmfplat', '-lmfreadwrite', '-lmfuuid', '-lmf', '-lpropsys',
+  '-luuid',
   '-static', '-static-libgcc', '-static-libstdc++',
   '-Wl,--dynamicbase', '-Wl,--nxcompat', '-Wl,--high-entropy-va'
 )

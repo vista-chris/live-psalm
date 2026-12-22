@@ -2664,14 +2664,14 @@ registerHandle('native-renderer-cache-image', async (_event, payload) => {
   if (!payload || typeof payload.base64 !== 'string') {
     return { success: false, error: 'Image data is required.' };
   }
-  const extension = ['png', 'jpg', 'jpeg', 'bmp', 'gif', 'tif', 'tiff'].includes(
+  const extension = ['png', 'jpg', 'jpeg', 'bmp', 'gif', 'tif', 'tiff', 'mp4', 'm4v', 'mov', 'avi', 'wmv', 'webm'].includes(
     String(payload.extension || 'png').toLowerCase()
   )
     ? String(payload.extension || 'png').toLowerCase()
     : 'png';
   const bytes = Buffer.from(payload.base64, 'base64');
-  if (bytes.length === 0 || bytes.length > 40 * 1024 * 1024) {
-    return { success: false, error: 'Image must be between 1 byte and 40 MB.' };
+  if (bytes.length === 0 || bytes.length > 250 * 1024 * 1024) {
+    return { success: false, error: 'Cached media must be between 1 byte and 250 MB.' };
   }
   try {
     const directory = path.join(app.getPath('temp'), 'live-psalms-native-images');

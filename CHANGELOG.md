@@ -59,6 +59,10 @@ are `v<version>` and must match that version.
   delay/duration/loop/easing, transforms and opacity evaluated in the renderer.
   Animated scenes now repaint continuously (~60 fps) while static scenes still
   render only on change.
+- Added foundational native video decoding through Media Foundation Source
+  Reader: local media files decode to Direct2D bitmaps, advance on the native
+  scene clock and loop; the native protocol test now generates and decodes a
+  test clip. Electron caches media-vault/blob video to files for MF.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are

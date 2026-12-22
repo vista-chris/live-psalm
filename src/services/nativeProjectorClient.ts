@@ -37,6 +37,20 @@ function extensionForMime(mime: string): string | null {
   return null;
 }
 
+function extensionForVideoMime(mime: string, source: string): string | null {
+  const normalized = mime.toLowerCase();
+  if (normalized.includes('mp4') || normalized.includes('m4v')) return 'mp4';
+  if (normalized.includes('webm')) return 'webm';
+  if (normalized.includes('quicktime') || normalized.includes('mov')) return 'mov';
+  if (normalized.includes('avi') || normalized.includes('msvideo')) return 'avi';
+  if (normalized.includes('wmv') || normalized.includes('ms-wmv')) return 'wmv';
+  const fromUrl = source.match(/\.([a-z0-9]{2,5})(?:[?#]|$)/i)?.[1]?.toLowerCase();
+  if (fromUrl && ['mp4', 'm4v', 'mov', 'avi', 'wmv', 'webm'].includes(fromUrl)) {
+    return fromUrl === 'm4v' ? 'mp4' : fromUrl;
+  }
+  return null;
+}
+
 /**
  * Media-vault images are blob URLs in the renderer. Materialize those (and
  * data/http images) as content-addressed files the native WIC decoder can
@@ -86,11 +100,54 @@ async function resolveNativeImagePaths(): Promise<Record<string, string> | null>
   return resolved;
 }
 
+async function resolveNativeMediaPaths(): Promise<Record<string, string> | null> {
+  const ipc = getElectronIpc();
+  const scene = getActiveScene(sceneLibrary.get());
+  if (!scene || !ipc) return null;
+  const mediaElements = scene.elements.filter(element => element.type === 'media' && element.visible);
+  if (mediaElements.length === 0) return {};
+  let assets: Record<string, string> = {};
+  try {
+    assets = await loadAssetUrls();
+  } catch {
+    assets = {};
+  }
+  const resolved: Record<string, string> = {};
+  for (const media of mediaElements) {
+    if (media.type !== 'media') continue;
+    const source = resolveSource(media.src, media.assetId, assets);
+    if (!source) continue;
+    if (/^[A-Za-z]:[\\/]/.test(source) || source.startsWith('\\\\') || source.startsWith('file://')) {
+      continue;
+    }
+    const dataMimeMatch = source.match(/^data:([^;,]+)/);
+    let mime = dataMimeMatch ? dataMimeMatch[1] : '';
+    try {
+      const response = await fetch(source);
+      if (!response.ok) continue;
+      if (!mime) mime = response.headers.get('content-type') || '';
+      const extension = extensionForVideoMime(mime, source);
+      if (!extension) continue;
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.length === 0 || bytes.length > 250 * 1024 * 1024) continue;
+      const cached = await ipc.invoke('native-renderer-cache-image', {
+        base64: nativeBase64Bytes(bytes),
+        extension
+      });
+      if (cached?.success && cached.path) resolved[media.id] = cached.path;
+    } catch {
+      /* leave unresolved so the scene can stay on Chromium fallback */
+    }
+  }
+  return resolved;
+}
+
 async function protocolForActiveScene(): Promise<NativeSceneProtocol> {
   const scene = getActiveScene(sceneLibrary.get());
   if (!scene) return { supported: false, lines: [], reason: 'No live scene is selected.' };
   const resolvedImageById = (await resolveNativeImagePaths()) || undefined;
-  return buildNativeSceneProtocol(scene, { resolvedImageById });
+  const resolvedMediaById = (await resolveNativeMediaPaths()) || undefined;
+  return buildNativeSceneProtocol(scene, { resolvedImageById, resolvedMediaById });
 }
 
 /**

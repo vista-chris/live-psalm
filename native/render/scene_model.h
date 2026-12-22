@@ -27,6 +27,7 @@ enum class LayerKind {
   SolidColor,
   Text,
   Image,
+  Media,
   Texture
 };
 
@@ -61,6 +62,7 @@ struct Layer {
   // Image layer (WIC decoded to a Direct2D bitmap).
   std::wstring imagePath;
   int fit = 0;  // 0 contain, 1 cover
+  bool mediaLoop = true;
   // GPU texture registry key once native source decoders are attached.
   std::string textureKey;
 };

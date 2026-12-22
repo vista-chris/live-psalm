@@ -79,7 +79,7 @@ describe('native renderer protocol', () => {
     const media = createMediaElement({ src: 'https://example.com/loop.mp4' });
     expect(buildNativeSceneProtocol(createScene('Media', { ...base, elements: [media] }))).toMatchObject({
       supported: false,
-      reason: expect.stringContaining('media sources')
+      reason: expect.stringContaining('local file video')
     });
     const gradient = createScene('Gradient', {
       canvas: { width: 1920, height: 1080, background: { type: 'gradient', from: '#000000', to: '#ffffff' } }
@@ -157,5 +157,23 @@ describe('native renderer protocol', () => {
       ]
     });
     expect(buildNativeSceneProtocol(groupScene).lines).toContain('layer-animation 0 7 1000 0 1 0');
+  });
+
+  it('serializes a pre-resolved local media file into layer-media', () => {
+    const media = createMediaElement({
+      src: '',
+      assetId: 'vault-video',
+      loop: true,
+      fit: 'cover',
+      frame: { x: 0, y: 0, width: 1920, height: 1080 }
+    });
+    const scene = createScene('Media', { elements: [media] });
+    expect(buildNativeSceneProtocol(scene).supported).toBe(false);
+    const resolved = buildNativeSceneProtocol(scene, {
+      resolvedMediaById: { [media.id]: 'C:\\Temp\\clip.mp4' }
+    });
+    expect(resolved.supported).toBe(true);
+    expect(resolved.lines[2]).toMatch(/^layer-media 0 0 1 1 1 1 /);
+    expect(decodeNativeBase64(resolved.lines[2].split(' ')[7])).toBe('C:\\Temp\\clip.mp4');
   });
 });
