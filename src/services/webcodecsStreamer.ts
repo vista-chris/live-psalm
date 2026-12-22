@@ -78,6 +78,8 @@ export interface WebCodecsOptions {
   onInfo: (message: string) => void;
   /** Optional live counters for the broadcast dock / diagnostics. */
   onStats?: (stats: WebCodecsStats) => void;
+  /** Optional native-program frame source; stop releasing its stream on teardown. */
+  nativeFrameFeed?: { stop: () => void };
 }
 
 /** Frames allowed to sit in the video encoder before we start dropping. */
@@ -144,6 +146,7 @@ export class WebCodecsStreamer {
   private state: StreamerState = 'idle';
   private session = 0;
   private options: WebCodecsOptions | null = null;
+  private nativeFrameFeed: { stop: () => void } | null = null;
   private canvas: HTMLCanvasElement | null = null;
   private scratch: HTMLCanvasElement | null = null;
   private scratchContext: CanvasRenderingContext2D | null = null;
@@ -227,6 +230,7 @@ export class WebCodecsStreamer {
     const session = ++this.session;
     this.state = 'starting';
     this.options = options;
+    this.nativeFrameFeed = options.nativeFrameFeed || null;
     this.canvas = options.canvas;
     this.fps = Math.max(1, Math.min(120, Math.round(options.fps) || 30));
     this.frameIntervalUs = frameIntervalUs(this.fps);
@@ -867,6 +871,9 @@ export class WebCodecsStreamer {
         this.scratchContext = null;
         this.canvas = null;
         this.options = null;
+        const nativeFrameFeed = this.nativeFrameFeed;
+        this.nativeFrameFeed = null;
+        try { nativeFrameFeed?.stop(); } catch {}
       }
       this.stopping = null;
     };

@@ -83,6 +83,10 @@ are `v<version>` and must match that version.
   is rasterised offscreen and published through the same raw server, so it
   composites in the native program texture. Lyric slides without a snapshot
   remain on the Electron fallback.
+- Added native program-texture encoder input: the native host serves a
+  loopback LPR1 raw stream from a D3D11 staging readback of the program
+  texture, and WebCodecs consumes it from a frame canvas while native
+  projection is open. Native test asserts a real 640×360 LPR1 encoder frame.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are

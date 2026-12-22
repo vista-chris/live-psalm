@@ -975,6 +975,121 @@ ID2D1Bitmap *ndiBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
   return state->bitmap;
 }
 
+struct FrameClient {
+  SOCKET socket = INVALID_SOCKET;
+  std::string request;
+  bool ready = false;
+};
+
+SOCKET openProgramFrameServer(uint16_t &port) {
+  port = 0;
+  SOCKET listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (listener == INVALID_SOCKET) return INVALID_SOCKET;
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  address.sin_port = 0;
+  if (bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) != 0 ||
+      listen(listener, 4) != 0) {
+    closesocket(listener);
+    return INVALID_SOCKET;
+  }
+  int length = sizeof(address);
+  getsockname(listener, reinterpret_cast<sockaddr *>(&address), &length);
+  port = ntohs(address.sin_port);
+  u_long nonBlocking = 1;
+  ioctlsocket(listener, FIONBIO, &nonBlocking);
+  return listener;
+}
+
+void pollProgramFrameClients(SOCKET listener, std::vector<FrameClient> &clients) {
+  if (listener == INVALID_SOCKET) return;
+  for (;;) {
+    SOCKET accepted = accept(listener, nullptr, nullptr);
+    if (accepted == INVALID_SOCKET) break;
+    u_long nonBlocking = 1;
+    ioctlsocket(accepted, FIONBIO, &nonBlocking);
+    clients.push_back({accepted, {}, false});
+  }
+  for (FrameClient &client : clients) {
+    if (client.ready) continue;
+    char bytes[4096];
+    const int received = recv(client.socket, bytes, sizeof(bytes), 0);
+    if (received > 0) {
+      client.request.append(bytes, static_cast<size_t>(received));
+      if (client.request.find("\r\n\r\n") != std::string::npos) {
+        const std::string headers =
+            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+            "Cache-Control: no-store\r\nConnection: keep-alive\r\n\r\n";
+        send(client.socket, headers.c_str(), static_cast<int>(headers.size()), 0);
+        client.ready = true;
+      }
+    } else if (received == 0 || WSAGetLastError() != WSAEWOULDBLOCK) {
+      closesocket(client.socket);
+      client.socket = INVALID_SOCKET;
+    }
+  }
+  clients.erase(std::remove_if(clients.begin(), clients.end(),
+                               [](const FrameClient &client) { return client.socket == INVALID_SOCKET; }),
+                clients.end());
+}
+
+void serveProgramFrame(Gpu &gpu, Target &program, std::vector<FrameClient> &clients,
+                       ID3D11Texture2D *&staging, UINT &stagingWidth, UINT &stagingHeight) {
+  bool hasReady = false;
+  for (const FrameClient &client : clients) hasReady = hasReady || client.ready;
+  if (!hasReady) return;
+  if (!staging || stagingWidth != program.width || stagingHeight != program.height) {
+    release(staging);
+    D3D11_TEXTURE2D_DESC desc{};
+    program.texture->GetDesc(&desc);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    desc.MiscFlags = 0;
+    if (FAILED(gpu.device->CreateTexture2D(&desc, nullptr, &staging))) {
+      staging = nullptr;
+      return;
+    }
+    stagingWidth = program.width;
+    stagingHeight = program.height;
+  }
+  gpu.context->CopyResource(staging, program.texture);
+  gpu.context->Flush();
+  D3D11_MAPPED_SUBRESOURCE mapped{};
+  if (FAILED(gpu.context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped))) return;
+  const uint32_t width = program.width;
+  const uint32_t height = program.height;
+  const uint32_t payloadLength = width * height * 4;
+  std::vector<uint8_t> frame(24 + payloadLength);
+  std::memcpy(frame.data(), "LPR1", 4);
+  const uint32_t values[5] = {width, height, 1, payloadLength, 0};
+  std::memcpy(frame.data() + 4, values, 20);
+  for (uint32_t y = 0; y < height; ++y) {
+    const uint8_t *source = static_cast<const uint8_t *>(mapped.pData) + y * mapped.RowPitch;
+    uint8_t *target = frame.data() + 24 + static_cast<size_t>(y) * width * 4;
+    for (uint32_t x = 0; x < width; ++x) {
+      target[x * 4 + 0] = source[x * 4 + 2];
+      target[x * 4 + 1] = source[x * 4 + 1];
+      target[x * 4 + 2] = source[x * 4 + 0];
+      target[x * 4 + 3] = 255;
+    }
+  }
+  gpu.context->Unmap(staging, 0);
+  for (FrameClient &client : clients) {
+    if (!client.ready) continue;
+    const int sent = send(client.socket, reinterpret_cast<const char *>(frame.data()),
+                          static_cast<int>(frame.size()), 0);
+    if (sent == SOCKET_ERROR && WSAGetLastError() != WSAEWOULDBLOCK) {
+      closesocket(client.socket);
+      client.socket = INVALID_SOCKET;
+    }
+  }
+  clients.erase(std::remove_if(clients.begin(), clients.end(),
+                               [](const FrameClient &client) { return client.socket == INVALID_SOCKET; }),
+                clients.end());
+}
+
 void drawFittedBitmap(ID2D1DeviceContext *context, ID2D1Bitmap *bitmap, const D2D1_RECT_F &rect, int fit,
                       float opacity) {
   const D2D1_SIZE_F imageSize = bitmap->GetSize();
@@ -1783,11 +1898,18 @@ int runControl(const std::string &sizeArgument) {
   unsigned framesPresented = 0;
   std::vector<ProjectorWindow> projectors;
   const std::vector<RECT> monitors = monitorRects();
+  uint16_t framePort = 0;
+  SOCKET frameListener = openProgramFrameServer(framePort);
+  std::vector<FrameClient> frameClients;
+  ID3D11Texture2D *frameStaging = nullptr;
+  UINT frameStagingWidth = 0;
+  UINT frameStagingHeight = 0;
+  uint64_t lastFrameServedAt = 0;
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.11.0\",\"backend\":\"Direct3D 11\","
-      "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1}\n",
-      gpu.hardware ? "true" : "false", programWidth, programHeight);
+      "{\"event\":\"ready\",\"renderer\":\"0.12.0\",\"backend\":\"Direct3D 11\","
+      "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1,\"framePort\":%u}\n",
+      gpu.hardware ? "true" : "false", programWidth, programHeight, framePort);
   std::fflush(stdout);
 
   std::mutex queueMutex;
@@ -1981,13 +2103,15 @@ int runControl(const std::string &sizeArgument) {
     }
     if (!running) break;
 
+    pollProgramFrameClients(frameListener, frameClients);
     const bool animated = sceneReady && sceneHasAnimation(activeScene);
+    const bool frameStreaming = sceneReady && !frameClients.empty();
     const uint64_t nowTick = GetTickCount64();
-    if (!dirty && animated && nowTick - lastRenderAt < 15) {
+    if (!dirty && (animated || frameStreaming) && nowTick - lastRenderAt < 15) {
       Sleep(4);
       continue;
     }
-    if ((dirty && sceneReady) || animated) {
+    if ((dirty && sceneReady) || animated || frameStreaming) {
       renderScene(gpu, program, activeScene, static_cast<float>(nowTick - sceneStartedAt));
       bool presented = true;
       for (ProjectorWindow &projector : projectors) {
@@ -2011,12 +2135,22 @@ int runControl(const std::string &sizeArgument) {
       }
       dirty = false;
       lastRenderAt = nowTick;
+      if (frameStreaming && nowTick - lastFrameServedAt >= 31) {
+        serveProgramFrame(gpu, program, frameClients, frameStaging, frameStagingWidth, frameStagingHeight);
+        lastFrameServedAt = nowTick;
+      }
     } else if (!hadWork) {
       Sleep(1);
     }
   }
   for (ProjectorWindow &projector : projectors) destroyProjector(projector);
   projectors.clear();
+  for (FrameClient &client : frameClients) {
+    if (client.socket != INVALID_SOCKET) closesocket(client.socket);
+  }
+  frameClients.clear();
+  if (frameListener != INVALID_SOCKET) closesocket(frameListener);
+  release(frameStaging);
   destroyTarget(program);
   destroyGpu(gpu);
   std::printf("{\"event\":\"stopped\"}\n");
@@ -2027,7 +2161,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.11.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.12.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -2037,6 +2171,7 @@ int printStatus() {
       "\"media-foundation-camera\","
       "\"gdi-screen-window-capture\","
       "\"ndi-raw-texture\","
+      "\"program-frame-server\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {

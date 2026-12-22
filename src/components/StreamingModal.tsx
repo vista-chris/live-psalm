@@ -42,6 +42,8 @@ import { loadMonitorSettings, saveMonitorSettings, MonitorSettings } from '../se
 import { getSceneCanvas } from '../services/sceneCanvas';
 import type { Slide, Theme } from '../types/presentation';
 import { getElectronIpc } from '../services/electronBridge';
+import { startNativeEncoderFrameSource } from '../services/nativeEncoderFrameSource';
+import { isNativeProjectorOpen } from '../services/nativeProjectorClient';
 
 // Platform configurations
 const PLATFORMS = {
@@ -739,8 +741,12 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
         streamSendersRef.current = audioSender
           ? [videoSender, audioSender]
           : [videoSender];
+        const nativeFrameFeed = isNativeProjectorOpen()
+          ? await startNativeEncoderFrameSource().catch(() => null)
+          : null;
         await streamer.start({
-          canvas,
+          canvas: nativeFrameFeed?.canvas || canvas,
+          nativeFrameFeed: nativeFrameFeed || undefined,
           targetWidth: Number(quality.res.split('x')[0]) || canvas.width,
           targetHeight: Number(quality.res.split('x')[1]) || canvas.height,
           fps: quality.fps,

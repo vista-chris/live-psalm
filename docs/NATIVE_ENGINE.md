@@ -56,6 +56,11 @@ Implemented:
   This supports designed presentation snapshots natively in the composite;
   lyric slides and arbitrary theme layouts without snapshots remain on the
   Chromium fallback.
+- The native control host exposes a loopback `/program/raw` LPR1 frame server
+  backed by a GPU staging readback of the program texture. When a native
+  projector is open, WebCodecs consumes that stream into a frame canvas and
+  encodes the same native program texture the projectors display; otherwise
+  the existing Broadcast canvas remains the encoder source.
 - `renderProjector()` samples that one program texture into a destination
   target, preserving aspect ratio and letterboxing.
 - Win32 projector windows, swap chains and a message loop (`--present`).
@@ -160,8 +165,12 @@ Planned:
   by a scene is supported natively; then it switches to the native path.
 - Preview/editor rendering remains Chromium until native preview surfaces are
   available; preview interaction must not restart native program sources.
-- Streaming output comes from the native program texture (shared D3D11 handle
-  or native encoder), removing canvas capture from the stream path too.
+- Encoder input from the native program texture is implemented for the
+  WebCodecs path while a native projector is open (readback → LPR1 raw stream
+  → frame canvas → VideoEncoder). Audio still uses the existing Electron audio
+  graph. Native projector teardown currently leaves the encoder on its last
+  native frame unless the stream is restarted; dynamic fallback to the
+  Broadcast canvas and a direct GPU encoder handoff remain.
 - Add native image backgrounds and native media/camera/browser/NDI source
   decoders before widening the auto-switch subset.
 

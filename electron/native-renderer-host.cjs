@@ -20,6 +20,7 @@ class NativeRendererHost {
     this.stdoutBuffer = '';
     this.exit = null;
     this.projectorCount = 0;
+    this.framePort = 0;
   }
 
   start() {
@@ -90,6 +91,7 @@ class NativeRendererHost {
     if (event.event === 'projector') {
       this.projectorCount = Number(event.count) || 0;
     }
+    if (event.event === 'ready') this.framePort = Number(event.framePort) || 0;
     for (const waiter of [...this.waiters]) {
       if (waiter.event === event.event && waiter.predicate(event)) {
         clearTimeout(waiter.timer);

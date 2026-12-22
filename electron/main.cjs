@@ -2668,6 +2668,13 @@ registerHandle('native-renderer-ensure', async () => {
   return await host.start();
 });
 
+registerHandle('native-renderer-frame-url', async () => {
+  const host = ensureNativeRendererHost();
+  await host.start();
+  if (!host.framePort) return { success: false, error: 'Native frame server is unavailable.' };
+  return { success: true, url: `http://127.0.0.1:${host.framePort}/program/raw` };
+});
+
 registerHandle('native-renderer-cache-image', async (_event, payload) => {
   if (!payload || typeof payload.base64 !== 'string') {
     return { success: false, error: 'Image data is required.' };

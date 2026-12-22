@@ -9,6 +9,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const net = require('net');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
@@ -145,7 +146,7 @@ async function testControlProtocol() {
   try {
     const ready = await waitForEvent('ready');
     assert.strictEqual(ready.backend, 'Direct3D 11');
-    assert.strictEqual(ready.renderer, '0.11.0');
+    assert.strictEqual(ready.renderer, '0.12.0');
     send([
       'scene-begin 1920 1080',
       'background-gradient 6 8 18 255 20 25 40 255 135',
@@ -178,6 +179,33 @@ async function testControlProtocol() {
     assert.ok(presented.ndiFrames > 0, `NDI raw frame reached the native texture: ${stderr}`);
     assert.strictEqual(presented.projectors, 1);
     assert.strictEqual(presented.program, '640x360');
+    assert.ok(ready.framePort > 0, 'native program frame server is listening');
+    const encoderFrame = await new Promise((resolve, reject) => {
+      const request = http.get(`http://127.0.0.1:${ready.framePort}/program/raw`, response => {
+        let buffered = Buffer.alloc(0);
+        response.on('data', chunk => {
+          buffered = Buffer.concat([buffered, chunk]);
+          if (buffered.length >= 24) {
+            request.destroy();
+            resolve({
+              magic: buffered.toString('ascii', 0, 4),
+              width: buffered.readUInt32LE(4),
+              height: buffered.readUInt32LE(8),
+              format: buffered.readUInt32LE(12),
+              payload: buffered.readUInt32LE(16)
+            });
+          }
+        });
+        response.on('error', () => {});
+      });
+      request.on('error', error => {
+        if (error.code !== 'ECONNRESET') reject(error);
+      });
+      setTimeout(() => reject(new Error('Timed out waiting for native encoder raw frame')), 4000);
+    });
+    assert.deepStrictEqual(encoderFrame, {
+      magic: 'LPR1', width: 640, height: 360, format: 1, payload: 640 * 360 * 4
+    });
     send(['projector-clear', 'quit']);
     await new Promise(resolve => child.once('exit', resolve));
     return { ready, scene, presented };
