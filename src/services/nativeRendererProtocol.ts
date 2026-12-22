@@ -252,9 +252,6 @@ export function buildNativeSceneProtocol(
       emitted = true;
     } else if (element.type === 'presentation') {
       const rawUrl = options?.resolvedPresentationById?.[element.id];
-      if (!element.showBackground) {
-        return { supported: false, lines: [], reason: 'Background-suppressed presentation elements are not native yet.' };
-      }
       if (!rawUrl) {
         return { supported: false, lines: [], reason: 'Presentation snapshot texture is not available yet.' };
       }

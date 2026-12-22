@@ -286,6 +286,13 @@ describe('native renderer protocol', () => {
     });
     expect(result.supported).toBe(true);
     expect(result.lines[2]).toMatch(/^layer-ndi 0 0 1 1 /);
+    const suppressed = createPresentationElement({
+      showBackground: false,
+      frame: { x: 0, y: 0, width: 1920, height: 1080 }
+    });
+    expect(buildNativeSceneProtocol(createScene('Snapshot with suppressed page background', { elements: [suppressed] }), {
+      resolvedPresentationById: { [suppressed.id]: 'http://127.0.0.1:5678/browser/p/raw' }
+    }).supported).toBe(true);
   });
 
   it('serializes native scene transition types and duration', () => {
@@ -360,7 +367,7 @@ describe('native renderer protocol', () => {
     expect(textLine.endsWith('0.6 17 34 51 255 20')).toBe(true);
   });
 
-  it('serializes italic text, falls back for letter spacing and background-suppressed presentations', () => {
+  it('serializes italic text and falls back for letter spacing', () => {
     const italic = createTextElement({ content: 'Italic', italic: true, frame: { x: 0, y: 0, width: 800, height: 120 } });
     const italicResult = buildNativeSceneProtocol(createScene('Italic', { elements: [italic] }));
     expect(italicResult.supported).toBe(true);
@@ -368,12 +375,5 @@ describe('native renderer protocol', () => {
     const spaced = createTextElement({ content: 'Spaced', letterSpacing: 2.5, frame: { x: 0, y: 0, width: 800, height: 120 } });
     expect(buildNativeSceneProtocol(createScene('Spaced', { elements: [spaced] })))
       .toMatchObject({ supported: false, reason: expect.stringContaining('Letter-spaced') });
-    const presentation = createPresentationElement({
-      showBackground: false,
-      frame: { x: 0, y: 0, width: 1920, height: 1080 }
-    });
-    expect(buildNativeSceneProtocol(createScene('No background', { elements: [presentation] }), {
-      resolvedPresentationById: { [presentation.id]: 'http://127.0.0.1:5678/browser/p/raw' }
-    })).toMatchObject({ supported: false, reason: expect.stringContaining('Background-suppressed') });
   });
 });

@@ -109,8 +109,8 @@ are `v<version>` and must match that version.
 - Added native rounded source clipping (`layer-clip`) for image, video,
   camera, capture, browser/presentation raw textures and NDI. Renderer 0.17.0
   with `rounded-source-clip`.
-- Fidelity guards keep blurred/letter-spaced text and background-suppressed
-  presentation elements on Chromium rather than silently losing styling.
+- Fidelity guards keep blurred/letter-spaced text on Chromium rather than
+  silently losing styling.
 - Added native ellipse shape rendering (solid, linear and radial fills) to the
   serializer and D2D renderer; renderer 0.18.0 with `ellipse-shapes`.
 - Added native italic text via DirectWrite font style and an explicit
@@ -118,6 +118,9 @@ are `v<version>` and must match that version.
 - Added native source-lifetime pruning: scene commits release unused image,
   video/camera reader, capture and NDI/raw socket state. Renderer 0.20.0 with
   `source-lifetime-prune`.
+- Presentation snapshot slides with `showBackground: false` now stay on the
+  native raw-texture path (the snapshot already includes its own background,
+  matching Chromium behavior).
 - Native projection now refreshes when the live slide or theme changes, not
   only when the scene document changes; scene control updates are serialized
   to avoid concurrent scene-event races.

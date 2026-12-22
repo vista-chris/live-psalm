@@ -65,9 +65,12 @@ Implemented:
   `backgroundOpacity`, `radius`) drawn behind the DirectWrite text with the
   element animation opacity applied.
 - Italic text is rendered with a DirectWrite italic font style. Letter-spaced
-  text, blurred elements and presentation elements with their background
-  suppressed are not native yet; the serializer sends those scenes to the
-  Chromium fallback instead of rendering a mismatched style.
+  text and blurred elements are not native yet; the serializer sends those
+  scenes to the Chromium fallback instead of rendering a mismatched style.
+- Presentation snapshots always include their self-contained design
+  background, matching Chromium where `showBackground` is ignored whenever a
+  snapshot exists; therefore snapshot slides render natively even when the
+  element's `showBackground` flag is false.
 - While the native projector is open, live slide/theme changes resubscribe the
   native scene sync so bound lyric text and theme bindings refresh in the same
   program texture. Scene updates are serialized through one promise queue so
