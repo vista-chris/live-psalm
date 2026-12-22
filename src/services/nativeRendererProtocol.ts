@@ -97,7 +97,11 @@ function colorTokens(color: [number, number, number, number] | null): string | n
  */
 export function buildNativeSceneProtocol(
   scene: SceneDocument,
-  options?: { resolvedImageById?: Record<string, string>; resolvedMediaById?: Record<string, string> }
+  options?: {
+    resolvedImageById?: Record<string, string>;
+    resolvedMediaById?: Record<string, string>;
+    resolvedNdiById?: Record<string, string>;
+  }
 ): NativeSceneProtocol {
   const background = scene.canvas.background;
   const lines = [`scene-begin ${scene.canvas.width} ${scene.canvas.height}`];
@@ -222,6 +226,13 @@ export function buildNativeSceneProtocol(
       lines.push(
         `layer-camera ${rect} ${element.fit === 'cover' ? 1 : 0} ${element.mirror ? 1 : 0} 0`
       );
+      emitted = true;
+    } else if (element.type === 'browser' && /^ndi:\/\//i.test(element.url)) {
+      const rawUrl = options?.resolvedNdiById?.[element.id];
+      if (!rawUrl) {
+        return { supported: false, lines: [], reason: 'NDI raw stream is not resolved yet.' };
+      }
+      lines.push(`layer-ndi ${rect} 0 ${nativeBase64(rawUrl)}`);
       emitted = true;
     } else {
       return { supported: false, lines: [], reason: `${element.type} sources are not native yet.` };

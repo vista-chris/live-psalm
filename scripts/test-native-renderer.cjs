@@ -8,6 +8,7 @@
 
 const assert = require('assert');
 const fs = require('fs');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
@@ -21,6 +22,49 @@ const renderer = path.join(
 );
 
 async function testControlProtocol() {
+  const ndiTimers = new Set();
+  const ndiSockets = new Set();
+  const ndiServer = net.createServer(socket => {
+    ndiSockets.add(socket);
+    let started = false;
+    socket.on('error', () => {});
+    socket.on('close', () => ndiSockets.delete(socket));
+    socket.on('data', request => {
+      if (started || !request.toString('latin1').includes('\r\n\r\n')) return;
+      started = true;
+      socket.write('HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: keep-alive\r\n\r\n');
+      let sequence = 0;
+      const frameWidth = 32;
+      const frameHeight = 18;
+      const payload = Buffer.alloc(frameWidth * frameHeight * 4);
+      for (let i = 0; i < frameWidth * frameHeight; i++) {
+        payload[i * 4] = 230;
+        payload[i * 4 + 1] = 70;
+        payload[i * 4 + 2] = 20;
+        payload[i * 4 + 3] = 255;
+      }
+      const sendFrame = () => {
+        if (socket.destroyed) return;
+        const header = Buffer.alloc(24);
+        header.write('LPR1', 0, 'ascii');
+        header.writeUInt32LE(frameWidth, 4);
+        header.writeUInt32LE(frameHeight, 8);
+        header.writeUInt32LE(1, 12);
+        header.writeUInt32LE(payload.length, 16);
+        header.writeUInt32LE(++sequence, 20);
+        socket.write(Buffer.concat([header, payload]));
+      };
+      sendFrame();
+      const timer = setInterval(sendFrame, 16);
+      ndiTimers.add(timer);
+      socket.on('close', () => { clearInterval(timer); ndiTimers.delete(timer); });
+    });
+  });
+  await new Promise((resolve, reject) => {
+    ndiServer.once('error', reject);
+    ndiServer.listen(0, '127.0.0.1', resolve);
+  });
+  const ndiUrl = `http://127.0.0.1:${ndiServer.address().port}/raw`;
   // A tiny 24-bit BMP exercises the WIC -> Direct2D image layer decoder.
   const imagePath = path.join(os.tmpdir(), `live-psalms-native-test-${process.pid}.bmp`);
   const width = 8;
@@ -54,6 +98,9 @@ async function testControlProtocol() {
   const cleanupImage = () => {
     try { fs.unlinkSync(imagePath); } catch {}
     try { fs.unlinkSync(videoPath); } catch {}
+    for (const timer of ndiTimers) clearInterval(timer);
+    for (const socket of ndiSockets) socket.destroy();
+    ndiServer.close();
   };
   const child = spawn(renderer, ['--control', '--size', '640x360'], { stdio: ['pipe', 'pipe', 'pipe'] });
   let buffer = '';
@@ -98,7 +145,7 @@ async function testControlProtocol() {
   try {
     const ready = await waitForEvent('ready');
     assert.strictEqual(ready.backend, 'Direct3D 11');
-    assert.strictEqual(ready.renderer, '0.10.0');
+    assert.strictEqual(ready.renderer, '0.11.0');
     send([
       'scene-begin 1920 1080',
       'background-gradient 6 8 18 255 20 25 40 255 135',
@@ -109,14 +156,16 @@ async function testControlProtocol() {
       ...(hasVideo ? [`layer-media 0.40 0.10 0.25 0.45 0 1 ${Buffer.from(videoPath).toString('base64')}`] : []),
       'layer-camera 0.72 0.25 0.22 0.35 0 1 0',
       `layer-capture 0.05 0.72 0.20 0.20 0 ${Buffer.from('screen:0:0').toString('base64')}`,
+      `layer-ndi 0.76 0.52 0.22 0.35 0 ${Buffer.from(ndiUrl).toString('base64')}`,
       'layer-animation 3 1 300 0 1 1',
       'scene-commit'
     ]);
     const scene = await waitForEvent('scene');
-    assert.strictEqual(scene.layers, hasVideo ? 7 : 6);
+    assert.strictEqual(scene.layers, hasVideo ? 8 : 7);
     send(['projector-add window']);
     const projector = await waitForEvent('projector');
     assert.strictEqual(projector.count, 1);
+    await new Promise(resolve => setTimeout(resolve, 300));
     events.length = 0;
     send(['present']);
     const presented = await waitForEvent('presented');
@@ -126,6 +175,7 @@ async function testControlProtocol() {
       assert.ok(presented.mediaFrames > 0, `Media Foundation decoded a native video frame: ${stderr}`);
     }
     assert.ok(presented.captureFrames > 0, 'GDI captured a native desktop frame');
+    assert.ok(presented.ndiFrames > 0, `NDI raw frame reached the native texture: ${stderr}`);
     assert.strictEqual(presented.projectors, 1);
     assert.strictEqual(presented.program, '640x360');
     send(['projector-clear', 'quit']);

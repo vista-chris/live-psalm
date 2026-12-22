@@ -30,6 +30,7 @@ enum class LayerKind {
   Media,
   Camera,
   Capture,
+  Ndi,
   Texture
 };
 

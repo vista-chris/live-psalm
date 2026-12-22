@@ -71,6 +71,10 @@ are `v<version>` and must match that version.
   browser device IDs are still fallback-only.
 - Added native GDI desktop and window capture layers (`layer-capture`) with
   fit/cover drawing; the native protocol test now captures a real screen frame.
+- Added native NDI raw-frame ingestion: Electron starts the existing NDI
+  receiver, the renderer connects to its `/raw` LPR1 stream over a
+  non-blocking loopback socket, converts RGBA→BGRA and composites it from a
+  shared GPU texture. Native test drives a mock raw-frame server.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are

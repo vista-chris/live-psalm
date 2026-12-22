@@ -147,12 +147,39 @@ async function resolveNativeMediaPaths(): Promise<Record<string, string> | null>
   return resolved;
 }
 
+async function resolveNativeNdiPaths(): Promise<Record<string, string> | null> {
+  const ipc = getElectronIpc();
+  const scene = getActiveScene(sceneLibrary.get());
+  if (!scene || !ipc) return null;
+  const ndiElements = scene.elements.filter(
+    element => element.type === 'browser' && element.visible && /^ndi:\/\//i.test(element.url)
+  );
+  if (ndiElements.length === 0) return {};
+  const resolved: Record<string, string> = {};
+  for (const element of ndiElements) {
+    if (element.type !== 'browser') continue;
+    try {
+      const started = await ipc.invoke('mjpeg-start', {
+        key: `native-renderer-ndi:${element.id}:${element.url}`,
+        urls: [element.url]
+      });
+      if (started?.native && typeof started.streamUrl === 'string') {
+        resolved[element.id] = started.streamUrl.replace(/\/videofeed(?:\?.*)?$/, '/raw');
+      }
+    } catch {
+      /* unresolved NDI keeps this scene on Chromium fallback */
+    }
+  }
+  return resolved;
+}
+
 async function protocolForActiveScene(): Promise<NativeSceneProtocol> {
   const scene = getActiveScene(sceneLibrary.get());
   if (!scene) return { supported: false, lines: [], reason: 'No live scene is selected.' };
   const resolvedImageById = (await resolveNativeImagePaths()) || undefined;
   const resolvedMediaById = (await resolveNativeMediaPaths()) || undefined;
-  return buildNativeSceneProtocol(scene, { resolvedImageById, resolvedMediaById });
+  const resolvedNdiById = (await resolveNativeNdiPaths()) || undefined;
+  return buildNativeSceneProtocol(scene, { resolvedImageById, resolvedMediaById, resolvedNdiById });
 }
 
 /**

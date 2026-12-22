@@ -8,6 +8,7 @@ import {
   createImageElement,
   createCameraElement,
   createCaptureElement,
+  createNdiElement,
   createMediaElement,
   createScene,
   createShapeElement,
@@ -211,5 +212,19 @@ describe('native renderer protocol', () => {
       frame: { x: 0, y: 0, width: 1920, height: 1080 }
     });
     expect(buildNativeSceneProtocol(createScene('Window', { elements: [window] })).supported).toBe(true);
+  });
+
+  it('serializes a resolved NDI raw-frame stream', () => {
+    const ndi = createNdiElement('Studio Camera', {
+      frame: { x: 0, y: 0, width: 1920, height: 1080 }
+    });
+    const scene = createScene('NDI', { elements: [ndi] });
+    expect(buildNativeSceneProtocol(scene).supported).toBe(false);
+    const result = buildNativeSceneProtocol(scene, {
+      resolvedNdiById: { [ndi.id]: 'http://127.0.0.1:4567/raw' }
+    });
+    expect(result.supported).toBe(true);
+    expect(result.lines[2]).toMatch(/^layer-ndi 0 0 1 1 0 /);
+    expect(decodeNativeBase64(result.lines[2].split(' ')[6])).toBe('http://127.0.0.1:4567/raw');
   });
 });

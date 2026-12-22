@@ -43,6 +43,9 @@ Implemented:
   sources and decoded into the same bitmap path, with optional mirroring.
 - Desktop/window capture layers use a native GDI `BitBlt` → Direct2D bitmap
   path (`screen:<index>:0` / `window:<hwnd>:0`) with fit/cover sizing.
+- NDI sources are supplied by the existing NDI receiver's `/raw` LPR1 endpoint
+  and streamed over a non-blocking loopback socket into a GPU texture; RGBA is
+  converted to BGRA once per received frame, shared by every projector.
 - `renderProjector()` samples that one program texture into a destination
   target, preserving aspect ratio and letterboxing.
 - Win32 projector windows, swap chains and a message loop (`--present`).
@@ -74,6 +77,8 @@ Control protocol encoding:
 - `layer-camera x y w h fit mirror deviceIndex` opens a Media Foundation video
   capture device into a scene layer.
 - `layer-capture x y w h fit sourceIdB64` captures a desktop monitor or window.
+- `layer-ndi x y w h fit rawUrlB64` reads LPR1 RGBA frames from the local NDI
+  receiver raw endpoint.
 - `background-gradient FROM_RGBA TO_RGBA ANGLE` sets a linear gradient.
 - `layer-animation INDEX PRESET DURATION_MS DELAY_MS LOOP EASING` attaches a
   motion preset to the zero-based scene layer index:
@@ -96,8 +101,9 @@ Planned:
 - Camera/capture: default Media Foundation capture and GDI desktop/window
   capture are implemented; Chromium device-id mapping, Windows Graphics
   Capture-backed performance, and device hot-plug remain.
-- Browser: native offscreen browser source (CEF) or a native frame producer;
-  NDI continues through the existing receiver into a GPU texture.
+- Browser: native offscreen browser source (CEF) or a native frame producer is
+  still missing. NDI has a native raw-frame texture path via the existing
+  receiver; per-source receiver lifecycle and audio sync still need hardening.
 - Element/group animation presets are evaluated on the native render clock;
   full scene-to-scene transition rendering still remains.
 - Scene JSON control protocol generated from the existing SceneDocument model.

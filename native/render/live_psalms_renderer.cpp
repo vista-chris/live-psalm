@@ -11,6 +11,8 @@
 // control bridge attach to the texture registry in following phases.
 
 #define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
@@ -23,6 +25,7 @@
 #include <mfreadwrite.h>
 #include <mferror.h>
 
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
@@ -76,8 +79,10 @@ struct Gpu {
   std::unordered_map<std::wstring, ID2D1Bitmap1 *> images;
   std::unordered_map<std::wstring, struct MediaState *> media;
   std::unordered_map<std::wstring, struct CaptureState *> captures;
+  std::unordered_map<std::wstring, struct NdiState *> ndiStreams;
   unsigned long long mediaFramesDecoded = 0;
   unsigned long long captureFramesCaptured = 0;
+  unsigned long long ndiFramesDecoded = 0;
   bool hardware = false;
 };
 
@@ -106,6 +111,16 @@ struct CaptureState {
   bool failed = false;
   RECT sourceRect{};
   HWND hwnd = nullptr;
+};
+
+struct NdiState {
+  SOCKET socket = INVALID_SOCKET;
+  std::vector<uint8_t> buffer;
+  UINT width = 0;
+  UINT height = 0;
+  ID2D1Bitmap *bitmap = nullptr;
+  bool failed = false;
+  uint64_t nextAttemptAt = 0;
 };
 
 struct Target {
@@ -182,6 +197,14 @@ void destroyGpu(Gpu &gpu) {
     }
   }
   gpu.captures.clear();
+  for (auto &entry : gpu.ndiStreams) {
+    if (entry.second) {
+      release(entry.second->bitmap);
+      if (entry.second->socket != INVALID_SOCKET) closesocket(entry.second->socket);
+      delete entry.second;
+    }
+  }
+  gpu.ndiStreams.clear();
   for (auto &image : gpu.images) release(image.second);
   gpu.images.clear();
   release(gpu.wicFactory);
@@ -775,6 +798,183 @@ ID2D1Bitmap *captureBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
   return state->bitmap;
 }
 
+uint32_t readLe32(const uint8_t *data) {
+  return static_cast<uint32_t>(data[0]) | (static_cast<uint32_t>(data[1]) << 8) |
+         (static_cast<uint32_t>(data[2]) << 16) | (static_cast<uint32_t>(data[3]) << 24);
+}
+
+bool connectNdiRaw(NdiState &state, const std::wstring &url) {
+  const int length = WideCharToMultiByte(CP_UTF8, 0, url.c_str(), -1, nullptr, 0, nullptr, nullptr);
+  if (length <= 1) return false;
+  std::string text(static_cast<size_t>(length), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, url.c_str(), -1, text.data(), length, nullptr, nullptr);
+  while (!text.empty() && text.back() == '\0') text.pop_back();
+  const size_t schemeEnd = text.find("://");
+  if (schemeEnd == std::string::npos) return false;
+  std::string rest = text.substr(schemeEnd + 3);
+  std::string hostPort;
+  std::string path = "/";
+  const size_t slash = rest.find('/');
+  if (slash != std::string::npos) {
+    hostPort = rest.substr(0, slash);
+    path = rest.substr(slash);
+  } else {
+    hostPort = rest;
+  }
+  std::string host = hostPort;
+  std::string port = "80";
+  const size_t colon = hostPort.rfind(':');
+  if (colon != std::string::npos) {
+    host = hostPort.substr(0, colon);
+    port = hostPort.substr(colon + 1);
+  }
+  addrinfo hints{};
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  hints.ai_protocol = IPPROTO_TCP;
+  addrinfo *result = nullptr;
+  if (getaddrinfo(host.c_str(), port.c_str(), &hints, &result) != 0 || !result) {
+    std::fprintf(stderr, "native ndi: getaddrinfo failed for %s:%s\n", host.c_str(), port.c_str());
+    return false;
+  }
+  SOCKET socketHandle = INVALID_SOCKET;
+  for (addrinfo *candidate = result; candidate; candidate = candidate->ai_next) {
+    socketHandle = socket(candidate->ai_family, candidate->ai_socktype, candidate->ai_protocol);
+    if (socketHandle == INVALID_SOCKET) continue;
+    if (connect(socketHandle, candidate->ai_addr, static_cast<int>(candidate->ai_addrlen)) == 0) break;
+    closesocket(socketHandle);
+    socketHandle = INVALID_SOCKET;
+  }
+  freeaddrinfo(result);
+  if (socketHandle == INVALID_SOCKET) {
+    std::fprintf(stderr, "native ndi: socket connect failed for %s:%s\n", host.c_str(), port.c_str());
+    return false;
+  }
+  const std::string request = "GET " + path + " HTTP/1.1\r\nHost: " + hostPort +
+                              "\r\nConnection: keep-alive\r\n\r\n";
+  send(socketHandle, request.c_str(), static_cast<int>(request.size()), 0);
+  u_long nonBlocking = 1;
+  ioctlsocket(socketHandle, FIONBIO, &nonBlocking);
+  state.socket = socketHandle;
+  state.buffer.clear();
+  state.failed = false;
+  return true;
+}
+
+void closeNdiSocket(NdiState &state) {
+  if (state.socket != INVALID_SOCKET) {
+    closesocket(state.socket);
+    state.socket = INVALID_SOCKET;
+  }
+  state.buffer.clear();
+}
+
+ID2D1Bitmap *ndiBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
+  const std::wstring &url = layer.imagePath;
+  auto existing = gpu.ndiStreams.find(url);
+  NdiState *state = nullptr;
+  if (existing == gpu.ndiStreams.end()) {
+    state = new NdiState();
+    gpu.ndiStreams.emplace(url, state);
+  } else {
+    state = existing->second;
+  }
+  if (!state || state->failed) return nullptr;
+  const uint64_t now = static_cast<uint64_t>(std::max(0.0f, timeMs));
+  if (state->socket == INVALID_SOCKET && now >= state->nextAttemptAt) {
+    if (!connectNdiRaw(*state, url)) {
+      state->nextAttemptAt = now + 1000;
+      return state->bitmap;
+    }
+  }
+  if (state->socket == INVALID_SOCKET) return state->bitmap;
+
+  uint8_t chunk[65536];
+  for (;;) {
+    const int received = recv(state->socket, reinterpret_cast<char *>(chunk), sizeof(chunk), 0);
+    if (received > 0) {
+      state->buffer.insert(state->buffer.end(), chunk, chunk + received);
+      if (state->buffer.size() > 64 * 1024 * 1024) {
+        state->failed = true;
+        closeNdiSocket(*state);
+        return nullptr;
+      }
+      continue;
+    }
+    if (received == 0) {
+      closeNdiSocket(*state);
+      state->nextAttemptAt = now + 1000;
+      break;
+    }
+    const int error = WSAGetLastError();
+    if (error != WSAEWOULDBLOCK) {
+      closeNdiSocket(*state);
+      state->nextAttemptAt = now + 1000;
+    }
+    break;
+  }
+
+  if (state->buffer.size() >= 5 && std::memcmp(state->buffer.data(), "HTTP/", 5) == 0) {
+    const char delimiter[] = "\r\n\r\n";
+    auto headerEnd = std::search(state->buffer.begin(), state->buffer.end(), delimiter, delimiter + 4);
+    if (headerEnd == state->buffer.end()) return state->bitmap;
+    const std::string headers(state->buffer.begin(), headerEnd);
+    if (headers.find(" 200 ") == std::string::npos) {
+      std::fprintf(stderr, "native ndi: raw endpoint rejected request\n");
+      state->failed = true;
+      closeNdiSocket(*state);
+      return nullptr;
+    }
+    state->buffer.erase(state->buffer.begin(), headerEnd + 4);
+  }
+  while (state->buffer.size() >= 24) {
+    const uint8_t *header = state->buffer.data();
+    if (std::memcmp(header, "LPR1", 4) != 0) {
+      std::fprintf(stderr, "native ndi: raw frame magic mismatch\n");
+      state->failed = true;
+      closeNdiSocket(*state);
+      return nullptr;
+    }
+    const uint32_t width = readLe32(header + 4);
+    const uint32_t height = readLe32(header + 8);
+    const uint32_t format = readLe32(header + 12);
+    const uint32_t payload = readLe32(header + 16);
+    if (format != 1 || width == 0 || height == 0 || width > 16384 || height > 16384 ||
+        payload != width * height * 4 || payload > 512u * 1024u * 1024u) {
+      std::fprintf(stderr, "native ndi: invalid raw frame header\n");
+      state->failed = true;
+      closeNdiSocket(*state);
+      return nullptr;
+    }
+    if (state->buffer.size() < 24u + payload) break;
+    if (!state->bitmap || state->width != width || state->height != height) {
+      release(state->bitmap);
+      state->width = width;
+      state->height = height;
+      const D2D1_BITMAP_PROPERTIES properties = D2D1::BitmapProperties(
+          D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96.0f, 96.0f);
+      if (FAILED(gpu.d2dContext->CreateBitmap(D2D1::SizeU(width, height), nullptr, 0, properties,
+                                              &state->bitmap))) {
+        state->failed = true;
+        closeNdiSocket(*state);
+        return nullptr;
+      }
+    }
+    const uint8_t *rgba = header + 24;
+    std::vector<uint8_t> bgra(static_cast<size_t>(width) * height * 4);
+    for (size_t i = 0; i < static_cast<size_t>(width) * height; ++i) {
+      bgra[i * 4 + 0] = rgba[i * 4 + 2];
+      bgra[i * 4 + 1] = rgba[i * 4 + 1];
+      bgra[i * 4 + 2] = rgba[i * 4 + 0];
+      bgra[i * 4 + 3] = 255;
+    }
+    state->bitmap->CopyFromMemory(nullptr, bgra.data(), width * 4);
+    state->buffer.erase(state->buffer.begin(), state->buffer.begin() + 24 + payload);
+    gpu.ndiFramesDecoded += 1;
+  }
+  return state->bitmap;
+}
+
 void drawFittedBitmap(ID2D1DeviceContext *context, ID2D1Bitmap *bitmap, const D2D1_RECT_F &rect, int fit,
                       float opacity) {
   const D2D1_SIZE_F imageSize = bitmap->GetSize();
@@ -881,7 +1081,7 @@ Motion layerMotion(const Layer &layer, float timeMs) {
 bool sceneHasAnimation(const Scene &scene) {
   for (const Layer &layer : scene.layers) {
     if (layer.animationPreset > 0 || layer.kind == LayerKind::Media || layer.kind == LayerKind::Camera ||
-        layer.kind == LayerKind::Capture) {
+        layer.kind == LayerKind::Capture || layer.kind == LayerKind::Ndi) {
       return true;
     }
   }
@@ -1056,6 +1256,9 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
       if (bitmap) drawFittedBitmap(context, bitmap, rect, layer.fit, motion.opacity);
     } else if (layer.kind == LayerKind::Capture && !layer.imagePath.empty()) {
       ID2D1Bitmap *bitmap = captureBitmap(gpu, layer, timeMs);
+      if (bitmap) drawFittedBitmap(context, bitmap, rect, layer.fit, motion.opacity);
+    } else if (layer.kind == LayerKind::Ndi && !layer.imagePath.empty()) {
+      ID2D1Bitmap *bitmap = ndiBitmap(gpu, layer, timeMs);
       if (bitmap) drawFittedBitmap(context, bitmap, rect, layer.fit, motion.opacity);
     } else if (layer.kind == LayerKind::Image && !layer.imagePath.empty()) {
       ID2D1Bitmap1 *bitmap = imageBitmap(gpu, layer.imagePath);
@@ -1582,7 +1785,7 @@ int runControl(const std::string &sizeArgument) {
   const std::vector<RECT> monitors = monitorRects();
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.10.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.11.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight);
   std::fflush(stdout);
@@ -1697,6 +1900,13 @@ int runControl(const std::string &sizeArgument) {
       layer.fit = numeric(tokens[5], 0.0f) != 0.0f ? 1 : 0;
       layer.imagePath = utf8ToWide(decodeBase64(tokens[6]));
       pendingScene.layers.push_back(layer);
+    } else if (command == "layer-ndi" && tokens.size() >= 7) {
+      Layer layer;
+      layer.kind = LayerKind::Ndi;
+      layer.rect = {numeric(tokens[1]), numeric(tokens[2]), numeric(tokens[3]), numeric(tokens[4])};
+      layer.fit = numeric(tokens[5], 0.0f) != 0.0f ? 1 : 0;
+      layer.imagePath = utf8ToWide(decodeBase64(tokens[6]));
+      pendingScene.layers.push_back(layer);
     } else if (command == "scene-commit") {
       activeScene = pendingScene;
       sceneStartedAt = GetTickCount64();
@@ -1792,9 +2002,11 @@ int runControl(const std::string &sizeArgument) {
       if (dirty) {
         std::printf(
             "{\"event\":\"presented\",\"frame\":%u,\"projectors\":%zu,\"ok\":%s,"
-            "\"program\":\"%ux%u\",\"animated\":%s,\"mediaFrames\":%llu,\"captureFrames\":%llu}\n",
+            "\"program\":\"%ux%u\",\"animated\":%s,\"mediaFrames\":%llu,\"captureFrames\":%llu,"
+            "\"ndiFrames\":%llu}\n",
             framesPresented, projectors.size(), presented ? "true" : "false", programWidth, programHeight,
-            animated ? "true" : "false", gpu.mediaFramesDecoded, gpu.captureFramesCaptured);
+            animated ? "true" : "false", gpu.mediaFramesDecoded, gpu.captureFramesCaptured,
+            gpu.ndiFramesDecoded);
         std::fflush(stdout);
       }
       dirty = false;
@@ -1815,7 +2027,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.10.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.11.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -1824,6 +2036,7 @@ int printStatus() {
       "\"media-foundation-video\","
       "\"media-foundation-camera\","
       "\"gdi-screen-window-capture\","
+      "\"ndi-raw-texture\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {
@@ -1842,6 +2055,8 @@ int main(int argc, char **argv) {
   SetProcessDPIAware();
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   MFStartup(MF_VERSION, MFSTARTUP_LITE);
+  WSADATA winsockData{};
+  WSAStartup(MAKEWORD(2, 2), &winsockData);
   if (argc >= 2 && std::strcmp(argv[1], "--status") == 0) return printStatus();
   if (argc >= 2 && std::strcmp(argv[1], "--selftest") == 0) return runSelftest();
   if (argc >= 2 && std::strcmp(argv[1], "--control") == 0) {
