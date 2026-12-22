@@ -79,6 +79,10 @@ are `v<version>` and must match that version.
   capture manager publishes RGBA frames to a loopback LPR1 server, which the
   native renderer consumes as `layer-ndi` raw texture layers. This keeps
   browser execution in Chromium while moving compositing/projection native.
+- Added the presentation snapshot texture path: the live design-snapshot slide
+  is rasterised offscreen and published through the same raw server, so it
+  composites in the native program texture. Lyric slides without a snapshot
+  remain on the Electron fallback.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are

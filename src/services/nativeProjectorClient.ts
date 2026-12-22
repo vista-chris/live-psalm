@@ -3,6 +3,11 @@ import { getActiveScene, sceneLibrary } from '../scene/store';
 import { loadAssetUrls, resolveSource } from '../scene/assetUrls';
 import { resolveDirectMjpegUrls } from '../scene/mjpegStreams';
 import {
+  getNativePresentationSlide,
+  NATIVE_PRESENTATION_SOURCE_URL,
+  refreshNativePresentationTexture
+} from './nativePresentationSource';
+import {
   buildNativeSceneProtocol,
   nativeBase64Bytes,
   type NativeSceneProtocol
@@ -196,6 +201,29 @@ async function resolveNativeBrowserPaths(): Promise<Record<string, string> | nul
   return resolved;
 }
 
+async function resolveNativePresentationPaths(): Promise<Record<string, string> | null> {
+  const ipc = getElectronIpc();
+  const scene = getActiveScene(sceneLibrary.get());
+  if (!scene || !ipc) return null;
+  const presentations = scene.elements.filter(
+    element => element.type === 'presentation' && element.visible
+  );
+  if (presentations.length === 0) return {};
+  if (!getNativePresentationSlide()?.presentation) return {};
+  try {
+    const result = await ipc.invoke('native-browser-source-resolve', NATIVE_PRESENTATION_SOURCE_URL);
+    if (!result?.success || typeof result.url !== 'string') return {};
+    // The loopback server now exists; push the current slide snapshot before
+    // the native renderer requests its raw stream.
+    await refreshNativePresentationTexture();
+    const resolved: Record<string, string> = {};
+    for (const element of presentations) resolved[element.id] = result.url;
+    return resolved;
+  } catch {
+    return {};
+  }
+}
+
 async function protocolForActiveScene(): Promise<NativeSceneProtocol> {
   const scene = getActiveScene(sceneLibrary.get());
   if (!scene) return { supported: false, lines: [], reason: 'No live scene is selected.' };
@@ -203,11 +231,13 @@ async function protocolForActiveScene(): Promise<NativeSceneProtocol> {
   const resolvedMediaById = (await resolveNativeMediaPaths()) || undefined;
   const resolvedNdiById = (await resolveNativeNdiPaths()) || undefined;
   const resolvedBrowserById = (await resolveNativeBrowserPaths()) || undefined;
+  const resolvedPresentationById = (await resolveNativePresentationPaths()) || undefined;
   return buildNativeSceneProtocol(scene, {
     resolvedImageById,
     resolvedMediaById,
     resolvedNdiById,
-    resolvedBrowserById
+    resolvedBrowserById,
+    resolvedPresentationById
   });
 }
 

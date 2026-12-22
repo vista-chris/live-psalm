@@ -67,6 +67,10 @@ import { ProgramFeedView } from './components/ProgramFeedView';
 import { ProgramFeedPublisher } from './services/programFeed';
 import { ProgramMirrorHost } from './services/programMirrorWebRtc';
 import { startNativeSceneSync } from './services/nativeProjectorClient';
+import {
+  setNativePresentationSlide,
+  startNativePresentationPublisher
+} from './services/nativePresentationSource';
 import { formatCountdownText } from './utils/countdownText';
 import { StageDisplayWindow } from './components/StageDisplayWindow';
 import { LedWallOutputWindow } from './components/LedWallOutputWindow';
@@ -707,6 +711,11 @@ export const App: React.FC = () => {
       ),
     [themes, themeSelection, liveSlide, liveItem?.type, activeItem?.type]
   );
+
+  React.useEffect(() => startNativePresentationPublisher(), []);
+  React.useEffect(() => {
+    setNativePresentationSlide(liveSlide);
+  }, [liveSlide]);
 
   const sectionOverrides =
     editingScope === 'global' ? null : themeSlideOverrides[activeThemeId]?.[editingScope] ?? null;

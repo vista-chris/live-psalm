@@ -10,6 +10,7 @@ import {
   createCaptureElement,
   createNdiElement,
   createBrowserElement,
+  createPresentationElement,
   createMediaElement,
   createScene,
   createShapeElement,
@@ -244,5 +245,20 @@ describe('native renderer protocol', () => {
     expect(decodeNativeBase64(result.lines[2].split(' ')[6])).toBe(
       'http://127.0.0.1:5678/browser/abc/raw'
     );
+  });
+
+  it('serializes a presentation snapshot raw texture and falls back without it', () => {
+    const presentation = createPresentationElement({
+      frame: { x: 0, y: 0, width: 1920, height: 1080 }
+    });
+    const scene = createScene('Presentation', { elements: [presentation] });
+    expect(buildNativeSceneProtocol(scene).supported).toBe(false);
+    const result = buildNativeSceneProtocol(scene, {
+      resolvedPresentationById: {
+        [presentation.id]: 'http://127.0.0.1:5678/browser/presentation/raw'
+      }
+    });
+    expect(result.supported).toBe(true);
+    expect(result.lines[2]).toMatch(/^layer-ndi 0 0 1 1 /);
   });
 });

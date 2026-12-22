@@ -102,6 +102,7 @@ export function buildNativeSceneProtocol(
     resolvedMediaById?: Record<string, string>;
     resolvedNdiById?: Record<string, string>;
     resolvedBrowserById?: Record<string, string>;
+    resolvedPresentationById?: Record<string, string>;
   }
 ): NativeSceneProtocol {
   const background = scene.canvas.background;
@@ -227,6 +228,13 @@ export function buildNativeSceneProtocol(
       lines.push(
         `layer-camera ${rect} ${element.fit === 'cover' ? 1 : 0} ${element.mirror ? 1 : 0} 0`
       );
+      emitted = true;
+    } else if (element.type === 'presentation') {
+      const rawUrl = options?.resolvedPresentationById?.[element.id];
+      if (!rawUrl) {
+        return { supported: false, lines: [], reason: 'Presentation snapshot texture is not available yet.' };
+      }
+      lines.push(`layer-ndi ${rect} ${element.fit === 'cover' ? 1 : 0} ${nativeBase64(rawUrl)}`);
       emitted = true;
     } else if (element.type === 'browser' && /^ndi:\/\//i.test(element.url)) {
       const rawUrl = options?.resolvedNdiById?.[element.id];

@@ -51,6 +51,11 @@ Implemented:
   `NativeBrowserSourceServer`, and the native renderer consumes its `/raw`
   endpoint. This keeps Chromium for browser execution while the program
   composite/projectors stay native; a fully embedded CEF source is not used.
+- Presentation snapshots render through `drawPresentationSlideIntoFrame` into
+  an offscreen Chromium canvas and publish the same loopback raw texture path.
+  This supports designed presentation snapshots natively in the composite;
+  lyric slides and arbitrary theme layouts without snapshots remain on the
+  Chromium fallback.
 - `renderProjector()` samples that one program texture into a destination
   target, preserving aspect ratio and letterboxing.
 - Win32 projector windows, swap chains and a message loop (`--present`).
@@ -109,6 +114,8 @@ Planned:
 - Browser: Chromium source frames now reach the native composite via the
   loopback raw texture server; an in-process CEF renderer, receiver lifecycle
   hardening and audio sync still remain.
+- Presentation: design-snapshot slides use the raw texture path; fully native
+  slide/theme object rendering is still a follow-up.
 - Element/group animation presets are evaluated on the native render clock;
   full scene-to-scene transition rendering still remains.
 - Scene JSON control protocol generated from the existing SceneDocument model.
