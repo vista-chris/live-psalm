@@ -24,6 +24,36 @@ parity; the unpacked 0.28.0 status/self-test checks passed against them.
 
 ## OBS model we are following
 
+### Delivered objective coverage
+
+- **Shared program texture / OBS-style projectors:** D3D11 renders the scene
+  once into one program texture; multiple native Win32 projectors sample that
+  same texture.
+- **Video:** local video decodes via Media Foundation, with Electron caching
+  blob/data/http media to local files and frame-paced/loop playback.
+- **Camera/capture:** default camera devices use Media Foundation; desktop and
+  window capture use native GDI BitBlt. Both retry transient failures.
+- **Browser/source path:** persistent Chromium browser-source frames are
+  published through the loopback LPR1 texture server to native layers.
+- **NDI:** existing receiver `/raw` LPR1 frames are ingested on a nonblocking
+  socket into a native texture (with reconnect).
+- **Presentation/slides:** design-snapshot slides publish through the raw
+  texture path; live bound title/content/subtitle/reference/theme text renders
+  as native DirectWrite layers.
+- **Animation/transitions:** native entrance/loop motion and crossfade,
+  slide-out and zoom/fade scene transitions.
+- **Audience/LED routing:** mirrored output opens try the native projector on
+  the mapped display first, fall back to Electron for unsupported scenes, and
+  support per-output removal.
+- **Encoder feed:** the native program texture is staging-read back into an
+  LPR1 frame server consumed by WebCodecs; if that stream ends, the frame
+  canvas falls back to the Electron Broadcast canvas automatically.
+
+Documented fidelity follow-ups (blur on non-image layers, soft text-shadow
+blur, direct GPU encoder import, arbitrary theme layouts beyond snapshots)
+remain enhancements rather than missing source categories; unsupported scenes
+stay on the existing Electron fallback.
+
 - One program compositor owns the scene render.
 - Program output is a single GPU texture on one graphics device.
 - A projector is a thin window that samples that texture into its own swap
