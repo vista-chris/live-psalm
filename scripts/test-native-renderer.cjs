@@ -146,7 +146,7 @@ async function testControlProtocol() {
   try {
     const ready = await waitForEvent('ready');
     assert.strictEqual(ready.backend, 'Direct3D 11');
-    assert.strictEqual(ready.renderer, '0.13.0');
+    assert.strictEqual(ready.renderer, '0.14.0');
     send([
       'scene-begin 1920 1080',
       'background-gradient 6 8 18 255 20 25 40 255 135',

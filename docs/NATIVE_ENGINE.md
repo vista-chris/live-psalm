@@ -165,6 +165,9 @@ Planned:
   output now tries the native shared-texture projector first on its mapped
   display. If the live scene is not in the native subset, it falls back to the
   existing Electron Window/WebRTC/MJPEG feed automatically.
+- Audience and LED native projectors are tracked individually: closing one
+  sends `projector-remove <index>` and leaves any other native projector and
+  the encoder frame server running.
 - Electron `ProgramFeedView` becomes a fallback until every element type used
   by a scene is supported natively; then it switches to the native path.
 - Preview/editor rendering remains Chromium until native preview surfaces are
@@ -172,9 +175,9 @@ Planned:
 - Encoder input from the native program texture is implemented for the
   WebCodecs path while a native projector is open (readback → LPR1 raw stream
   → frame canvas → VideoEncoder). Audio still uses the existing Electron audio
-  graph. Native projector teardown currently leaves the encoder on its last
-  native frame unless the stream is restarted; dynamic fallback to the
-  Broadcast canvas and a direct GPU encoder handoff remain.
+  graph. If the native frame stream ends, the WebCodecs frame canvas falls
+  back to copying the Electron Broadcast canvas automatically. A direct GPU
+  encoder handoff (instead of staging readback) remains.
 - Add native image backgrounds and native media/camera/browser/NDI source
   decoders before widening the auto-switch subset.
 

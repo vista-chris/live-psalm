@@ -11,7 +11,9 @@ export interface NativeEncoderFrameSource {
  * the encoder therefore no longer samples the Electron Broadcast canvas when
  * native projection is active. Falls back to the caller's canvas on failure.
  */
-export async function startNativeEncoderFrameSource(): Promise<NativeEncoderFrameSource | null> {
+export async function startNativeEncoderFrameSource(
+  fallbackCanvas?: HTMLCanvasElement
+): Promise<NativeEncoderFrameSource | null> {
   const ipc = getElectronIpc();
   if (!ipc) return null;
   let result: { success?: boolean; url?: string } | null = null;
@@ -26,6 +28,23 @@ export async function startNativeEncoderFrameSource(): Promise<NativeEncoderFram
   if (!context) return null;
   const controller = new AbortController();
   let stopped = false;
+  let fallbackTimer: number | null = null;
+  const startFallback = () => {
+    if (stopped || !fallbackCanvas || fallbackTimer !== null) return;
+    if (canvas.width === 0 || canvas.height === 0) {
+      canvas.width = fallbackCanvas.width;
+      canvas.height = fallbackCanvas.height;
+    }
+    const copy = () => {
+      try {
+        if (fallbackCanvas.width > 0 && fallbackCanvas.height > 0) {
+          context.drawImage(fallbackCanvas, 0, 0, canvas.width, canvas.height);
+        }
+      } catch {}
+    };
+    copy();
+    fallbackTimer = window.setInterval(copy, 1000 / 30);
+  };
   const consume = async () => {
     const response = await fetch(result!.url!, { signal: controller.signal });
     const reader = response.body?.getReader();
@@ -64,12 +83,16 @@ export async function startNativeEncoderFrameSource(): Promise<NativeEncoderFram
       }
     }
   };
-  void consume().catch(() => {});
+  void consume().catch(() => {}).finally(() => startFallback());
   return {
     canvas,
     stop: () => {
       stopped = true;
       controller.abort();
+      if (fallbackTimer !== null) {
+        window.clearInterval(fallbackTimer);
+        fallbackTimer = null;
+      }
     }
   };
 }

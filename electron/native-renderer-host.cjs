@@ -162,6 +162,17 @@ class NativeRendererHost {
     return waiter;
   }
 
+  async removeProjector(index) {
+    await this.start();
+    if (!Number.isInteger(index) || index < 0 || index >= this.projectorCount) {
+      throw new Error(`Native projector index ${index} is not open.`);
+    }
+    const expected = this.projectorCount - 1;
+    const waiter = this._waitFor('projector', event => Number(event.count) === expected);
+    this._sendLine(`projector-remove ${index}`);
+    return waiter;
+  }
+
   async present() {
     await this.start();
     const waiter = this._waitFor('presented', event => event.ok === true);

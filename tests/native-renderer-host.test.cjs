@@ -36,6 +36,14 @@ test('native renderer host frames scenes, projectors and presentation', { skip: 
     assert.equal(presented.projectors, 1);
     assert.equal(presented.program, '640x360');
 
+    const second = await host.addProjector({ fullscreen: false });
+    assert.equal(second.count, 2);
+    assert.equal(second.index, 1);
+    const removed = await host.removeProjector(0);
+    assert.equal(removed.count, 1);
+    assert.equal(removed.removed, 0);
+    assert.equal(host.projectorCount, 1);
+
     const cleared = await host.clearProjectors();
     assert.equal(cleared.count, 0);
     await host.stop();

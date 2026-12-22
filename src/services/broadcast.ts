@@ -2,6 +2,7 @@ import { Slide, Theme, EmergencyState, StageDisplayState, TransitionSettings, Au
 import { getElectronIpc as getElectronIpcBridge } from './electronBridge';
 import {
   closeNativeProgramProjectors,
+  closeNativeProgramProjector,
   isNativeProjectorOpen,
   isNativeProjectorOpenFor,
   openNativeProgramProjector
@@ -446,7 +447,7 @@ export class BroadcastService {
     if (ipc) {
       ipc.send('close-audience-window');
       this.electronWindowStates.audience = false;
-      if (isNativeProjectorOpen()) void closeNativeProgramProjectors();
+      if (isNativeProjectorOpenFor('audience')) void closeNativeProgramProjector('audience');
       return;
     }
     if (this.audienceWindow && !this.audienceWindow.closed) {
@@ -554,7 +555,7 @@ export class BroadcastService {
     if (ipc) {
       ipc.send('close-led-window');
       this.electronWindowStates.led = false;
-      if (isNativeProjectorOpen()) void closeNativeProgramProjectors();
+      if (isNativeProjectorOpenFor('led')) void closeNativeProgramProjector('led');
       return;
     }
     if (this.ledWindow && !this.ledWindow.closed) {

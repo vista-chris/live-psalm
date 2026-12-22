@@ -742,7 +742,7 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
           ? [videoSender, audioSender]
           : [videoSender];
         const nativeFrameFeed = isNativeProjectorOpen()
-          ? await startNativeEncoderFrameSource().catch(() => null)
+          ? await startNativeEncoderFrameSource(canvas).catch(() => null)
           : null;
         await streamer.start({
           canvas: nativeFrameFeed?.canvas || canvas,

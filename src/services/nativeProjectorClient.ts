@@ -14,7 +14,7 @@ import {
 } from './nativeRendererProtocol';
 
 let nativeProjectorOpen = false;
-const nativeProjectorOutputs = new Set<string>();
+const nativeProjectorOutputs = new Map<string, number>();
 const stateListeners = new Set<() => void>();
 
 function setNativeProjectorOpen(open: boolean) {
@@ -271,9 +271,33 @@ export async function openNativeProgramProjector(
   const added = await ipc.invoke('native-renderer-projector-add', { displayId: displayId || 'auto' });
   if (!added?.success) throw new Error(added?.error || 'Could not create the native projector window.');
   await ipc.invoke('native-renderer-present');
-  nativeProjectorOutputs.add(outputType);
+  const projectorIndex = Number(added.projector?.index);
+  nativeProjectorOutputs.set(
+    outputType,
+    Number.isInteger(projectorIndex) && projectorIndex >= 0
+      ? projectorIndex
+      : Math.max(0, Number(added.projector?.count) - 1)
+  );
   setNativeProjectorOpen(true);
   return { projection: added.projector };
+}
+
+/** Closes one Audience/LED output while leaving other native projectors open. */
+export async function closeNativeProgramProjector(outputType: 'manual' | 'audience' | 'led'): Promise<void> {
+  const index = nativeProjectorOutputs.get(outputType);
+  if (index === undefined) return;
+  const ipc = getElectronIpc();
+  if (ipc) {
+    const result = await ipc.invoke('native-renderer-projector-remove', index).catch(() => null);
+    if (result && result.success === false) return;
+  }
+  nativeProjectorOutputs.delete(outputType);
+  for (const [type, outputIndex] of nativeProjectorOutputs) {
+    if (outputIndex > index) nativeProjectorOutputs.set(type, outputIndex - 1);
+  }
+  // Keep the renderer host alive: it may still own other projectors or the
+  // encoder's native frame stream. Idle static scenes do not repaint.
+  if (nativeProjectorOutputs.size === 0) setNativeProjectorOpen(false);
 }
 
 export async function closeNativeProgramProjectors(): Promise<void> {

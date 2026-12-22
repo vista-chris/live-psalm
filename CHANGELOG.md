@@ -90,6 +90,10 @@ are `v<version>` and must match that version.
 - Added native scene transitions: crossfade, previous-scene slide-out and
   zoom/fade, serialized from each SceneDocument's transition settings.
   Integration test commits a second scene with a real 180 ms crossfade.
+- Native projectors can now be removed individually (`projector-remove`), so
+  closing Audience or LED no longer tears down the other native output.
+  WebCodecs also falls back to the Electron Broadcast canvas if the native raw
+  frame stream ends mid-broadcast.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are

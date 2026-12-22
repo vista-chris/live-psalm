@@ -2764,6 +2764,16 @@ registerHandle('native-renderer-projector-clear', async () => {
   return { success: true, projector: await nativeRendererHost.clearProjectors() };
 });
 
+registerHandle('native-renderer-projector-remove', async (_event, index) => {
+  const host = ensureNativeRendererHost();
+  try {
+    const removed = await host.removeProjector(Number(index));
+    return { success: true, projector: removed };
+  } catch (error) {
+    return { success: false, error: error?.message || 'Could not remove the native projector.' };
+  }
+});
+
 registerHandle('native-renderer-present', async () => {
   const host = ensureNativeRendererHost();
   return { success: true, presented: await host.present() };

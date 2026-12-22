@@ -1911,7 +1911,7 @@ int runControl(const std::string &sizeArgument) {
   bool transitionActive = false;
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.13.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.14.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1,\"framePort\":%u}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight, framePort);
   std::fflush(stdout);
@@ -2091,6 +2091,17 @@ int runControl(const std::string &sizeArgument) {
       projectors.clear();
       std::printf("{\"event\":\"projector\",\"count\":0}\n");
       std::fflush(stdout);
+    } else if (command == "projector-remove" && tokens.size() >= 2) {
+      const int index = static_cast<int>(numeric(tokens[1], -1.0f));
+      if (index >= 0 && static_cast<size_t>(index) < projectors.size()) {
+        destroyProjector(projectors[static_cast<size_t>(index)]);
+        projectors.erase(projectors.begin() + index);
+        dirty = true;
+        std::printf("{\"event\":\"projector\",\"count\":%zu,\"removed\":%d}\n", projectors.size(), index);
+      } else {
+        std::printf("{\"event\":\"error\",\"message\":\"invalid-projector-index\"}\n");
+      }
+      std::fflush(stdout);
     } else if (command == "present") {
       dirty = true;
     } else if (command == "quit") {
@@ -2220,7 +2231,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.13.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.14.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -2232,6 +2243,7 @@ int printStatus() {
       "\"ndi-raw-texture\","
       "\"program-frame-server\","
       "\"scene-transitions\","
+      "\"per-projector-remove\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {
