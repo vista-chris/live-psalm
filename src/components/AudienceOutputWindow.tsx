@@ -292,13 +292,9 @@ export const AudienceOutputWindow: React.FC = () => {
       if (payload.type === 'MEDIA_CMD_VOLUME' && payload.mediaCmd?.volume !== undefined) {
         if (videoRef.current) {
           videoRef.current.volume = payload.mediaCmd.volume;
-          if (payload.mediaCmd.volume > 0) {
-            // Attempt to unmute if browser allows
-            videoRef.current.muted = false;
-            videoRef.current.play().catch(() => {
-              if (videoRef.current) videoRef.current.muted = true;
-            });
-          }
+          // Output windows are silent rendering surfaces. The separate
+          // confidence monitor is the only path that plays to speakers.
+          videoRef.current.muted = true;
         }
       }
       if (payload.type === 'MEDIA_CMD_SPEED' && payload.mediaCmd?.playbackRate !== undefined) {
@@ -549,9 +545,14 @@ export const AudienceOutputWindow: React.FC = () => {
     (countdownState.running || countdownState.remaining !== 0) &&
     (countdownState.targetScreen === 'both' || countdownState.targetScreen === 'audience');
 
+  // Mirroring is an output mode, not a layer: the whole Audience window
+  // becomes the shared program feed when "Show livestream to audience" is on.
+  if (audienceShowBroadcast) {
+    return <ProgramFeedView />;
+  }
+
   const handleRequestFullscreen = () => {
     if (videoRef.current) {
-      videoRef.current.muted = false;
       videoRef.current.play().catch(() => {});
     }
     if (!document.fullscreenElement) {
@@ -581,6 +582,7 @@ export const AudienceOutputWindow: React.FC = () => {
             key={fullscreenVideoUrl}
             src={fullscreenVideoUrl}
             autoPlay
+            muted
             playsInline
             onLoadedMetadata={e => {
               if (isVideoPlaying) safePlayVideo(e.currentTarget);
@@ -926,15 +928,6 @@ export const AudienceOutputWindow: React.FC = () => {
         </>
       )}
 
-      {/* The shared stream frame is overlaid in-place on the independently
-          rendered Audience picture after the complete normal-mode tree. It
-          stays transparent until the first raw program frame arrives, so
-          toggling Livestream-on-Audience never blanks or reloads the window. */}
-      {audienceShowBroadcast && (
-        <div className="absolute inset-0 z-[100]">
-          <ProgramFeedView hideWaiting />
-        </div>
-      )}
     </div>
   );
 };

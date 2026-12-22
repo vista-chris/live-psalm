@@ -17,6 +17,7 @@ const { NdiReceiverManager } = require('./ndi-receiver-manager.cjs');
 const { BroadcastDiagnostics } = require('./broadcast-diagnostics.cjs');
 const { attachRendererLifecycle } = require('./renderer-lifecycle.cjs');
 const { SseHub } = require('./sse-hub.cjs');
+const { programMirrorEnabledForOutput, programMirrorFeedQuery } = require('./output-display-mode.cjs');
 const {
   BroadcastSessionRegistry,
   raceWithCancellation,
@@ -353,9 +354,8 @@ function getPairingInfo() {
  *
  * The control window owns the only program compositor.  It publishes the
  * composited canvas as JPEG frames; this hub keeps the newest frame and fans it
- * out to output windows (IPC) and network displays (MJPEG).  The publisher is
- * only asked to encode while something is actually watching, so an unused feed
- * costs nothing.
+ * out to output windows (IPC) and network displays (MJPEG).  Encoding runs
+ * asynchronously off the UI thread, and only while something is watching.
  */
 const PROGRAM_FEED_BOUNDARY = 'lpfeed';
 const programFeed = {
@@ -382,10 +382,10 @@ function notifyProgramFeedDemand() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   try {
     mainWindow.webContents.send('program-feed-demand', {
-      // Electron output windows consume raw RGBA over IPC; HTTP/network displays
-      // (and the bare browser feed) still consume multipart JPEG.
-      raw: programFeed.windowConsumers.size > 0,
-      jpeg: programFeed.httpConsumers.size > 0
+      // JPEG is far cheaper than copying 8 MB of raw RGBA per frame from the
+      // control canvas. Both Electron outputs and network displays use it.
+      raw: false,
+      jpeg: programFeedHasConsumers()
     });
   } catch {
     /* window is going away */
@@ -430,6 +430,19 @@ function publishProgramFrame(bytes, seq, width, height) {
   programFeed.height = Number(height) || 0;
   programFeed.frames += 1;
 
+  const jpeg = new Uint8Array(buffer);
+  for (const id of programFeed.windowConsumers) {
+    const contents = webContents.fromId(id);
+    if (!contents || contents.isDestroyed()) {
+      programFeed.windowConsumers.delete(id);
+      continue;
+    }
+    try {
+      contents.send('program-frame', jpeg, programFeed.seq, programFeed.width, programFeed.height);
+    } catch {
+      programFeed.windowConsumers.delete(id);
+    }
+  }
   for (const res of programFeed.httpConsumers) writeProgramFeedPart(res, buffer);
 }
 
@@ -473,14 +486,14 @@ registerHandle('program-feed-subscribe', (event) => {
     if (programFeed.windowConsumers.delete(event.sender.id)) notifyProgramFeedDemand();
   });
   notifyProgramFeedDemand();
-  if (programFeed.latestRaw) {
+  if (programFeed.latest) {
     try {
       event.sender.send(
-        'program-frame-raw',
-        programFeed.latestRaw,
-        programFeed.rawSeq,
-        programFeed.rawWidth,
-        programFeed.rawHeight
+        'program-frame',
+        new Uint8Array(programFeed.latest),
+        programFeed.seq,
+        programFeed.width,
+        programFeed.height
       );
     } catch {
       /* subscriber vanished while subscribing */
@@ -501,8 +514,8 @@ registerOn('program-feed-unsubscribe', (event) => {
 
 registerHandle('program-feed-status', () => ({
   demand: programFeedHasConsumers(),
-  raw: programFeed.windowConsumers.size > 0,
-  jpeg: programFeed.httpConsumers.size > 0
+  raw: false,
+  jpeg: programFeedHasConsumers()
 }));
 
 registerOn('program-frame', (_event, bytes, seq, width, height) => {
@@ -848,6 +861,9 @@ function guardWebviewAttach(win) {
     webPreferences.contextIsolation = true;
     webPreferences.sandbox = true;
     webPreferences.webSecurity = true;
+    // The source lives off the visible layout and is sampled by capturePage.
+    // Keep animated pages painting even when the host surface is tiny/occluded.
+    webPreferences.backgroundThrottling = false;
     if (!/^https?:\/\//i.test(params.src || '')) {
       event.preventDefault();
     }
@@ -1065,9 +1081,10 @@ function createOutputDisplayWindow({ existingWin, outputType, title, bgColor, ex
       positionOutputWindowOnDisplay(existingWin, targetDisplay);
     }
     existingWin.focus();
-    // Audience windows switch between their own render tree and the shared
-    // program feed in place (no page reload). LED still uses the feed URL.
-    const desiredFeed = outputType === 'audience' ? false : mirrorProgram;
+    // Both Audience and LED switch to the full shared program feed when the
+    // "Show livestream to audience" mirror setting is on. The feed is the
+    // whole output surface, never an overlay added to the display renderer.
+    const desiredFeed = programMirrorEnabledForOutput(outputType, mirrorProgram);
     const showingFeed = existingWin.webContents.getURL().includes('feed=1');
     if (showingFeed !== desiredFeed) {
       loadAppOutputUrl(existingWin, outputType, desiredFeed ? { feed: '1' } : null);
@@ -1116,7 +1133,7 @@ function createOutputDisplayWindow({ existingWin, outputType, title, bgColor, ex
     }
   });
 
-  loadAppOutputUrl(win, outputType, outputType !== 'audience' && mirrorProgram ? { feed: '1' } : null);
+  loadAppOutputUrl(win, outputType, programMirrorFeedQuery(outputType, mirrorProgram));
   return win;
 }
 

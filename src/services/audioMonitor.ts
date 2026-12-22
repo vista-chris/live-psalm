@@ -3,9 +3,9 @@
  *
  * Builds a small Web Audio graph around either the media player's programme
  * audio or a microphone / line input, and exposes RMS levels to any component
- * that wants to draw a meter. Device capture is never routed back to the
- * speakers (no feedback); programme audio is, because creating a media element
- * source takes over the element's own playback path.
+ * that wants to draw a meter. This meter graph never routes audio back to the
+ * speakers: audible confidence monitoring belongs exclusively to the separate
+ * AudioOutputMonitor when its "Monitor audio" setting is enabled.
  */
 
 import { rawAudioConstraints } from './audioConstraints';
@@ -63,7 +63,7 @@ const toDb = (linear: number): number => {
   return Math.max(-60, Math.min(0, Math.round(db * 10) / 10));
 };
 
-class AudioMonitor {
+export class AudioMonitor {
   private settings: AudioSettings = this.loadSettings();
   private settingsListeners = new Set<(settings: AudioSettings) => void>();
   private levelListeners = new Set<(levels: AudioLevels) => void>();
@@ -511,8 +511,6 @@ class AudioMonitor {
           }
           node.connect(gain);
           gain.connect(splitter);
-          // Programme audio must stay audible once it moves into the graph.
-          gain.connect(context.destination);
           connectedChannels += 1;
         } else {
           errors.push('No programme audio is playing.');

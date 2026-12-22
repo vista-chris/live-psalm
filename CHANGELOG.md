@@ -5,6 +5,172 @@ Live Psalms follows [Semantic Versioning](https://semver.org/):
 the root of `package-lock.json`) is the single source of truth; release tags
 are `v<version>` and must match that version.
 
+## [1.5.39] - 2026-12-22
+
+### Fixed — smoother Facebook/YouTube stream cadence
+
+- The broadcast canvas now paints at the frame rate of the selected stream
+  quality (for example 60 fps for 1080p60), instead of camera/animation scenes
+  staying on a 30 fps repaint ceiling while the encoder expects 60 fps.
+- WebCodecs capture now samples in a display-synchronised
+  `requestAnimationFrame` slot (the canvas paints first in that same frame)
+  rather than an independent `setTimeout` drift, and skips stale slots if the
+  main thread blocks so video cannot accumulate latency.
+- Native-c streaming no longer calls `captureStream.requestFrame()` on a
+  separate timer; the capture track is now driven by actual canvas paints,
+  removing irregular duplicate/dropped frames in MediaRecorder's WebM feed.
+
+## [1.5.38] - 2026-12-22
+
+### Changed — live media transport tidied
+
+- Removed the redundant "Media" label from the broadcast-canvas transport.
+- Centered the compact bottom control strip and widened the scrub track so
+  play/seek/speed/loop controls line up cleanly; duration info stays top-center.
+
+### Improved — smoother synchronized Audience/LED mirror
+
+- Electron Audience/LED feeds now use WebRTC from the **existing broadcast
+  canvas** (`canvas.captureStream`) instead of encoding JPEG, copying it over
+  IPC and decoding it again in every display window. Displays decode the live
+  video track directly, stay on the live edge and reconnect automatically.
+- The sender targets 30 fps at up to 1280 px / 4 Mbps with frame-rate
+  degradation preference. Browser/network displays keep the existing MJPEG
+  endpoint.
+- The control window's canvas capture is shared with all mirror displays, so
+  no extra scene compositor or capture device is created.
+
+## [1.5.37] - 2026-12-22
+
+### Changed — live-scene media controls moved onto the broadcast canvas
+
+- The transport controls are now a single horizontal strip overlaid at the
+  bottom of the Broadcast canvas, leaving the footer free for audio/setup info.
+- Playback time (`current / duration`) is shown at the top center of the
+  Broadcast canvas.
+- Both overlays only render when the live scene contains a visible media
+  element; scenes without media show nothing.
+
+## [1.5.36] - 2026-12-22
+
+### Added — live-scene media transport controls
+
+- The Broadcast monitor now shows **Live scene media** controls whenever the
+  active scene contains a visible media element.
+- Each media source has play/pause, restart, ±5-second skip, timeline scrub,
+  playback speed and loop controls, plus live timecode.
+- Controls publish and act on the actual broadcast `<video>` element, so they
+  stay in sync with the shared preview/editor decoder and with audio routing.
+- Added registry and filtering regression tests for live-scene media controls.
+
+## [1.5.35] - 2026-12-22
+
+### Fixed — video capture no longer restarts when switching scenes
+
+- Capture streams and their shared `<video>` decoders now stay alive while any
+  saved scene still references the camera, capture device, display or window.
+  Preview switching and opening the editor only add/remove readers; clicking
+  back resumes the same running source instead of reopening the device.
+- Removing the source from every saved scene still stops its tracks and
+  releases the decoder, and hidden sources release as before.
+- Added regression tests for both the persistent capture stream and the
+  persistent video decoder.
+
+## [1.5.34] - 2026-12-22
+
+### Fixed — browser animation capture and NDI smoothness
+
+- Browser-source capture now runs on a continuous interval, invalidates the
+  guest before each capture and explicitly disables webview background
+  throttling. Animated pages keep producing frames after the first one.
+- Browser/NDI frames are handed to the scene renderer directly instead of
+  being copied through an intermediate canvas every frame. NDI's latest frame
+  remains zero-copy, removing the per-frame overhead that made it lag.
+- Added a fake-clock regression test proving consecutive captures replace the
+  shared frame rather than freezing after the first frame.
+
+## [1.5.33] - 2026-12-22
+
+### Fixed — browser source kept animating past its first captured frame
+
+- The shared browser host is now above the app's stacking contexts and every
+  browser-source webview explicitly disables background throttling. Chromium
+  was treating the mostly-offscreen capture surface as occluded, so it painted
+  one frame and then paused, leaving the source stuck on that frame.
+
+## [1.5.32] - 2026-12-22
+
+### Fixed — browser and NDI frames after scene source pooling
+
+- Shared browser frames now use the image's intrinsic dimensions rather than
+  its 2×2 CSS decoder size. MJPEG/NDI frames therefore fill their frame again
+  instead of leaving the "Browser loading…" placeholder.
+- The persistent hidden browser host is kept visible to Chromium's compositor
+  (non-zero painted area, no negative stacking order), so webview capture
+  continues to receive frames after the source is shared across canvases.
+- Added a regression test for intrinsic-size MJPEG frames in the shared pool.
+
+## [1.5.31] - 2026-12-22
+
+### Fixed — scene editor no longer stalls live displays
+
+- Browser sources now follow OBS' source model: one persistent hidden page per
+  URL, one capture loop and one shared frame canvas. Preview, program, editor,
+  multiview and mirrored displays are readers of that source, not new copies.
+  Opening the editor or selecting another preview scene no longer reloads the
+  page; it is disposed only when the source is removed from the scene library.
+- Camera, capture-device and media `<video>` decoders are shared by all active
+  canvases instead of being recreated for every monitor.
+- Scene activation snapshots are per-surface. Editing a draft or selecting a
+  preview scene no longer re-renders/re-registers the broadcast, preview and
+  multiview canvases. Preview selection is no longer persisted on every click.
+- The mirror feed now sends asynchronous JPEG frames instead of copying 8 MB
+  of raw RGBA per frame, caps the feed at 1600 px, and skips encoding when the
+  broadcast canvas has not painted. The operator's canvas mirror likewise only
+  copies actual broadcast paints.
+- Camera frame keys were corrected so shared camera decoders render in the
+  same places preview and broadcast expect them.
+
+## [1.5.30] - 2026-12-22
+
+### Fixed — audio only plays when the output monitor is enabled
+
+- Removed the always-on programme-audio route from the level meter graph. The
+  meter still measures programme audio, but it no longer sends it to the
+  speakers.
+- The hidden media timekeeper, Audience/OBS video surfaces, preview monitors
+  and non-editor presentation video views are muted. Audible confidence
+  monitoring is now exclusively controlled by the separate "Monitor audio"
+  setting and output device.
+
+### Fixed — Audience and LED mirror the whole broadcast display
+
+- When **Show livestream to audience** is enabled, both Audience and LED open
+  or reload into the complete shared program feed. The feed replaces the
+  display renderer rather than being mounted as an overlay/layer.
+- Toggling the setting off returns both outputs to their independent renderers.
+- Added regression coverage for the output mirror routing and programme-meter
+  isolation.
+
+### Changed — Bible library trimmed to the requested translations
+
+- Bundled translations are now exactly: Biblia Takatifu (SUV - Swahili Union
+  Version), Biblia Habari Njema (RSUV - Swahili), Amplified Bible, New
+  International Version, New King James Version, English Standard Version, New
+  Living Translation, King James Version, New American Standard Bible, The
+  Passion Translation, Good News Translation, American Standard Version,
+  Revised Standard Version and The Living Bible.
+- Removed the other 16 bundled Bible datasets and updated both quick-version
+  selectors to show only the retained translations.
+
+### Fixed — Windows installer build
+
+- electron-builder was launching the NSIS uninstaller helper with only
+  `__COMPAT_LAYER`, dropping `TEMP`/`TMP`, and NSIS rejected the normal Temp
+  path. The Windows build now supplies a workspace-local temporary folder and
+  preserves the normal environment when setting `__COMPAT_LAYER`.
+- `npm run build:win` now completes the NSIS installer and portable build.
+
 ## [1.5.29] - 2026-12-20
 
 ### Added — OBS-style combined microphone + programme audio mixer

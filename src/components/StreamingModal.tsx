@@ -227,7 +227,6 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
   const adaptiveBitrateRef = useRef<AdaptiveBitrateController | null>(null);
   const adaptiveKbpsRef = useRef<number | null>(null);
   const broadcastManagerRef = useRef<BroadcastManager | null>(null);
-  const framePumpRef = useRef<number | null>(null);
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
   const manualStopRef = useRef(false);
@@ -238,10 +237,6 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
   const stopCapture = ({ discard = false }: { discard?: boolean } = {}): Promise<void> => {
     if (stopCapturePromiseRef.current) return stopCapturePromiseRef.current;
     const promise = (async () => {
-      if (framePumpRef.current !== null) {
-        window.clearInterval(framePumpRef.current);
-        framePumpRef.current = null;
-      }
 
       const streamer = streamerRef.current;
       streamerRef.current = null;
@@ -947,20 +942,6 @@ export const StreamingModal = React.forwardRef<StreamingModalHandle, StreamingMo
         kind: 'stream',
         mimeType: recorder.mimeType || mimeType
       });
-
-      const canvasTrack = combined.getVideoTracks()[0] as
-        | (MediaStreamTrack & { requestFrame?: () => void })
-        | undefined;
-      if (canvasTrack && typeof canvasTrack.requestFrame === 'function') {
-        const period = Math.max(16, Math.round(1000 / quality.fps));
-        framePumpRef.current = window.setInterval(() => {
-          try {
-            canvasTrack.requestFrame?.();
-          } catch {
-            /* track ended */
-          }
-        }, period);
-      }
 
       setIsStreaming(true);
       setStreamingPlatform(activePlatform);

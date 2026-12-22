@@ -14,11 +14,13 @@
 
 import { getElectronIpc } from './electronBridge';
 
-const MAX_FRAME_WIDTH = 1920;
-const MAX_RAW_WIDTH = 1920;
+// 1600 keeps broadcast text crisp on the mirror while cutting JPEG work and
+// IPC traffic substantially versus a 1080p encode every frame.
+const MAX_FRAME_WIDTH = 1600;
+const MAX_RAW_WIDTH = 1600;
 const MAX_FEED_FPS = 30;
 const MAX_JPEG_FPS = 30;
-const JPEG_QUALITY = 0.75;
+const JPEG_QUALITY = 0.72;
 
 interface FeedDemand {
   raw: boolean;
@@ -59,6 +61,7 @@ export class ProgramFeedPublisher {
   private demandListener: ((demand: unknown) => void) | null = null;
   private demand: FeedDemand = { raw: false, jpeg: false };
   private active = false;
+  private lastPaintRevision = '';
 
   start(options: ProgramFeedOptions) {
     this.stop();
@@ -88,6 +91,7 @@ export class ProgramFeedPublisher {
     const active = this.demand.raw || this.demand.jpeg;
     if (active === this.active) return;
     this.active = active;
+    this.lastPaintRevision = '';
     this.options?.onDemandChange?.(active);
     if (active) {
       this.lastJpegAt = 0;
@@ -114,6 +118,9 @@ export class ProgramFeedPublisher {
     const ipc = this.ipc;
     const canvas = this.options?.getCanvas();
     if (!ipc || !canvas || canvas.width <= 0 || canvas.height <= 0) return;
+    const paintRevision = canvas.dataset.paintRevision || '';
+    if (paintRevision && paintRevision === this.lastPaintRevision) return;
+    this.lastPaintRevision = paintRevision;
     if (this.demand.raw) this.publishRaw(canvas, ipc);
     if (!this.demand.jpeg || this.jpegBusy) return;
     const now = performance.now();

@@ -285,7 +285,7 @@ export const MediaPlayerBar: React.FC<MediaPlayerBarProps> = ({
       <video
         ref={masterVideoRef}
         src={activeMedia.url}
-        muted={BroadcastService.isAudienceOpen() || isMuted}
+        muted
         playsInline
         className="hidden"
         onLoadedMetadata={handleLoadedMetadata}

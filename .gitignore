@@ -36,6 +36,7 @@ npm-debug.log*
 .npm-cache/
 .cache/
 build/tmp/
+build/nsis-temp/
 build/shots/
 build/shot.ps1
 # Editor atomic-write scratch directories

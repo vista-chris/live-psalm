@@ -42,6 +42,8 @@ function disconnectQuietly(node: { disconnect: () => void } | null | undefined) 
 export class SceneAudioMixer {
   private readonly destination: MediaStreamAudioDestinationNode;
   private readonly mediaNodes = new Map<string, MediaRoute>();
+  /** A media element can only ever belong to one MediaElementAudioSourceNode. */
+  private readonly mediaSources = new WeakMap<HTMLVideoElement, MediaElementAudioSourceNode>();
   private readonly inputNodes = new Map<string, InputRoute>();
 
   constructor(private readonly context: AudioContext) {
@@ -109,7 +111,11 @@ export class SceneAudioMixer {
       }
       if (!route) {
         try {
-          const source = this.context.createMediaElementSource(video);
+          let source = this.mediaSources.get(video);
+          if (!source) {
+            source = this.context.createMediaElementSource(video);
+            this.mediaSources.set(video, source);
+          }
           const gain = this.context.createGain();
           gain.gain.value = 0;
           source.connect(gain);

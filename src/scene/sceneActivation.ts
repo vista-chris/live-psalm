@@ -26,8 +26,12 @@ export interface SurfaceRegistration {
   scenesById?: Record<string, SceneDocument>;
 }
 
+const EMPTY_SURFACE_ELEMENTS: string[] = [];
+
 class SceneActivationGraph {
   private surfaces = new Map<string, SurfaceRegistration>();
+  /** Stable element-id arrays per surface, so other canvases don't re-render. */
+  private surfaceElements = new Map<string, string[]>();
   private listeners = new Set<() => void>();
   private revision = 0;
   private snapshot: SceneActivationSnapshot = {
@@ -58,8 +62,20 @@ class SceneActivationGraph {
 
   getSnapshot = (): SceneActivationSnapshot => this.snapshot;
 
+  /** Stable until this particular surface's active element list changes. */
+  getSurfaceElements = (surfaceId: string): string[] =>
+    this.surfaceElements.get(surfaceId) || EMPTY_SURFACE_ELEMENTS;
+
+  subscribeSurface = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
   private recompute() {
     const elementsBySurface: Record<string, string[]> = {};
+    const nextSurfaceElements = new Map<string, string[]>();
     const activeSceneIds = new Set<string>();
     const activeSourceKeys = new Set<string>();
     const visited = new Set<string>();
@@ -106,8 +122,17 @@ class SceneActivationGraph {
     for (const [surfaceId, surface] of this.surfaces) {
       const rootElements: string[] = [];
       visit(surface.scene, 0, rootElements);
-      elementsBySurface[surfaceId] = rootElements;
+      const previous = this.surfaceElements.get(surfaceId);
+      const stable =
+        previous &&
+        previous.length === rootElements.length &&
+        previous.every((elementId, index) => elementId === rootElements[index])
+          ? previous
+          : rootElements;
+      nextSurfaceElements.set(surfaceId, stable);
+      elementsBySurface[surfaceId] = stable;
     }
+    this.surfaceElements = nextSurfaceElements;
 
     this.revision += 1;
     this.snapshot = {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { defaultScenes } from './presets';
 import { normaliseScene, SceneDocument, SceneElement } from './types';
 
@@ -154,13 +154,15 @@ class SceneLibraryStore {
   }
 
   setActiveScene(id: string) {
-    if (!this.library.scenes.some(scene => scene.id === id)) return;
+    if (this.library.activeSceneId === id || !this.library.scenes.some(scene => scene.id === id)) return;
     this.commit({ ...this.library, activeSceneId: id });
   }
 
   setPreviewScene(id: string) {
-    if (!this.library.scenes.some(scene => scene.id === id)) return;
-    this.commit({ ...this.library, previewSceneId: id });
+    if (this.library.previewSceneId === id || !this.library.scenes.some(scene => scene.id === id)) return;
+    // Preview selection is transient UI state. Persisting the entire scene
+    // library on every click made scene switching needlessly slow.
+    this.commit({ ...this.library, previewSceneId: id }, false);
   }
 
   updateElement(sceneId: string, elementId: string, patch: Partial<SceneElement>) {
@@ -175,10 +177,22 @@ class SceneLibraryStore {
 
 export const sceneLibrary = new SceneLibraryStore();
 
+const subscribeSceneLibrary = (listener: () => void) => sceneLibrary.subscribe(listener);
+const getSceneDocuments = () => sceneLibrary.get().scenes;
+
 export function useSceneLibrary(): SceneLibrary {
   const [library, setLibrary] = useState<SceneLibrary>(() => sceneLibrary.get());
   useEffect(() => sceneLibrary.subscribe(setLibrary), []);
   return library;
+}
+
+/**
+ * Subscribe only to the scene documents. Selecting a preview scene changes
+ * the library wrapper but keeps this array identity, so canvases do not
+ * re-render (or re-register their sources) for a preview click.
+ */
+export function useSceneScenes(): SceneDocument[] {
+  return useSyncExternalStore(subscribeSceneLibrary, getSceneDocuments, getSceneDocuments);
 }
 
 export function getActiveScene(library: SceneLibrary): SceneDocument | null {

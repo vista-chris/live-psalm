@@ -426,16 +426,33 @@ export class WebCodecsStreamer {
 
   private scheduleNextFrame(session: number) {
     if (this.state !== 'running' || session !== this.session) return;
-    const nowUs = Math.round(performance.now() * 1000);
-    const nextDueUs = this.startTimeUs + this.frameIndex * this.frameIntervalUs;
-    const delayMs = Math.max(0, Math.min(1000, (nextDueUs - nowUs) / 1000));
-    this.timer = window.setTimeout(() => {
+    this.timer = window.requestAnimationFrame(() => {
       this.timer = null;
       if (session !== this.session) return;
+      if (this.state !== 'running') return;
+      const nowUs = Math.round(performance.now() * 1000);
+      let nextDueUs = this.startTimeUs + this.frameIndex * this.frameIntervalUs;
+      // SceneCanvas paints in a rAF too (registered earlier, so it runs first
+      // in the frame). Sampling on rAF keeps the encoder's grid in the same
+      // vsync phase as the compositor instead of drifting independently.
+      const leadUs = Math.min(4_000, Math.floor(this.frameIntervalUs / 4));
+      if (nowUs + leadUs < nextDueUs) {
+        this.scheduleNextFrame(session);
+        return;
+      }
+      // If the main thread was blocked for more than one frame, skip the stale
+      // slots rather than accumulating latency behind the audio clock.
+      if (nowUs >= nextDueUs + this.frameIntervalUs) {
+        const skipped = Math.floor((nowUs - nextDueUs) / this.frameIntervalUs);
+        this.framesDropped += skipped;
+        this.frameIndex += skipped;
+        this.keyframeRequested = true;
+        nextDueUs = this.startTimeUs + this.frameIndex * this.frameIntervalUs;
+      }
       this.encodeFrame(session);
       this.scheduleNextFrame(session);
       this.reportStats();
-    }, delayMs);
+    });
   }
 
   private encodeFrame(session: number) {
@@ -794,7 +811,7 @@ export class WebCodecsStreamer {
     this.state = 'stopping';
 
     if (this.timer !== null) {
-      window.clearTimeout(this.timer);
+      window.cancelAnimationFrame(this.timer);
       this.timer = null;
     }
     if (this.convergenceTimer !== null) {

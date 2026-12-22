@@ -65,6 +65,7 @@ import { MediaPlayerBar } from './components/MediaPlayerBar';
 import { AudienceOutputWindow } from './components/AudienceOutputWindow';
 import { ProgramFeedView } from './components/ProgramFeedView';
 import { ProgramFeedPublisher } from './services/programFeed';
+import { ProgramMirrorHost } from './services/programMirrorWebRtc';
 import { formatCountdownText } from './utils/countdownText';
 import { StageDisplayWindow } from './components/StageDisplayWindow';
 import { LedWallOutputWindow } from './components/LedWallOutputWindow';
@@ -114,7 +115,17 @@ export const App: React.FC = () => {
       getCanvas: () => document.querySelector<HTMLCanvasElement>('canvas[data-scene-role="broadcast"]'),
       fps: 30
     });
-    return () => publisher.stop();
+    // Electron display windows receive the compositor canvas directly over
+    // WebRTC instead of round-tripping JPEG frames through IPC.
+    const mirrorHost = new ProgramMirrorHost();
+    mirrorHost.start({
+      getCanvas: () => document.querySelector<HTMLCanvasElement>('canvas[data-scene-role="broadcast"]'),
+      fps: 30
+    });
+    return () => {
+      mirrorHost.stop();
+      publisher.stop();
+    };
   }, []);
 
   const savedData = StorageService.getSavedData();

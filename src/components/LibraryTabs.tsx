@@ -44,15 +44,20 @@ import type { TickerTarget } from '../types/presentation';
 export type LibraryTab = 'songs' | 'bible' | 'announcements' | 'media' | 'themes' | 'presentations';
 
 const QUICK_BIBLE_VERSIONS = [
-  { id: 'bible-eng-nkjv', abbr: 'NKJV', lang: 'EN' },
-  { id: 'bible-eng-kjv', abbr: 'KJV', lang: 'EN' },
-  { id: 'bible-eng-niv', abbr: 'NIV', lang: 'EN' },
+  { id: 'bible-swahili-suv', abbr: 'SUV (Swahili)', lang: 'SW' },
+  { id: 'bible-swahili-rsuv', abbr: 'RSUV (Swahili)', lang: 'SW' },
   { id: 'bible-eng-amp', abbr: 'AMP', lang: 'EN' },
+  { id: 'bible-eng-niv', abbr: 'NIV', lang: 'EN' },
+  { id: 'bible-eng-nkjv', abbr: 'NKJV', lang: 'EN' },
   { id: 'bible-eng-esv', abbr: 'ESV', lang: 'EN' },
   { id: 'bible-eng-nlt', abbr: 'NLT', lang: 'EN' },
+  { id: 'bible-eng-kjv', abbr: 'KJV', lang: 'EN' },
+  { id: 'bible-eng-nasb', abbr: 'NASB', lang: 'EN' },
   { id: 'bible-eng-tpt', abbr: 'TPT', lang: 'EN' },
-  { id: 'bible-swahili-suv', abbr: 'SUV (Swahili)', lang: 'SW' },
-  { id: 'bible-swahili-rsuv', abbr: 'RSUV (Swahili)', lang: 'SW' }
+  { id: 'bible-eng-gnt', abbr: 'GNT', lang: 'EN' },
+  { id: 'bible-eng-asv', abbr: 'ASV', lang: 'EN' },
+  { id: 'bible-eng-rsv', abbr: 'RSV', lang: 'EN' },
+  { id: 'bible-eng-tlb', abbr: 'TLB', lang: 'EN' }
 ];
 
 interface LibraryTabsProps {

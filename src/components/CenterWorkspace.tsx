@@ -40,6 +40,7 @@ import { Badge } from './ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { EmptyState } from './ui/primitives';
 import { AudioMeter } from './AudioMeter';
+import { LiveSceneMediaControls } from './LiveSceneMediaControls';
 import { AudienceCameraLayer } from './AudienceCameraLayer';
 import { useAudioLevels, useAudioSettings, useStreamStatus } from '../hooks/useAudio';
 import { audioMonitor } from '../services/audioMonitor';
@@ -53,19 +54,20 @@ import { PresentationLiveView } from '../presentation/PresentationSlideView';
 import { resolveEffectiveBackground, themeBackgroundBlur } from '../services/slideBackground';
 
 const WORKSPACE_QUICK_BIBLE_VERSIONS = [
-  { id: 'bible-eng-nkjv', abbr: 'NKJV' },
-  { id: 'bible-eng-kjv', abbr: 'KJV' },
-  { id: 'bible-eng-niv', abbr: 'NIV' },
+  { id: 'bible-swahili-suv', abbr: 'SUV (Swahili)' },
+  { id: 'bible-swahili-rsuv', abbr: 'RSUV (Swahili)' },
   { id: 'bible-eng-amp', abbr: 'AMP' },
+  { id: 'bible-eng-niv', abbr: 'NIV' },
+  { id: 'bible-eng-nkjv', abbr: 'NKJV' },
   { id: 'bible-eng-esv', abbr: 'ESV' },
   { id: 'bible-eng-nlt', abbr: 'NLT' },
+  { id: 'bible-eng-kjv', abbr: 'KJV' },
+  { id: 'bible-eng-nasb', abbr: 'NASB' },
   { id: 'bible-eng-tpt', abbr: 'TPT' },
-  { id: 'bible-swh-suv', abbr: 'SUV (Swahili)' },
-  { id: 'bible-kik-gky19', abbr: 'GKY19 (Kikuyu)' },
-  { id: 'bible-luo-luo20', abbr: 'LUO20 (Luo)' },
-  { id: 'bible-kal-klj19', abbr: 'KLJ19 (Kalenjin)' },
-  { id: 'bible-kam-kmb', abbr: 'KMB (Kamba)' },
-  { id: 'bible-mas-mas20', abbr: 'MAS20 (Maasai)' }
+  { id: 'bible-eng-gnt', abbr: 'GNT' },
+  { id: 'bible-eng-asv', abbr: 'ASV' },
+  { id: 'bible-eng-rsv', abbr: 'RSV' },
+  { id: 'bible-eng-tlb', abbr: 'TLB' }
 ];
 
 interface CenterWorkspaceProps {
@@ -508,6 +510,7 @@ const BroadcastMonitor: React.FC<{
             onCanvasReady={handleCanvasReady}
             outputWidth={broadcastResolution.width}
             outputHeight={broadcastResolution.height}
+            targetFps={broadcastResolution.fps}
             countdownText={countdownText}
             className="absolute inset-0"
           />
@@ -536,6 +539,7 @@ const BroadcastMonitor: React.FC<{
 
         {/* Stereo meter, right edge, away from the slide text */}
         <BroadcastAudioMeterOverlay />
+        <LiveSceneMediaControls scene={activeScene} />
       </div>
 
       <footer className="mt-2 space-y-1">
@@ -570,17 +574,24 @@ const BroadcastCanvasMirror: React.FC<{ className?: string }> = ({ className }) 
   React.useEffect(() => {
     let frame = 0;
     let stopped = false;
+    let lastRevision = '';
     const paint = () => {
       if (stopped) return;
       const source = document.querySelector<HTMLCanvasElement>('canvas[data-scene-role="broadcast"]');
       const destination = canvasRef.current;
       if (source && destination) {
-        if (destination.width !== source.width || destination.height !== source.height) {
-          destination.width = source.width;
-          destination.height = source.height;
+        // Only copy a frame the broadcast compositor actually painted. This
+        // avoids a second 60 Hz full-size canvas copy when a scene is static.
+        const revision = source.dataset.paintRevision || '';
+        if (revision !== lastRevision) {
+          lastRevision = revision;
+          if (destination.width !== source.width || destination.height !== source.height) {
+            destination.width = source.width;
+            destination.height = source.height;
+          }
+          const context = destination.getContext('2d', { alpha: false });
+          if (context) context.drawImage(source, 0, 0);
         }
-        const context = destination.getContext('2d', { alpha: false });
-        if (context) context.drawImage(source, 0, 0);
       }
       frame = requestAnimationFrame(paint);
     };

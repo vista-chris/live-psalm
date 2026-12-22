@@ -44,4 +44,13 @@ describe('scene paint cadence', () => {
     expect(scenePaintTargetFps(scene, 20, 60)).toBe(20);
   });
 
+  it('paints every frame requested by the selected broadcast stream quality', () => {
+    const cameraScene = createScene('Camera', { elements: [createCameraElement()] });
+    expect(scenePaintTargetFps(cameraScene, 60, 30, 60)).toBe(60);
+    expect(scenePaintTargetFps(cameraScene, 60, 30, 30)).toBe(30);
+    expect(scenePaintTargetFps(cameraScene, 20, 30, 60)).toBe(20);
+    const staticScene = createScene('Static', { elements: [createTextElement()] });
+    expect(scenePaintTargetFps(staticScene, 60, 30, 60)).toBe(2);
+  });
+
 });

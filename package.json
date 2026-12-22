@@ -3,7 +3,7 @@
   "description": "Live Psalms - offline worship presentation and Bible study",
   "author": "Live Psalms",
   "private": true,
-  "version": "1.5.29",
+  "version": "1.5.39",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "build:native": "make -C native",
     "build:native:win": "powershell -NoProfile -ExecutionPolicy Bypass -File native/build-win.ps1",
-    "build:win": "npm run build:native:win && tsc && vite build && electron-builder --win",
+    "build:win": "npm run build:native:win && tsc && vite build && node scripts/ensure-electron-builder-env.cjs && node scripts/run-electron-builder-win.cjs --win",
     "build:deb": "make -C native && tsc && vite build && electron-builder --linux deb",
     "version:show": "node scripts/version.cjs show",
     "version:check": "node scripts/version.cjs check",

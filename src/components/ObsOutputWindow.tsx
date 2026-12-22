@@ -231,6 +231,7 @@ export const ObsOutputWindow: React.FC = () => {
             key={fullscreenVideoUrl}
             src={fullscreenVideoUrl}
             autoPlay
+            muted
             playsInline
             onLoadedMetadata={e => safePlayVideo(e.currentTarget)}
             className="w-full h-full object-contain bg-black"

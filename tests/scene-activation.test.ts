@@ -79,4 +79,28 @@ describe('scene activation graph', () => {
     graph.updateSurface('editor', a, { [a.id]: a, [b.id]: b });
     expect(graph.getSnapshot().activeSceneIds.sort()).toEqual([a.id, b.id].sort());
   });
+
+  it('keeps an unaffected surface element list stable while the editor draft changes', () => {
+    const graph = new SceneActivationGraph();
+    const camera = createCameraElement({ deviceId: 'broadcast-cam' });
+    const broadcast = createScene('Broadcast', { elements: [camera] });
+    const draft = createScene('Draft');
+    graph.updateSurface('broadcast', broadcast, {});
+    graph.updateSurface('editor', draft, {});
+
+    const before = graph.getSurfaceElements('broadcast');
+    const draftBefore = graph.getSurfaceElements('editor');
+    let notifications = 0;
+    const unsubscribe = graph.subscribeSurface(() => {
+      notifications += 1;
+    });
+
+    const browser = createBrowserElement({ url: 'https://example.com/overlay' });
+    graph.updateSurface('editor', { ...draft, elements: [...draft.elements, browser] }, {});
+    expect(notifications).toBe(1);
+    expect(graph.getSurfaceElements('broadcast')).toBe(before);
+    expect(graph.getSurfaceElements('editor')).not.toBe(draftBefore);
+    expect(graph.getSurfaceElements('editor')).toEqual([browser.id]);
+    unsubscribe();
+  });
 });

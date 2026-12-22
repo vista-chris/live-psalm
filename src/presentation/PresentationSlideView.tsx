@@ -297,8 +297,11 @@ const VideoObjectView: React.FC<{
     const video = videoRef.current;
     if (!video) return;
     video.volume = object.volume;
-    video.muted = object.muted;
-  }, [object.volume, object.muted, url]);
+    // Only the interactive editor preview may play object audio. Live output
+    // windows and monitors are silent surfaces; the operator's confidence
+    // monitor is the sole path that may play to speakers.
+    video.muted = mode !== 'editor';
+  }, [object.volume, object.muted, mode, url]);
 
   const frameStyle: React.CSSProperties = {
     width: '100%',
@@ -341,7 +344,7 @@ const VideoObjectView: React.FC<{
         poster={posterUrl || undefined}
         autoPlay={mode === 'live' ? object.autoplay : false}
         loop={object.loop}
-        muted={mode === 'editor' ? false : object.muted}
+        muted={mode !== 'editor'}
         controls={mode === 'editor'}
         playsInline
         preload="metadata"

@@ -5,6 +5,7 @@ import { BroadcastService, BroadcastPayload } from '../services/broadcast';
 import { StorageService } from '../services/storage';
 import { normaliseTickerTargets, tickerTargetsFromSettings } from '../services/tickerTargets';
 import { PresentationLiveView } from '../presentation/PresentationSlideView';
+import { ProgramFeedView } from './ProgramFeedView';
 import { resolveThemeForSlide } from '../services/themeScope';
 import { resolveEffectiveBackground, themeBackgroundBlur } from '../services/slideBackground';
 import { SlideTextBands } from './SlideTextBands';
@@ -172,6 +173,9 @@ export const LedWallOutputWindow: React.FC = () => {
   const [tickerTargets, setTickerTargets] = useState<TickerTarget[]>(() =>
     tickerTargetsFromSettings(StorageService.getSettings())
   );
+  const [audienceShowBroadcast, setAudienceShowBroadcast] = useState<boolean>(() =>
+    Boolean(StorageService.getSettings().audienceShowBroadcast)
+  );
   const [emergency, setEmergency] = useState<EmergencyState>({
     isBlack: false,
     isClear: false,
@@ -274,6 +278,7 @@ export const LedWallOutputWindow: React.FC = () => {
       }
       if (payload.type === 'APP_SETTINGS_UPDATE' && payload.appSettings) {
         setTickerTargets(normaliseTickerTargets(payload.appSettings.tickerTargets));
+        setAudienceShowBroadcast(Boolean(payload.appSettings.audienceShowBroadcast));
       }
     });
 
@@ -287,7 +292,9 @@ export const LedWallOutputWindow: React.FC = () => {
           setLowerThirdAnnouncement(null);
         }
       } else if (e.key === 'live_psalms_app_settings_v1') {
-        setTickerTargets(tickerTargetsFromSettings(StorageService.getSettings()));
+        const settings = StorageService.getSettings();
+        setTickerTargets(tickerTargetsFromSettings(settings));
+        setAudienceShowBroadcast(Boolean(settings.audienceShowBroadcast));
       } else if (e.key === 'live_psalms_global_video_bg_type_v1') {
         setGlobalVideoBgType(e.newValue === 'image' || e.newValue === 'video' ? e.newValue : null);
       } else if (e.key === 'live_psalms_item_video_bg_type_v1') {
@@ -295,10 +302,18 @@ export const LedWallOutputWindow: React.FC = () => {
       }
     };
     window.addEventListener('storage', handleStorage);
+    const handleSettingsUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail) return;
+      setTickerTargets(normaliseTickerTargets(detail.tickerTargets));
+      setAudienceShowBroadcast(Boolean(detail.audienceShowBroadcast));
+    };
+    window.addEventListener('app-settings-updated', handleSettingsUpdated);
 
     return () => {
       unsubscribe();
       window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('app-settings-updated', handleSettingsUpdated);
     };
   }, []);
 
@@ -323,6 +338,11 @@ export const LedWallOutputWindow: React.FC = () => {
     (countdownState.running || countdownState.remaining !== 0) &&
     (countdownState.targetScreen === 'both' || countdownState.targetScreen === 'audience');
   const showTicker = Boolean(lowerThirdAnnouncement) && tickerTargets.includes('led');
+
+  // Mirror mode replaces the display renderer entirely; it is not a layer.
+  if (audienceShowBroadcast) {
+    return <ProgramFeedView />;
+  }
 
   return (
     <div

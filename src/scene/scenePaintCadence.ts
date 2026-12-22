@@ -7,7 +7,12 @@ import { resolveElementAnimation } from './animation';
  * (capped by the surface), while a purely static scene only needs a slow
  * refresh to pick up asynchronously loaded images/fonts.
  */
-export function scenePaintTargetFps(scene: SceneDocument, maxFps = 60, ndiFps = 30): number {
+export function scenePaintTargetFps(
+  scene: SceneDocument,
+  maxFps = 60,
+  ndiFps = 30,
+  targetFps?: number
+): number {
   const requestedFps = scene.elements.reduce(
     (max, element) => {
       if (element.type !== 'browser') return max;
@@ -37,5 +42,11 @@ export function scenePaintTargetFps(scene: SceneDocument, maxFps = 60, ndiFps = 
     return Boolean(resolveElementAnimation(element, scene.groups));
   });
   const cap = Math.min(60, Math.max(1, maxFps));
-  return hasDynamicContent ? Math.min(cap, Math.max(30, requestedFps)) : Math.min(cap, 2);
+  // The broadcast surface must paint every frame the selected stream quality
+  // asks for (e.g. 1080p60), even if a source's own cadence would be 30 fps.
+  // Preview/editor canvases omit targetFps and keep the old cap behaviour.
+  const target = targetFps && Number.isFinite(targetFps) ? Math.max(1, Math.min(60, Math.round(targetFps))) : 30;
+  return hasDynamicContent
+    ? Math.min(cap, Math.max(target, requestedFps))
+    : Math.min(cap, 2);
 }

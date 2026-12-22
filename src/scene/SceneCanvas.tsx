@@ -7,12 +7,13 @@ import { MediaElement, SceneDocument } from './types';
 import type { MediaAsset } from '../types/presentation';
 import { captureDesktop } from './sources';
 import { acquireStream, releaseStream } from './sourceStreams';
-import { acquireMjpegStream, resolveDirectMjpegUrls } from './mjpegStreams';
+import { acquireBrowserSource, BrowserSourceLease } from './browserSources';
+import { acquireSharedVideo, releaseSharedVideo } from './sharedVideos';
+import { registerSceneMediaVideo } from './sceneMediaRegistry';
 import { createNdiAudioStream } from './ndiAudio';
 import { sceneActivation } from './sceneActivation';
 import { StorageService } from '../services/storage';
-import { getElectronIpc } from '../services/electronBridge';
-import { useSceneLibrary } from './store';
+import { useSceneScenes } from './store';
 import { setSceneAudioTracks } from './sceneAudio';
 import { SceneAudioMixer } from './sceneAudioMix';
 import { rawAudioConstraints } from '../services/audioConstraints';
@@ -44,19 +45,10 @@ interface SceneCanvasProps {
   outputHeight?: number;
   /** Optional paint cadence cap for editor previews; defaults to 60. */
   maxFps?: number;
+  /** Minimum cadence for the broadcast surface, following stream quality. */
+  targetFps?: number;
   /** Formatted active countdown text for the Countdown text binding. */
   countdownText?: string;
-}
-
-interface WebviewImage {
-  toDataURL: () => string;
-  toJPEG?: (quality: number) => Uint8Array;
-}
-
-interface WebviewElement extends HTMLElement {
-  src: string;
-  getWebContentsId?: () => number;
-  capturePage?: () => Promise<WebviewImage>;
 }
 
 function publishSceneAudio(mixer: SceneAudioMixer | null) {
@@ -82,17 +74,15 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
   outputWidth,
   outputHeight,
   maxFps = 60,
+  targetFps,
   countdownText
 }) => {
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const videosRef = React.useRef<Record<string, HTMLVideoElement>>({});
   const mediaRef = React.useRef<Record<string, HTMLVideoElement>>({});
-  const browsersRef = React.useRef<
-    Record<string, HTMLImageElement | ImageBitmap | HTMLCanvasElement>
-  >({});
   const streamsRef = React.useRef<Record<string, MediaStream>>({});
-  const webviewsRef = React.useRef<Record<string, WebviewElement>>({});
-  const hostRef = React.useRef<HTMLDivElement>(null);
+  const heldVideosRef = React.useRef<Record<string, HTMLVideoElement>>({});
+  const browserLeasesRef = React.useRef<Record<string, BrowserSourceLease>>({});
   const [sourceError, setSourceError] = React.useState<string | null>(null);
   const sourceErrorRef = React.useRef<string | null>(null);
   sourceErrorRef.current = sourceError;
@@ -110,19 +100,19 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
   const sceneSurfaceIdRef = React.useRef('');
   if (!sceneSurfaceIdRef.current) sceneSurfaceIdRef.current = `scene-surface-${nextSceneSurfaceId++}`;
   const syncMediaAudioRef = React.useRef<() => void>(() => {});
-  const library = useSceneLibrary();
+  const scenes = useSceneScenes();
   const scenesById = React.useMemo(() => {
     const map: Record<string, SceneDocument> = {};
-    library.scenes.forEach(item => {
+    scenes.forEach(item => {
       map[item.id] = item;
     });
     return map;
-  }, [library]);
+  }, [scenes]);
 
-  const activationSnapshot = React.useSyncExternalStore(
-    sceneActivation.subscribe,
-    sceneActivation.getSnapshot,
-    sceneActivation.getSnapshot
+  const activeElementList = React.useSyncExternalStore(
+    sceneActivation.subscribeSurface,
+    () => sceneActivation.getSurfaceElements(sceneSurfaceIdRef.current),
+    () => sceneActivation.getSurfaceElements(sceneSurfaceIdRef.current)
   );
   React.useEffect(() => {
     const surfaceId = sceneSurfaceIdRef.current;
@@ -130,8 +120,8 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     return () => sceneActivation.removeSurface(surfaceId);
   }, [scene, scenesById]);
   const activeElementIds = React.useMemo(
-    () => new Set(activationSnapshot.elementsBySurface[sceneSurfaceIdRef.current] || []),
-    [activationSnapshot]
+    () => new Set(activeElementList),
+    [activeElementList]
   );
 
   const audioElements = React.useMemo(
@@ -279,6 +269,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
   React.useEffect(() => {
     if (!enableCamera) return;
     let cancelled = false;
+    const mediaRegistrations: Array<() => void> = [];
 
     const videoFor = (stream: MediaStream) => {
       const video = document.createElement('video');
@@ -289,6 +280,18 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
       void video.play().catch(() => {});
       return video;
     };
+    const holdVideo = (
+      key: string,
+      factory: () => HTMLVideoElement,
+      cleanup?: (video: HTMLVideoElement) => void
+    ) => {
+      let video = heldVideosRef.current[key];
+      if (!video) {
+        video = acquireSharedVideo(key, factory, cleanup);
+        heldVideosRef.current[key] = video;
+      }
+      return video;
+    };
 
     const start = async () => {
       for (const element of sourceElements) {
@@ -296,55 +299,77 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
         try {
           if (element.type === 'camera') {
             const key = `camera:${element.deviceId || 'default'}`;
-            if (streamsRef.current[key]) continue;
-            const stream = await acquireStream(key, () =>
-              navigator.mediaDevices.getUserMedia({
-                video: element.deviceId ? { deviceId: { exact: element.deviceId } } : true,
-                audio: false
-              })
-            );
-            if (cancelled) {
-              releaseStream(key);
-              continue;
+            let stream = streamsRef.current[key];
+            if (!stream) {
+              stream = await acquireStream(key, () =>
+                navigator.mediaDevices.getUserMedia({
+                  video: element.deviceId ? { deviceId: { exact: element.deviceId } } : true,
+                  audio: false
+                })
+              );
+              if (cancelled) {
+                releaseStream(key);
+                continue;
+              }
+              streamsRef.current[key] = stream;
             }
-            streamsRef.current[key] = stream;
-            videosRef.current[key] = videoFor(stream);
+            videosRef.current[element.deviceId || 'default'] = holdVideo(key, () => videoFor(stream!));
           } else if (element.type === 'videoDevice') {
             const key = `video:${element.deviceId || 'default'}`;
-            if (streamsRef.current[element.id]) continue;
-            const stream = await acquireStream(key, () =>
-              navigator.mediaDevices.getUserMedia({
-                video: element.deviceId ? { deviceId: { exact: element.deviceId } } : true,
-                audio: false
-              })
-            );
-            if (cancelled) {
-              releaseStream(key);
-              continue;
+            let stream = streamsRef.current[key];
+            if (!stream) {
+              stream = await acquireStream(key, () =>
+                navigator.mediaDevices.getUserMedia({
+                  video: element.deviceId ? { deviceId: { exact: element.deviceId } } : true,
+                  audio: false
+                })
+              );
+              if (cancelled) {
+                releaseStream(key);
+                continue;
+              }
+              streamsRef.current[key] = stream;
             }
-            streamsRef.current[element.id] = stream;
-            mediaRef.current[element.id] = videoFor(stream);
+            mediaRef.current[element.id] = holdVideo(key, () => videoFor(stream!));
           } else if (element.type === 'display' || element.type === 'window') {
-            if (!element.sourceId || streamsRef.current[element.id]) continue;
+            if (!element.sourceId) continue;
             const key = `desktop:${element.sourceId}`;
-            const stream = await acquireStream(key, () => captureDesktop(element.sourceId));
-            if (cancelled) {
-              releaseStream(key);
-              continue;
+            let stream = streamsRef.current[key];
+            if (!stream) {
+              stream = await acquireStream(key, () => captureDesktop(element.sourceId));
+              if (cancelled) {
+                releaseStream(key);
+                continue;
+              }
+              streamsRef.current[key] = stream;
             }
-            streamsRef.current[element.id] = stream;
-            mediaRef.current[element.id] = videoFor(stream);
+            mediaRef.current[element.id] = holdVideo(key, () => videoFor(stream!));
           } else if (element.type === 'media') {
             const resolved = resolveSource(element.src, element.assetId, assets);
-            if (!resolved || mediaRef.current[element.id]) continue;
-            const video = document.createElement('video');
-            video.src = resolved;
-            video.loop = element.loop;
-            // Only the broadcast mixer un-mutes an enabled media element.
-            video.muted = true;
-            video.playsInline = true;
-            video.preload = 'auto';
+            if (!resolved) continue;
+            const key = `media:${resolved}:${element.loop ? 1 : 0}`;
+            const video = holdVideo(
+              key,
+              () => {
+                const next = document.createElement('video');
+                next.src = resolved;
+                next.loop = element.loop;
+                // Only the broadcast mixer un-mutes an enabled media element.
+                next.muted = true;
+                next.playsInline = true;
+                next.preload = 'auto';
+                return next;
+              },
+              node => {
+                node.srcObject = null;
+                node.removeAttribute('src');
+                node.load();
+              }
+            );
             mediaRef.current[element.id] = video;
+            if (sceneRole === 'broadcast') {
+              mediaRegistrations.push(registerSceneMediaVideo(scene.id, element.id, video));
+            }
             syncMediaAudioRef.current();
             void video.play().catch(() => {});
           }
@@ -359,19 +384,17 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
 
     return () => {
       cancelled = true;
+      mediaRegistrations.forEach(unregister => unregister());
+      Object.keys(heldVideosRef.current).forEach(key => releaseSharedVideo(key));
+      heldVideosRef.current = {};
       Object.keys(streamsRef.current).forEach(key => releaseStream(key));
-      Object.values(mediaRef.current).forEach(video => {
-        video.pause();
-        video.srcObject = null;
-        video.removeAttribute('src');
-      });
       streamsRef.current = {};
       mediaRef.current = {};
       videosRef.current = {};
       syncMediaAudioRef.current();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sourceKey, enableCamera, assets]);
+  }, [sourceKey, enableCamera, assets, sceneRole, scene.id]);
 
 
   // Audio-input devices join the same mix as enabled media elements.
@@ -478,168 +501,41 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enableAudio, ndiAudioKey]);
 
-  // Browser sources: stream MJPEG feeds via native C proxy when possible, or capture offscreen webviews cleanly.
+  // Browser sources are shared, persistent leases (like OBS' non-duplicated
+  // browser source).  Opening an editor/multiview or selecting another scene
+  // only adds/removes readers; it never reloads the page itself.
   React.useEffect(() => {
     if (!enableCamera || browserElements.length === 0) return;
-    const host = hostRef.current;
-    if (!host) return;
     let disposed = false;
-    const ipc = getElectronIpc();
-    const timers: number[] = [];
-    const mjpegCleanups: Array<() => void> = [];
-    const objectUrls: Record<string, string> = {};
-
-    const mountWebview = (elementId: string, url: string, frameRate = 30) => {
-      if (disposed || webviewsRef.current[elementId]) return;
-      const webview = document.createElement('webview') as WebviewElement;
-      webview.src = url;
-      webview.style.cssText =
-        'position:absolute;left:0;top:0;width:1280px;height:720px;opacity:0.01;pointer-events:none;z-index:-1;';
-      webview.setAttribute('allowpopups', 'false');
-      host.appendChild(webview);
-      webviewsRef.current[elementId] = webview;
-
-      let busy = false;
-      let loadFailed = false;
-      const grab = async () => {
-        if (disposed || busy || loadFailed) return;
-        const current = webviewsRef.current[elementId];
-        if (!current || typeof current.capturePage !== 'function') return;
-        busy = true;
-        try {
-          const image = await current.capturePage();
-          if (disposed) return;
-
-          let nextSrc: string;
-          let nextBlobUrl: string | null = null;
-          if (typeof image.toJPEG === 'function') {
-            const jpegBytes = image.toJPEG(80);
-            const copy = new Uint8Array(jpegBytes.byteLength);
-            copy.set(jpegBytes);
-            nextBlobUrl = URL.createObjectURL(new Blob([copy], { type: 'image/jpeg' }));
-            nextSrc = nextBlobUrl;
-          } else {
-            nextSrc = image.toDataURL();
-          }
-
-          const img = new Image();
-          img.onload = () => {
-            if (disposed) {
-              if (nextBlobUrl) URL.revokeObjectURL(nextBlobUrl);
-              return;
-            }
-            if (objectUrls[elementId]) {
-              URL.revokeObjectURL(objectUrls[elementId]);
-              delete objectUrls[elementId];
-            }
-            if (nextBlobUrl) objectUrls[elementId] = nextBlobUrl;
-            browsersRef.current[elementId] = img;
-            dirtyRef.current = true;
-          };
-          img.onerror = () => {
-            if (nextBlobUrl) URL.revokeObjectURL(nextBlobUrl);
-          };
-          img.src = nextSrc;
-        } catch {
-          /* capture can fail while the page loads */
-        } finally {
-          busy = false;
-        }
-      };
-
-      const scheduleNext = () => {
-        if (disposed || loadFailed) return;
-        const interval = Math.max(1000 / 60, Math.round(1000 / Math.min(60, Math.max(1, frameRate))));
-        const timer = window.setTimeout(async () => {
-          await grab();
-          scheduleNext();
-        }, interval);
-        timers.push(timer);
-      };
-
-      const onReady = () => {
-        void grab().then(scheduleNext);
-      };
-      webview.addEventListener('dom-ready', onReady);
-      // Capturing a webview whose document failed to load (offline camera, DNS
-      // failure, refused connection) crashes the renderer on Electron 32, so a
-      // failed load stops the capture loop instead of retrying it.
-      webview.addEventListener('did-fail-load', () => {
-        loadFailed = true;
-      });
-    };
-
-    const mountMjpeg = (elementId: string, elementUrl: string, candidates: string[]) => {
-      const release = acquireMjpegStream(
-        candidates,
-        bitmap => {
-          if (!disposed) {
-            browsersRef.current[elementId] = bitmap;
-            // Paint the first decoded frame immediately; SceneCanvas's
-            // animation-frame poll continues to pick up later MJPEG updates
-            // (multipart images do not fire onload per frame).
-            dirtyRef.current = true;
-            // A recovered NDI receiver (or a reconnected HTTP MJPEG source)
-            // has delivered a fresh frame; clear the earlier unavailable note.
-            if (sourceErrorRef.current !== null) {
-              sourceErrorRef.current = null;
-              setSourceError(null);
-            }
-          }
-        },
-        (message) => {
-          if (disposed) return;
-          if (elementUrl.startsWith('ndi://')) {
-            setSourceError(
-              message ||
-                'NDI source unavailable. Install NDI Tools (NDI 6 runtime) and make sure the source is online.'
-            );
-            return;
-          }
-          // The URL was resolved to a stream, so a webview fallback would try to
-          // capture a page that is not there — which crashes the renderer.  An
-          // offline camera has to read as an error, not as a crash.
-          setSourceError(message || 'Camera stream unavailable. Check that the camera is online.');
-        }
-      );
-      mjpegCleanups.push(release);
-    };
-
+    const cleanups: Array<() => void> = [];
     for (const element of browserElements) {
       if (element.type !== 'browser') continue;
-      const url = element.url && element.url !== 'https://' ? element.url : '';
-      if (!url || webviewsRef.current[element.id]) continue;
-
-      const mjpegCandidates = resolveDirectMjpegUrls(url);
-      if (mjpegCandidates.length > 0) {
-        mountMjpeg(element.id, url, mjpegCandidates);
-      } else if (ipc && /^https?:/i.test(url)) {
-        // A camera viewer page wraps a real MJPEG stream, and capturing such a
-        // page in a webview crashes the renderer.  Resolve the stream first and
-        // only fall back to the webview when it really is a page.
-        void ipc
-          .invoke('resolve-browser-source', url)
-          .then((result: { kind?: string; url?: string } | null) => {
-            if (disposed || webviewsRef.current[element.id]) return;
-            if (result?.kind === 'mjpeg' && result.url) mountMjpeg(element.id, url, [result.url]);
-            else mountWebview(element.id, url, element.frameRate);
-          })
-          .catch(() => {
-            if (!disposed) mountWebview(element.id, url, element.frameRate);
-          });
-      } else {
-        mountWebview(element.id, url, element.frameRate);
-      }
+      const url = element.url && element.url !== 'https://' ? element.url.trim() : '';
+      if (!url || browserLeasesRef.current[element.id]) continue;
+      const lease = acquireBrowserSource(url, element.frameRate || 30);
+      browserLeasesRef.current[element.id] = lease;
+      const unsubscribe = lease.subscribe(() => {
+        if (disposed) return;
+        const message = lease.getError();
+        if (message) {
+          sourceErrorRef.current = message;
+          setSourceError(message);
+        } else if (sourceErrorRef.current !== null) {
+          sourceErrorRef.current = null;
+          setSourceError(null);
+        }
+      });
+      cleanups.push(() => {
+        unsubscribe();
+        lease.release();
+        if (browserLeasesRef.current[element.id] === lease) {
+          delete browserLeasesRef.current[element.id];
+        }
+      });
     }
-
     return () => {
       disposed = true;
-      timers.forEach(timer => window.clearTimeout(timer));
-      mjpegCleanups.forEach(release => release());
-      Object.values(objectUrls).forEach(u => URL.revokeObjectURL(u));
-      Object.values(webviewsRef.current).forEach(webview => webview.remove());
-      webviewsRef.current = {};
-      browsersRef.current = {};
+      cleanups.forEach(cleanup => cleanup());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [browserKey, enableCamera]);
@@ -655,6 +551,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     globalVideoBgUrl,
     globalVideoBgType,
     countdownText,
+    targetFps,
     ndiFps: 30
   });
   const dirtyRef = React.useRef(true);
@@ -671,6 +568,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     globalVideoBgUrl,
     globalVideoBgType,
     countdownText,
+    targetFps,
     ndiFps: (() => {
       try {
         return StorageService.getSettings().ndiFps ?? 30;
@@ -693,14 +591,19 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
       // Paint immediately when content changes; otherwise pace at the highest
       // browser frame rate (30–60), capped for editor previews. Static scenes
       // only need an occasional refresh to pick up async image loads.
-      const targetFps = scenePaintTargetFps(current.scene, maxFps, current.ndiFps);
-      if (!dirtyRef.current && now - lastPaint < 1000 / targetFps) return;
+      const paintFps = scenePaintTargetFps(current.scene, maxFps, current.ndiFps, current.targetFps);
+      if (!dirtyRef.current && now - lastPaint < 1000 / paintFps) return;
       dirtyRef.current = false;
       lastPaint = now;
 
       const canvas = canvasRef.current;
       const context = canvas?.getContext('2d');
       if (canvas && context) {
+        const browsers: Record<string, HTMLImageElement | ImageBitmap | HTMLCanvasElement> = {};
+        for (const [elementId, lease] of Object.entries(browserLeasesRef.current)) {
+          const frame = lease.getFrame();
+          if (frame) browsers[elementId] = frame;
+        }
         const signature = sceneAnimationSignature(current.scene);
         if (signature !== animationSignatureRef.current) {
           animationSignatureRef.current = signature;
@@ -717,7 +620,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
             timeMs: animationTimeMs,
             videos: videosRef.current,
             media: mediaRef.current,
-            browsers: browsersRef.current,
+            browsers,
             assets: current.assets,
             scenes: current.scenesById,
             itemBackground: current.itemVideoBgUrl
@@ -729,6 +632,11 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
           },
           canvas.width,
           canvas.height
+        );
+        // Lightweight change signal for cheap mirror/feed copies. Static
+        // scenes do not advance this, so consumers can skip redundant work.
+        canvas.dataset.paintRevision = String(
+          (Number(canvas.dataset.paintRevision) || 0) + 1
         );
       }
     };
@@ -750,7 +658,6 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
         className="block h-full w-full rounded border border-border bg-black"
         style={{ aspectRatio: `${canvasWidth} / ${canvasHeight}` }}
       />
-      <div ref={hostRef} aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden" />
       {sourceError && enableCamera && <p className="mt-1 text-2xs text-warning">{sourceError}</p>}
     </div>
   );
