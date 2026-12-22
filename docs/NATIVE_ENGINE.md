@@ -193,6 +193,9 @@ Started:
   local WIC-readable files.
 - Shape layers include rectangles and ellipses (solid, linear and radial
   gradients); ellipse fills are native Direct2D FillEllipse primitives.
+- Gradient geometry matches Chromium: scene background gradients run from
+  (0,0) to (cos(angle)·width, sin(angle)·height); shape linear gradients use
+  a half-length of max(width,height)/2 around the frame centre.
 - Normalized crop (`left/top/right/bottom`) is applied natively to bitmap,
   video, camera, capture, browser and NDI source textures, including cover
   fitting inside the cropped region. Blur is still not native; blurred elements

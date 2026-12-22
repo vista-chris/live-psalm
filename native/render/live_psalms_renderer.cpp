@@ -1348,10 +1348,12 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
   const float scale = static_cast<float>(target.width) / static_cast<float>(scene.width > 0 ? scene.width : 1920);
   if (scene.gradientBackground) {
     const float radians = scene.backgroundAngle * 3.14159265358979323846f / 180.0f;
-    const float dx = std::cos(radians) * target.width * 0.5f;
-    const float dy = std::sin(radians) * target.height * 0.5f;
-    const D2D1_POINT_2F start = D2D1::Point2F(target.width * 0.5f - dx, target.height * 0.5f - dy);
-    const D2D1_POINT_2F end = D2D1::Point2F(target.width * 0.5f + dx, target.height * 0.5f + dy);
+    // Match the Chromium scene renderer: createLinearGradient(0, 0,
+    // cos(angle) * width, sin(angle) * height).
+    const D2D1_POINT_2F start = D2D1::Point2F(0.0f, 0.0f);
+    const D2D1_POINT_2F end = D2D1::Point2F(
+        std::cos(radians) * static_cast<float>(target.width),
+        std::sin(radians) * static_cast<float>(target.height));
     const D2D1_GRADIENT_STOP stops[2] = {
         {0.0f, toD2D(scene.background)},
         {1.0f, toD2D(scene.backgroundTo)}
@@ -1439,8 +1441,9 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
           } else {
             ID2D1LinearGradientBrush *linear = nullptr;
             const float radians = layer.gradientAngle * 3.14159265358979323846f / 180.0f;
-            const float dx = std::cos(radians) * width * 0.5f;
-            const float dy = std::sin(radians) * height * 0.5f;
+            const float half = std::max(width, height) * 0.5f;
+            const float dx = std::cos(radians) * half;
+            const float dy = std::sin(radians) * half;
             const D2D1_POINT_2F start =
                 D2D1::Point2F((rect.left + rect.right) * 0.5f - dx, (rect.top + rect.bottom) * 0.5f - dy);
             const D2D1_POINT_2F end =
@@ -2063,7 +2066,7 @@ int runControl(const std::string &sizeArgument) {
   bool transitionActive = false;
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.24.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.25.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1,\"framePort\":%u}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight, framePort);
   std::fflush(stdout);
@@ -2416,7 +2419,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.24.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.25.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -2439,6 +2442,7 @@ int printStatus() {
       "\"ndi-reconnect\","
       "\"camera-hotplug-retry\","
       "\"capture-window-retry\","
+      "\"gradient-geometry-parity\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {
