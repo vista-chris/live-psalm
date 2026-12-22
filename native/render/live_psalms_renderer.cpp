@@ -39,6 +39,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "scene_model.h"
@@ -1242,6 +1243,74 @@ bool sceneHasAnimation(const Scene &scene) {
   return false;
 }
 
+void pruneSceneSources(Gpu &gpu, const Scene &scene) {
+  std::unordered_set<std::wstring> usedMedia;
+  std::unordered_set<std::wstring> usedCapture;
+  std::unordered_set<std::wstring> usedNdi;
+  std::unordered_set<std::wstring> usedImages;
+  for (const Layer &layer : scene.layers) {
+    if (layer.kind == LayerKind::Camera) {
+      usedMedia.insert(L"camera:" + std::to_wstring(layer.deviceIndex));
+    } else if (layer.kind == LayerKind::Media) {
+      usedMedia.insert(layer.imagePath + (layer.mediaLoop ? L"|loop" : L"|once"));
+    } else if (layer.kind == LayerKind::Capture) {
+      usedCapture.insert(layer.imagePath);
+    } else if (layer.kind == LayerKind::Ndi) {
+      usedNdi.insert(layer.imagePath);
+    } else if (layer.kind == LayerKind::Image) {
+      usedImages.insert(layer.imagePath);
+    }
+  }
+  for (auto iterator = gpu.media.begin(); iterator != gpu.media.end();) {
+    if (usedMedia.count(iterator->first)) {
+      ++iterator;
+      continue;
+    }
+    MediaState *state = iterator->second;
+    if (state) {
+      release(state->bitmap);
+      release(state->reader);
+      delete state;
+    }
+    iterator = gpu.media.erase(iterator);
+  }
+  for (auto iterator = gpu.captures.begin(); iterator != gpu.captures.end();) {
+    if (usedCapture.count(iterator->first)) {
+      ++iterator;
+      continue;
+    }
+    CaptureState *state = iterator->second;
+    if (state) {
+      release(state->bitmap);
+      if (state->memoryDC) DeleteDC(state->memoryDC);
+      if (state->bitmapHandle) DeleteObject(state->bitmapHandle);
+      delete state;
+    }
+    iterator = gpu.captures.erase(iterator);
+  }
+  for (auto iterator = gpu.ndiStreams.begin(); iterator != gpu.ndiStreams.end();) {
+    if (usedNdi.count(iterator->first)) {
+      ++iterator;
+      continue;
+    }
+    NdiState *state = iterator->second;
+    if (state) {
+      release(state->bitmap);
+      if (state->socket != INVALID_SOCKET) closesocket(state->socket);
+      delete state;
+    }
+    iterator = gpu.ndiStreams.erase(iterator);
+  }
+  for (auto iterator = gpu.images.begin(); iterator != gpu.images.end();) {
+    if (usedImages.count(iterator->first)) {
+      ++iterator;
+      continue;
+    }
+    release(iterator->second);
+    iterator = gpu.images.erase(iterator);
+  }
+}
+
 void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.0f) {
   if (!gpu.d2dContext || !gpu.dwriteFactory || !target.d2dTarget) return;
   ID2D1DeviceContext *context = gpu.d2dContext;
@@ -1957,7 +2026,7 @@ int runControl(const std::string &sizeArgument) {
   bool transitionActive = false;
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.19.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.20.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1,\"framePort\":%u}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight, framePort);
   std::fflush(stdout);
@@ -2131,6 +2200,7 @@ int runControl(const std::string &sizeArgument) {
         transitionActive = false;
       }
       activeScene = pendingScene;
+      pruneSceneSources(gpu, activeScene);
       sceneStartedAt = commitNow;
       sceneReady = true;
       dirty = true;
@@ -2307,7 +2377,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.19.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.20.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -2325,6 +2395,7 @@ int printStatus() {
       "\"rounded-source-clip\","
       "\"ellipse-shapes\","
       "\"text-style-italic\","
+      "\"source-lifetime-prune\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {

@@ -88,6 +88,10 @@ Implemented:
   that DirectWrite text was rasterised into the program texture.
 - The control loop repaints animated scenes continuously (~60 fps) and
   evaluates entrance/loop motion from the scene-commit clock.
+- On scene commit, cached WIC images, Media Foundation/camera readers, GDI
+  capture surfaces and NDI/raw sockets that are no longer referenced by any
+  layer are released. This prevents stale source sockets/devices accumulating
+  across scene changes.
 - Scene commits support native transitions: crossfade, previous-scene slide-out
   and zoom/fade, rendered from a previous-program snapshot at program size.
 - Line-oriented control protocol (`--control [--size WxH]`) for the Electron

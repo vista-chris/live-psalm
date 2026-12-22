@@ -115,6 +115,9 @@ are `v<version>` and must match that version.
   serializer and D2D renderer; renderer 0.18.0 with `ellipse-shapes`.
 - Added native italic text via DirectWrite font style and an explicit
   `layer-text-style` protocol command; renderer 0.19.0 with `text-style-italic`.
+- Added native source-lifetime pruning: scene commits release unused image,
+  video/camera reader, capture and NDI/raw socket state. Renderer 0.20.0 with
+  `source-lifetime-prune`.
 - Native projection now refreshes when the live slide or theme changes, not
   only when the scene document changes; scene control updates are serialized
   to avoid concurrent scene-event races.
