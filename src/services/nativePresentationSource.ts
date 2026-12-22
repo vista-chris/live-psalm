@@ -1,4 +1,4 @@
-import type { Slide } from '../types/presentation';
+import type { Slide, Theme } from '../types/presentation';
 import { getElectronIpc } from './electronBridge';
 import { loadAssetUrls } from '../scene/assetUrls';
 import { drawPresentationSlideIntoFrame } from '../presentation/raster';
@@ -6,6 +6,7 @@ import { drawPresentationSlideIntoFrame } from '../presentation/raster';
 export const NATIVE_PRESENTATION_SOURCE_URL = 'https://live-psalms.local/native-presentation';
 
 let currentSlide: Slide | null = null;
+let currentTheme: Theme | null = null;
 let publishStarted = false;
 let publishToken = 0;
 let canvas: HTMLCanvasElement | null = null;
@@ -13,6 +14,10 @@ const listeners = new Set<() => void>();
 
 export function getNativePresentationSlide(): Slide | null {
   return currentSlide;
+}
+
+export function getNativePresentationTheme(): Theme | null {
+  return currentTheme;
 }
 
 /**
@@ -60,6 +65,10 @@ export function setNativePresentationSlide(slide: Slide | null) {
   currentSlide = slide;
   listeners.forEach(listener => listener());
   if (publishStarted) void publishPresentationSlide(slide);
+}
+
+export function setNativePresentationTheme(theme: Theme | null) {
+  currentTheme = theme;
 }
 
 export function refreshNativePresentationTexture(): Promise<void> {

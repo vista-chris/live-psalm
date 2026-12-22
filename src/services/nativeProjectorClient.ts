@@ -4,6 +4,7 @@ import { loadAssetUrls, resolveSource } from '../scene/assetUrls';
 import { resolveDirectMjpegUrls } from '../scene/mjpegStreams';
 import {
   getNativePresentationSlide,
+  getNativePresentationTheme,
   NATIVE_PRESENTATION_SOURCE_URL,
   refreshNativePresentationTexture
 } from './nativePresentationSource';
@@ -224,6 +225,40 @@ async function resolveNativePresentationPaths(): Promise<Record<string, string> 
   }
 }
 
+function resolveNativeTextBindings(): Record<string, string> | null {
+  const scene = getActiveScene(sceneLibrary.get());
+  if (!scene) return null;
+  const slide = getNativePresentationSlide();
+  const theme = getNativePresentationTheme();
+  const resolved: Record<string, string> = {};
+  for (const element of scene.elements) {
+    if (element.type !== 'text' || !element.visible || !element.binding) continue;
+    switch (element.binding) {
+      case 'slide.title':
+        resolved[element.id] = slide?.title || element.content;
+        break;
+      case 'slide.content':
+        resolved[element.id] = slide?.content || element.content;
+        break;
+      case 'slide.subtitle':
+        resolved[element.id] = slide?.subtitle || '';
+        break;
+      case 'slide.reference':
+        resolved[element.id] = slide?.bibleMeta
+          ? `${slide.bibleMeta.displayBook || slide.bibleMeta.book} ${slide.bibleMeta.chapter}:${slide.bibleMeta.verse}`
+          : '';
+        break;
+      case 'theme.name':
+        if (theme) resolved[element.id] = theme.name;
+        break;
+      default:
+        // Countdown and unknown bindings keep the Chromium fallback.
+        break;
+    }
+  }
+  return resolved;
+}
+
 async function protocolForActiveScene(): Promise<NativeSceneProtocol> {
   const scene = getActiveScene(sceneLibrary.get());
   if (!scene) return { supported: false, lines: [], reason: 'No live scene is selected.' };
@@ -232,12 +267,14 @@ async function protocolForActiveScene(): Promise<NativeSceneProtocol> {
   const resolvedNdiById = (await resolveNativeNdiPaths()) || undefined;
   const resolvedBrowserById = (await resolveNativeBrowserPaths()) || undefined;
   const resolvedPresentationById = (await resolveNativePresentationPaths()) || undefined;
+  const resolvedTextById = resolveNativeTextBindings() || undefined;
   return buildNativeSceneProtocol(scene, {
     resolvedImageById,
     resolvedMediaById,
     resolvedNdiById,
     resolvedBrowserById,
-    resolvedPresentationById
+    resolvedPresentationById,
+    resolvedTextById
   });
 }
 

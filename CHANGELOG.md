@@ -94,6 +94,9 @@ are `v<version>` and must match that version.
   closing Audience or LED no longer tears down the other native output.
   WebCodecs also falls back to the Electron Broadcast canvas if the native raw
   frame stream ends mid-broadcast.
+- Added resolved live slide/theme text bindings to the native serializer:
+  title, content, subtitle, scripture reference and theme name now render as
+  native text layers; presentation-snapshot scenes skip duplicate bound text.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are

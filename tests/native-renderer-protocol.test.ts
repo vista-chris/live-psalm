@@ -282,4 +282,21 @@ describe('native renderer protocol', () => {
     });
     expect(zoom.lines).toContain('transition 3 300');
   });
+
+  it('serializes resolved live slide/theme text bindings', () => {
+    const bound = createTextElement({
+      content: 'Fallback',
+      binding: 'slide.content',
+      frame: { x: 100, y: 100, width: 1600, height: 500 },
+      zIndex: 0
+    });
+    const scene = createScene('Bound lyric', { elements: [bound] });
+    expect(buildNativeSceneProtocol(scene).supported).toBe(false);
+    const result = buildNativeSceneProtocol(scene, {
+      resolvedTextById: { [bound.id]: 'Amazing grace, how sweet the sound' }
+    });
+    expect(result.supported).toBe(true);
+    const textLine = result.lines.find(line => line.startsWith('layer-text '))!;
+    expect(decodeNativeBase64(textLine.split(' ')[14])).toBe('Amazing grace, how sweet the sound');
+  });
 });

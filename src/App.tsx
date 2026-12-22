@@ -69,6 +69,7 @@ import { ProgramMirrorHost } from './services/programMirrorWebRtc';
 import { startNativeSceneSync } from './services/nativeProjectorClient';
 import {
   setNativePresentationSlide,
+  setNativePresentationTheme,
   startNativePresentationPublisher
 } from './services/nativePresentationSource';
 import { formatCountdownText } from './utils/countdownText';
@@ -716,6 +717,9 @@ export const App: React.FC = () => {
   React.useEffect(() => {
     setNativePresentationSlide(liveSlide);
   }, [liveSlide]);
+  React.useEffect(() => {
+    setNativePresentationTheme(liveTheme);
+  }, [liveTheme]);
 
   const sectionOverrides =
     editingScope === 'global' ? null : themeSlideOverrides[activeThemeId]?.[editingScope] ?? null;

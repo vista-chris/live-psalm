@@ -56,6 +56,11 @@ Implemented:
   This supports designed presentation snapshots natively in the composite;
   lyric slides and arbitrary theme layouts without snapshots remain on the
   Chromium fallback.
+- Text elements bound to `slide.title`, `slide.content`, `slide.subtitle`,
+  `slide.reference` and `theme.name` resolve from the live slide/theme state
+  and serialize as native text layers. When a presentation snapshot is present,
+  slide-bound text is skipped exactly like the Chromium renderer to avoid
+  drawing text twice. Countdown bindings still use the fallback.
 - The native control host exposes a loopback `/program/raw` LPR1 frame server
   backed by a GPU staging readback of the program texture. When a native
   projector is open, WebCodecs consumes that stream into a frame canvas and

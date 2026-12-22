@@ -103,6 +103,7 @@ export function buildNativeSceneProtocol(
     resolvedNdiById?: Record<string, string>;
     resolvedBrowserById?: Record<string, string>;
     resolvedPresentationById?: Record<string, string>;
+    resolvedTextById?: Record<string, string>;
   }
 ): NativeSceneProtocol {
   const background = scene.canvas.background;
@@ -122,9 +123,13 @@ export function buildNativeSceneProtocol(
     return { supported: false, lines: [], reason: 'Image scene backgrounds are not native yet.' };
   }
   const elements = [...scene.elements].sort((a, b) => a.zIndex - b.zIndex);
+  const hasPresentation = elements.some(element => element.type === 'presentation' && element.visible);
   let layerIndex = 0;
   for (const element of elements) {
     if (!element.visible || element.type === 'audioInput') continue;
+    if (hasPresentation && element.type === 'text' && element.binding?.startsWith('slide.')) {
+      continue;
+    }
     const frame = element.frame;
     if ((frame.rotation || 0) !== 0 || (frame.opacity ?? 1) !== 1) {
       return { supported: false, lines: [], reason: `Transformed ${element.type} elements are not native yet.` };
@@ -132,8 +137,16 @@ export function buildNativeSceneProtocol(
     const rect = normalizeFrame(scene, element).join(' ');
     let emitted = false;
     if (element.type === 'text') {
-      if (element.binding || (element.backgroundOpacity ?? 0) > 0) {
-        return { supported: false, lines: [], reason: 'Bound or background-backed text is not native yet.' };
+      if ((element.backgroundOpacity ?? 0) > 0) {
+        return { supported: false, lines: [], reason: 'Background-backed text is not native yet.' };
+      }
+      let content = element.content;
+      if (element.binding) {
+        const resolved = options?.resolvedTextById?.[element.id];
+        if (resolved === undefined) {
+          return { supported: false, lines: [], reason: `Text binding ${element.binding} is not resolved yet.` };
+        }
+        content = resolved;
       }
       if ((element.letterSpacing ?? 0) !== 0) {
         return { supported: false, lines: [], reason: 'Letter-spaced text is not native yet.' };
@@ -147,7 +160,7 @@ export function buildNativeSceneProtocol(
         rawWeight === 'medium' ? 500 :
         rawWeight === 'semibold' ? 600 : Math.round(Number(rawWeight) || 600);
       const align = element.align === 'left' ? 0 : element.align === 'right' ? 2 : 1;
-      const content = element.uppercase ? element.content.toUpperCase() : element.content;
+      content = element.uppercase ? content.toUpperCase() : content;
       lines.push(
         `layer-text ${rect} ${element.fontSize} ${weight} ${align} ${element.shadow ? 1 : 0} ` +
         `${color.join(' ')} ${nativeBase64(element.fontFamily || 'Segoe UI')} ${nativeBase64(content)} ` +
