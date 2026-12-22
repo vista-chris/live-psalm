@@ -41,6 +41,9 @@ Implemented:
   and looping in the native render loop.
 - Default video-capture devices can be opened with Media Foundation device
   sources and decoded into the same bitmap path, with optional mirroring.
+- Camera startup/read failures retry device activation after a 2-second backoff
+  and the last frame stays visible while waiting; this handles device
+  hot-plug/reconnect without permanently disabling the camera layer.
 - Desktop/window capture layers use a native GDI `BitBlt` → Direct2D bitmap
   path (`screen:<index>:0` / `window:<hwnd>:0`) with fit/cover sizing.
 - NDI sources are supplied by the existing NDI receiver's `/raw` LPR1 endpoint

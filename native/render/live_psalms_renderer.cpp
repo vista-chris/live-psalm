@@ -97,6 +97,7 @@ struct MediaState {
   float frameDurationMs = 33.333f;
   bool ended = false;
   bool failed = false;
+  uint64_t nextAttemptAt = 0;
   bool hasFrame = false;
   LONG stride = 0;
 };
@@ -678,6 +679,17 @@ ID2D1Bitmap *mediaBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
     gpu.media.emplace(key, state);
   } else {
     state = existing->second;
+  }
+  const uint64_t now = static_cast<uint64_t>(std::max(0.0f, timeMs));
+  if (camera && state && state->failed) {
+    if (state->nextAttemptAt == 0) state->nextAttemptAt = now + 2000;
+    if (now < state->nextAttemptAt) return state->bitmap;
+    release(state->bitmap);
+    release(state->reader);
+    delete state;
+    state = openCameraSource(gpu, layer.deviceIndex);
+    gpu.media[key] = state;
+    if (state && state->failed) state->nextAttemptAt = now + 2000;
   }
   if (!state || state->failed || !state->bitmap) return nullptr;
   if (!state->hasFrame) {
@@ -2036,7 +2048,7 @@ int runControl(const std::string &sizeArgument) {
   bool transitionActive = false;
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.22.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.23.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1,\"framePort\":%u}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight, framePort);
   std::fflush(stdout);
@@ -2389,7 +2401,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.22.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.23.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -2410,6 +2422,7 @@ int printStatus() {
       "\"source-lifetime-prune\","
       "\"image-scene-backgrounds\","
       "\"ndi-reconnect\","
+      "\"camera-hotplug-retry\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {
