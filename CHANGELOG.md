@@ -47,6 +47,9 @@ are `v<version>` and must match that version.
   element animation.
 - Rebuilt Windows installer/portable packages with the capture quality/framing
   fix and flip-vertical controls included (native renderer 0.30.0).
+- Reverted the source-settings context-menu refactor at the user's request;
+  source/camera controls are back in the right properties column and packages
+  were rebuilt from the reverted tree.
 - Rebuilt Windows installer/portable packages with the standalone all-live
   multiview window included; status/self-test verified on the packaged native
   renderer.
