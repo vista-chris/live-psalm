@@ -28,14 +28,17 @@ Implemented:
 
 - Direct3D 11 device and HLSL renderer.
 - A program render target (optionally DXGI-shared).
-- Native scene-layer model (`scene_model.h`): background, solid layers,
+- Native scene-layer model (`scene_model.h`): background, solid layers, text,
   normalized rectangles, texture-layer hooks.
 - `renderScene()` composites the program **once**.
+- Direct2D/DirectWrite text and solid-shape layers share the D3D11 device and
+  render directly into the program texture.
 - `renderProjector()` samples that one program texture into a destination
   target, preserving aspect ratio and letterboxing.
 - Win32 projector windows, swap chains and a message loop (`--present`).
 - Headless self-test (`--selftest`) renders one program texture once and proves
-  two independent projector targets receive identical center/corner pixels.
+  two independent projector targets receive identical center/corner pixels and
+  that DirectWrite text was rasterised into the program texture.
 
 Build: `npm run build:native:win` → `native/render/live_psalms_renderer.exe`
 

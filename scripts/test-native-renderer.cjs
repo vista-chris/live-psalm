@@ -37,6 +37,7 @@ assert.strictEqual(result.backend, 'Direct3D 11');
 assert.strictEqual(result.renderedProgramOnce, true);
 assert.strictEqual(result.projectors, 2);
 assert.strictEqual(result.projectedPixelsMatch, true);
+assert.ok(result.textPixels > 20, 'DirectWrite text must appear in the program texture');
 
 console.log(
   `native renderer ok — ${result.backend}, ${result.hardware ? 'hardware' : 'WARP'}, ` +

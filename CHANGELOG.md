@@ -27,6 +27,9 @@ are `v<version>` and must match that version.
   sample that same texture into their own swap chains (OBS's projection
   model). Includes a Win32 projector host and a headless self-test proving
   two independent projectors receive identical rendered pixels.
+- Added Direct2D/DirectWrite text and solid-shape layers on the same D3D11
+  device as the program texture, with text rasterisation verified by the
+  native self-test.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are

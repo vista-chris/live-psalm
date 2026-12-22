@@ -25,6 +25,7 @@ struct RectF {
 
 enum class LayerKind {
   SolidColor,
+  Text,
   Texture
 };
 
@@ -32,6 +33,15 @@ struct Layer {
   LayerKind kind = LayerKind::SolidColor;
   RectF rect;
   Color color;
+  // Text layers are rendered with DirectWrite/Direct2D. Font sizes follow
+  // the 1920x1080 scene coordinate space and scale to the program target.
+  std::wstring text;
+  std::wstring fontFamily = L"Segoe UI";
+  float fontSize = 48.0f;
+  int fontWeight = 600;
+  int textAlign = 0;  // 0 left, 1 center, 2 right
+  float lineHeight = 1.2f;
+  bool shadow = false;
   // GPU texture registry key once native source decoders are attached.
   std::string textureKey;
 };

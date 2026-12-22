@@ -15,6 +15,8 @@
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <d3dcompiler.h>
+#include <d2d1_1.h>
+#include <dwrite.h>
 
 #include <cfloat>
 #include <cmath>
@@ -52,6 +54,10 @@ struct Gpu {
   ID3D11PixelShader *texturePixelShader = nullptr;
   ID3D11Buffer *colorBuffer = nullptr;
   ID3D11SamplerState *sampler = nullptr;
+  ID2D1Factory1 *d2dFactory = nullptr;
+  ID2D1Device *d2dDevice = nullptr;
+  ID2D1DeviceContext *d2dContext = nullptr;
+  IDWriteFactory *dwriteFactory = nullptr;
   bool hardware = false;
 };
 
@@ -59,6 +65,7 @@ struct Target {
   ID3D11Texture2D *texture = nullptr;
   ID3D11RenderTargetView *rtv = nullptr;
   ID3D11ShaderResourceView *srv = nullptr;
+  ID2D1Bitmap1 *d2dTarget = nullptr;
   UINT width = 0;
   UINT height = 0;
 };
@@ -103,6 +110,7 @@ float4 PS_Texture(VSOut input) : SV_Target {
 )HLSL";
 
 void destroyTarget(Target &target) {
+  release(target.d2dTarget);
   release(target.srv);
   release(target.rtv);
   release(target.texture);
@@ -110,6 +118,10 @@ void destroyTarget(Target &target) {
 }
 
 void destroyGpu(Gpu &gpu) {
+  release(gpu.d2dContext);
+  release(gpu.d2dDevice);
+  release(gpu.dwriteFactory);
+  release(gpu.d2dFactory);
   release(gpu.colorBuffer);
   release(gpu.sampler);
   release(gpu.texturePixelShader);
@@ -150,6 +162,33 @@ bool createGpu(Gpu &gpu) {
   }
   if (FAILED(hr) || !gpu.device || !gpu.context) {
     std::fprintf(stderr, "native renderer: D3D11 device creation failed (0x%08lx)\n",
+                 static_cast<unsigned long>(hr));
+    return false;
+  }
+
+  // Direct2D/DirectWrite share the D3D11 device, so text and shapes render
+  // directly into the same program texture that projectors sample.
+  IDXGIDevice *dxgiDevice = nullptr;
+  hr = gpu.device->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void **>(&dxgiDevice));
+  if (SUCCEEDED(hr) && dxgiDevice) {
+    D2D1_FACTORY_OPTIONS options{};
+    hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &options,
+                           reinterpret_cast<void **>(&gpu.d2dFactory));
+    if (SUCCEEDED(hr)) hr = gpu.d2dFactory->CreateDevice(dxgiDevice, &gpu.d2dDevice);
+    if (SUCCEEDED(hr)) {
+      hr = gpu.d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &gpu.d2dContext);
+    }
+  }
+  release(dxgiDevice);
+  if (FAILED(hr) || !gpu.d2dContext) {
+    std::fprintf(stderr, "native renderer: Direct2D device setup failed (0x%08lx)\n",
+                 static_cast<unsigned long>(hr));
+    return false;
+  }
+  hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                           reinterpret_cast<IUnknown **>(&gpu.dwriteFactory));
+  if (FAILED(hr) || !gpu.dwriteFactory) {
+    std::fprintf(stderr, "native renderer: DirectWrite setup failed (0x%08lx)\n",
                  static_cast<unsigned long>(hr));
     return false;
   }
@@ -210,6 +249,25 @@ bool createTarget(Gpu &gpu, UINT width, UINT height, Target &target, bool shared
     destroyTarget(target);
     return false;
   }
+  IDXGISurface *surface = nullptr;
+  if (SUCCEEDED(target.texture->QueryInterface(__uuidof(IDXGISurface), reinterpret_cast<void **>(&surface))) &&
+      surface) {
+    D2D1_BITMAP_PROPERTIES1 properties{};
+    properties.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET;
+    properties.pixelFormat = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED);
+    properties.dpiX = 96.0f;
+    properties.dpiY = 96.0f;
+    HRESULT hr = gpu.d2dContext->CreateBitmapFromDxgiSurface(surface, &properties, &target.d2dTarget);
+    release(surface);
+    if (FAILED(hr)) {
+      destroyTarget(target);
+      return false;
+    }
+  } else {
+    release(surface);
+    destroyTarget(target);
+    return false;
+  }
   return true;
 }
 
@@ -229,7 +287,7 @@ void clearTarget(ID3D11DeviceContext *context, ID3D11RenderTargetView *rtv, Colo
   context->ClearRenderTargetView(rtv, values);
 }
 
-void drawSolid(Gpu &gpu, Target &target, const RectF &rect, const Color &color) {
+[[maybe_unused]] void drawSolid(Gpu &gpu, Target &target, const RectF &rect, const Color &color) {
   const float x = rect.x * target.width;
   const float y = rect.y * target.height;
   const float w = rect.w * target.width;
@@ -265,19 +323,70 @@ void drawTexture(Gpu &gpu, Target &target, const RectF &rect, ID3D11ShaderResour
   gpu.context->PSSetShaderResources(0, 1, &nullSrv);
 }
 
+D2D1_COLOR_F toD2D(const Color &color) {
+  return D2D1::ColorF(color.r, color.g, color.b, color.a);
+}
+
 void renderScene(Gpu &gpu, Target &target, const Scene &scene) {
-  gpu.context->OMSetRenderTargets(1, &target.rtv, nullptr);
-  clearTarget(gpu.context, target.rtv, scene.background);
-  setViewport(gpu.context, 0.0f, 0.0f, static_cast<float>(target.width), static_cast<float>(target.height));
+  if (!gpu.d2dContext || !gpu.dwriteFactory || !target.d2dTarget) return;
+  ID2D1DeviceContext *context = gpu.d2dContext;
+  context->SetTarget(target.d2dTarget);
+  context->BeginDraw();
+  context->SetTransform(D2D1::Matrix3x2F::Identity());
+  context->Clear(toD2D(scene.background));
+  const float scale = static_cast<float>(target.width) / static_cast<float>(scene.width > 0 ? scene.width : 1920);
+
   for (const Layer &layer : scene.layers) {
+    const D2D1_RECT_F rect = D2D1::RectF(
+        layer.rect.x * target.width, layer.rect.y * target.height,
+        (layer.rect.x + layer.rect.w) * target.width, (layer.rect.y + layer.rect.h) * target.height);
     if (layer.kind == LayerKind::SolidColor) {
-      drawSolid(gpu, target, layer.rect, layer.color);
+      ID2D1SolidColorBrush *brush = nullptr;
+      if (SUCCEEDED(context->CreateSolidColorBrush(toD2D(layer.color), &brush)) && brush) {
+        context->FillRectangle(rect, brush);
+        release(brush);
+      }
+    } else if (layer.kind == LayerKind::Text && !layer.text.empty()) {
+      IDWriteTextFormat *format = nullptr;
+      const float fontSize = layer.fontSize * scale;
+      if (fontSize <= 0.0f) continue;
+      HRESULT hr = gpu.dwriteFactory->CreateTextFormat(
+          layer.fontFamily.c_str(), nullptr, static_cast<DWRITE_FONT_WEIGHT>(layer.fontWeight),
+          DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, fontSize, L"en-us", &format);
+      if (FAILED(hr) || !format) continue;
+      const DWRITE_TEXT_ALIGNMENT align =
+          layer.textAlign == 1 ? DWRITE_TEXT_ALIGNMENT_CENTER
+          : layer.textAlign == 2 ? DWRITE_TEXT_ALIGNMENT_TRAILING
+                                 : DWRITE_TEXT_ALIGNMENT_LEADING;
+      format->SetTextAlignment(align);
+      format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+      format->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+      ID2D1SolidColorBrush *brush = nullptr;
+      if (SUCCEEDED(context->CreateSolidColorBrush(toD2D(layer.color), &brush)) && brush) {
+        if (layer.shadow) {
+          ID2D1SolidColorBrush *shadow = nullptr;
+          if (SUCCEEDED(context->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.65f), &shadow)) &&
+              shadow) {
+            const float offset = 2.5f * scale;
+            const D2D1_RECT_F shadowRect =
+                D2D1::RectF(rect.left + offset, rect.top + offset, rect.right + offset, rect.bottom + offset);
+            context->DrawText(layer.text.c_str(), static_cast<UINT32>(layer.text.size()), format, shadowRect,
+                              shadow, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            release(shadow);
+          }
+        }
+        context->DrawText(layer.text.c_str(), static_cast<UINT32>(layer.text.size()), format, rect, brush,
+                          D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        release(brush);
+      }
+      release(format);
     }
     // LayerKind::Texture resolves through the GPU source-texture registry in
     // the next phase (camera, media, image, browser and NDI decoders).
   }
-  ID3D11RenderTargetView *nullRtv = nullptr;
-  gpu.context->OMSetRenderTargets(1, &nullRtv, nullptr);
+  context->EndDraw();
+  context->SetTarget(nullptr);
+  gpu.context->Flush();
 }
 
 void renderProjector(Gpu &gpu, Target &program, Target &destination) {
@@ -326,6 +435,32 @@ bool samePixel(const uint8_t a[4], const uint8_t b[4], int tolerance = 2) {
   return true;
 }
 
+int countBrightPixels(Gpu &gpu, ID3D11Texture2D *texture, UINT x0, UINT y0, UINT x1, UINT y1) {
+  D3D11_TEXTURE2D_DESC desc{};
+  texture->GetDesc(&desc);
+  desc.Usage = D3D11_USAGE_STAGING;
+  desc.BindFlags = 0;
+  desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+  desc.MiscFlags = 0;
+  ID3D11Texture2D *staging = nullptr;
+  if (FAILED(gpu.device->CreateTexture2D(&desc, nullptr, &staging))) return 0;
+  gpu.context->CopyResource(staging, texture);
+  int count = 0;
+  D3D11_MAPPED_SUBRESOURCE mapped{};
+  if (SUCCEEDED(gpu.context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped))) {
+    for (UINT y = y0; y < y1; ++y) {
+      const uint8_t *row = static_cast<uint8_t *>(mapped.pData) + y * mapped.RowPitch;
+      for (UINT x = x0; x < x1; ++x) {
+        const uint8_t *pixel = row + x * 4;
+        if (pixel[0] > 150 && pixel[1] > 150 && pixel[2] > 150) ++count;
+      }
+    }
+    gpu.context->Unmap(staging, 0);
+  }
+  release(staging);
+  return count;
+}
+
 Scene selftestScene() {
   Scene scene;
   scene.id = "native-selftest";
@@ -337,6 +472,16 @@ Scene selftestScene() {
   card.rect = {0.25f, 0.25f, 0.5f, 0.5f};
   card.color = {0.80f, 0.30f, 0.10f, 1.0f};
   scene.layers.push_back(card);
+  Layer title;
+  title.kind = LayerKind::Text;
+  title.rect = {0.25f, 0.34f, 0.50f, 0.28f};
+  title.color = {0.98f, 0.98f, 0.98f, 1.0f};
+  title.text = L"LIVE";
+  title.fontFamily = L"Segoe UI";
+  title.fontSize = 42.0f;
+  title.fontWeight = 700;
+  title.textAlign = 1;
+  scene.layers.push_back(title);
   return scene;
 }
 
@@ -354,6 +499,7 @@ int runSelftest() {
   uint8_t programCorner[4]{};
   uint8_t firstCorner[4]{};
   uint8_t secondCorner[4]{};
+  int textPixels = 0;
   {
     Target program;
     Target first;
@@ -374,6 +520,8 @@ int runSelftest() {
            samePixel(programCenter, firstCenter) && samePixel(programCenter, secondCenter) &&
            samePixel(firstCenter, secondCenter) && samePixel(programCorner, firstCorner) &&
            samePixel(programCorner, secondCorner) && !samePixel(programCenter, programCorner);
+      textPixels = countBrightPixels(gpu, program.texture, 96, 66, 224, 114);
+      ok = ok && textPixels > 20;
     }
     destroyTarget(second);
     destroyTarget(first);
@@ -383,14 +531,15 @@ int runSelftest() {
       "{\"ok\":%s,\"backend\":\"Direct3D 11\",\"hardware\":%s,\"program\":\"320x180\","
       "\"projectors\":2,\"renderedProgramOnce\":true,\"projectedPixelsMatch\":%s,"
       "\"center\":[%u,%u,%u,%u],\"projectedCenter\":[%u,%u,%u,%u,%u,%u,%u,%u],"
-      "\"corner\":[%u,%u,%u,%u],\"projectedCorner\":[%u,%u,%u,%u,%u,%u,%u,%u]}\n",
+      "\"corner\":[%u,%u,%u,%u],\"projectedCorner\":[%u,%u,%u,%u,%u,%u,%u,%u],"
+      "\"textPixels\":%d}\n",
       ok ? "true" : "false", gpu.hardware ? "true" : "false", ok ? "true" : "false",
       programCenter[0], programCenter[1], programCenter[2], programCenter[3],
       firstCenter[0], firstCenter[1], firstCenter[2], firstCenter[3],
       secondCenter[0], secondCenter[1], secondCenter[2], secondCenter[3],
       programCorner[0], programCorner[1], programCorner[2], programCorner[3],
       firstCorner[0], firstCorner[1], firstCorner[2], firstCorner[3],
-      secondCorner[0], secondCorner[1], secondCorner[2], secondCorner[3]);
+      secondCorner[0], secondCorner[1], secondCorner[2], secondCorner[3], textPixels);
   destroyGpu(gpu);
   return ok ? 0 : 1;
 }
@@ -496,6 +645,16 @@ Scene demoScene(uint64_t tick) {
   header.rect = {0.04f, 0.06f, 0.92f, 0.10f};
   header.color = {0.10f, 0.16f, 0.24f, 1.0f};
   scene.layers.push_back(header);
+  Layer title;
+  title.kind = LayerKind::Text;
+  title.rect = {0.06f, 0.065f, 0.88f, 0.09f};
+  title.color = {0.92f, 0.96f, 1.0f, 1.0f};
+  title.text = L"LIVE PSALMS — NATIVE PROGRAM TEXTURE";
+  title.fontFamily = L"Segoe UI";
+  title.fontSize = 38.0f;
+  title.fontWeight = 600;
+  title.textAlign = 0;
+  scene.layers.push_back(title);
   Layer moving;
   moving.kind = LayerKind::SolidColor;
   const float x = 0.08f + 0.60f * (0.5f + 0.5f * std::sin(phase));
@@ -592,9 +751,9 @@ int runPresentation(const std::vector<int> &monitorIndices, bool windowed, unsig
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.1.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.2.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
-      "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\"],"
+      "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {
     if (i) std::printf(",");
