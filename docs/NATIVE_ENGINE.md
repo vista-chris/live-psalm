@@ -111,6 +111,7 @@ Control protocol encoding:
 - `layer-capture x y w h fit sourceIdB64` captures a desktop monitor or window.
 - `layer-crop INDEX LEFT TOP RIGHT BOTTOM` crops the source content of a layer
   by normalized fractions before fit/cover placement.
+- `layer-clip INDEX RADIUS` clips a source layer to a rounded rectangle.
 - `layer-ndi x y w h fit rawUrlB64` reads LPR1 RGBA frames from the local NDI
   receiver raw endpoint.
 - `background-gradient FROM_RGBA TO_RGBA ANGLE` sets a linear gradient.
@@ -169,6 +170,9 @@ Started:
   video, camera, capture, browser and NDI source textures, including cover
   fitting inside the cropped region. Blur is still not native; blurred elements
   are rejected so they stay on Chromium instead of rendering incorrectly.
+- Source layers with a radius use a native Direct2D rounded-rectangle layer
+  clip while drawing images, video, camera, capture, browser/presentation raw
+  textures and NDI.
 - Media-vault, data-URL and http images are resolved by the Electron client and
   cached as content-addressed files through `native-renderer-cache-image` so
   WIC can decode them; the persisted SceneDocument keeps its original asset refs.

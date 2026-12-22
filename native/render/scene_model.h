@@ -69,6 +69,7 @@ struct Layer {
   float cropTop = 0.0f;
   float cropRight = 0.0f;
   float cropBottom = 0.0f;
+  float clipRadius = 0.0f;
   // Image layer (WIC decoded to a Direct2D bitmap).
   std::wstring imagePath;
   int fit = 0;  // 0 contain, 1 cover

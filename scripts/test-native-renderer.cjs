@@ -146,7 +146,7 @@ async function testControlProtocol() {
   try {
     const ready = await waitForEvent('ready');
     assert.strictEqual(ready.backend, 'Direct3D 11');
-    assert.strictEqual(ready.renderer, '0.16.0');
+    assert.strictEqual(ready.renderer, '0.17.0');
     send([
       'scene-begin 1920 1080',
       'background-gradient 6 8 18 255 20 25 40 255 135',
@@ -160,6 +160,7 @@ async function testControlProtocol() {
       `layer-ndi 0.76 0.52 0.22 0.35 0 ${Buffer.from(ndiUrl).toString('base64')}`,
       'layer-animation 3 1 300 0 1 1',
       'layer-crop 2 0.05 0.05 0.05 0.05',
+      'layer-clip 2 12',
       'scene-commit'
     ]);
     const scene = await waitForEvent('scene');

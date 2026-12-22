@@ -1106,9 +1106,10 @@ void serveProgramFrame(Gpu &gpu, Target &program, std::vector<FrameClient> &clie
                 clients.end());
 }
 
-void drawFittedBitmap(ID2D1DeviceContext *context, ID2D1Bitmap *bitmap, const D2D1_RECT_F &rect, int fit,
+void drawFittedBitmap(ID2D1DeviceContext *context, ID2D1Factory *factory, ID2D1Bitmap *bitmap,
+                      const D2D1_RECT_F &rect, int fit,
                       float opacity, float cropLeft = 0.0f, float cropTop = 0.0f,
-                      float cropRight = 0.0f, float cropBottom = 0.0f) {
+                      float cropRight = 0.0f, float cropBottom = 0.0f, float clipRadius = 0.0f) {
   const D2D1_SIZE_F imageSize = bitmap->GetSize();
   const float frameWidth = rect.right - rect.left;
   const float frameHeight = rect.bottom - rect.top;
@@ -1123,6 +1124,12 @@ void drawFittedBitmap(ID2D1DeviceContext *context, ID2D1Bitmap *bitmap, const D2
   const float sourceWidth = source.right - source.left;
   const float sourceHeight = source.bottom - source.top;
   if (sourceWidth <= 0.0f || sourceHeight <= 0.0f) return;
+  ID2D1RoundedRectangleGeometry *clip = nullptr;
+  if (clipRadius > 0.0f && factory) {
+    factory->CreateRoundedRectangleGeometry(
+        D2D1::RoundedRect(rect, clipRadius, clipRadius), &clip);
+    if (clip) context->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clip), nullptr);
+  }
   if (fit == 1) {
     const float frameAspect = frameWidth / frameHeight;
     const float imageAspect = sourceWidth / sourceHeight;
@@ -1148,6 +1155,10 @@ void drawFittedBitmap(ID2D1DeviceContext *context, ID2D1Bitmap *bitmap, const D2
         rect.left + (frameWidth + width) * 0.5f, rect.top + (frameHeight + height) * 0.5f);
     context->DrawBitmap(bitmap, destination, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                         &source);
+  }
+  if (clip) {
+    context->PopLayer();
+    release(clip);
   }
 }
 
@@ -1408,21 +1419,25 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
     } else if ((layer.kind == LayerKind::Media && !layer.imagePath.empty()) ||
                layer.kind == LayerKind::Camera) {
       ID2D1Bitmap *bitmap = mediaBitmap(gpu, layer, timeMs);
-      if (bitmap) drawFittedBitmap(context, bitmap, rect, layer.fit, motion.opacity,
-                                   layer.cropLeft, layer.cropTop, layer.cropRight, layer.cropBottom);
+      if (bitmap) drawFittedBitmap(context, gpu.d2dFactory, bitmap, rect, layer.fit, motion.opacity,
+                                   layer.cropLeft, layer.cropTop, layer.cropRight, layer.cropBottom,
+                                   layer.clipRadius * scale);
     } else if (layer.kind == LayerKind::Capture && !layer.imagePath.empty()) {
       ID2D1Bitmap *bitmap = captureBitmap(gpu, layer, timeMs);
-      if (bitmap) drawFittedBitmap(context, bitmap, rect, layer.fit, motion.opacity,
-                                   layer.cropLeft, layer.cropTop, layer.cropRight, layer.cropBottom);
+      if (bitmap) drawFittedBitmap(context, gpu.d2dFactory, bitmap, rect, layer.fit, motion.opacity,
+                                   layer.cropLeft, layer.cropTop, layer.cropRight, layer.cropBottom,
+                                   layer.clipRadius * scale);
     } else if (layer.kind == LayerKind::Ndi && !layer.imagePath.empty()) {
       ID2D1Bitmap *bitmap = ndiBitmap(gpu, layer, timeMs);
-      if (bitmap) drawFittedBitmap(context, bitmap, rect, layer.fit, motion.opacity,
-                                   layer.cropLeft, layer.cropTop, layer.cropRight, layer.cropBottom);
+      if (bitmap) drawFittedBitmap(context, gpu.d2dFactory, bitmap, rect, layer.fit, motion.opacity,
+                                   layer.cropLeft, layer.cropTop, layer.cropRight, layer.cropBottom,
+                                   layer.clipRadius * scale);
     } else if (layer.kind == LayerKind::Image && !layer.imagePath.empty()) {
       ID2D1Bitmap1 *bitmap = imageBitmap(gpu, layer.imagePath);
       if (!bitmap) continue;
-      drawFittedBitmap(context, bitmap, rect, layer.fit, motion.opacity,
-                       layer.cropLeft, layer.cropTop, layer.cropRight, layer.cropBottom);
+      drawFittedBitmap(context, gpu.d2dFactory, bitmap, rect, layer.fit, motion.opacity,
+                       layer.cropLeft, layer.cropTop, layer.cropRight, layer.cropBottom,
+                                   layer.clipRadius * scale);
     }
     // LayerKind::Texture resolves through the GPU source-texture registry in
     // the next phase (camera, media, image, browser and NDI decoders).
@@ -1923,7 +1938,7 @@ int runControl(const std::string &sizeArgument) {
   bool transitionActive = false;
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.16.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.17.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1,\"framePort\":%u}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight, framePort);
   std::fflush(stdout);
@@ -1998,6 +2013,12 @@ int runControl(const std::string &sizeArgument) {
         layer.cropTop = std::max(0.0f, std::min(0.9f, numeric(tokens[3], 0.0f)));
         layer.cropRight = std::max(0.0f, std::min(0.9f - layer.cropLeft, numeric(tokens[4], 0.0f)));
         layer.cropBottom = std::max(0.0f, std::min(0.9f - layer.cropTop, numeric(tokens[5], 0.0f)));
+      }
+    } else if (command == "layer-clip" && tokens.size() >= 3) {
+      const int index = static_cast<int>(numeric(tokens[1], -1.0f));
+      if (index >= 0 && static_cast<size_t>(index) < pendingScene.layers.size()) {
+        pendingScene.layers[static_cast<size_t>(index)].clipRadius =
+            std::max(0.0f, numeric(tokens[2], 0.0f));
       }
     } else if (command == "layer-text" && tokens.size() >= 15) {
       Layer layer;
@@ -2259,7 +2280,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.16.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.17.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -2274,6 +2295,7 @@ int printStatus() {
       "\"per-projector-remove\","
       "\"element-crop\","
       "\"text-background\","
+      "\"rounded-source-clip\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {

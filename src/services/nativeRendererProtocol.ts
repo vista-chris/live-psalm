@@ -272,6 +272,10 @@ export function buildNativeSceneProtocol(
       return { supported: false, lines: [], reason: `${element.type} sources are not native yet.` };
     }
     if (emitted) {
+      if (element.type !== 'text' && element.type !== 'shape' && 'radius' in element &&
+          Number(element.radius) > 0) {
+        lines.push(`layer-clip ${layerIndex} ${Number(element.radius)}`);
+      }
       const crop = element.crop;
       if (crop && ((crop.left ?? 0) > 0 || (crop.top ?? 0) > 0 ||
           (crop.right ?? 0) > 0 || (crop.bottom ?? 0) > 0)) {

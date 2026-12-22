@@ -106,6 +106,9 @@ are `v<version>` and must match that version.
 - Added native rounded text backgrounds with configurable color, opacity and
   radius. Text layers no longer fall back to Chromium just because they have a
   background. Renderer 0.16.0 with `text-background`.
+- Added native rounded source clipping (`layer-clip`) for image, video,
+  camera, capture, browser/presentation raw textures and NDI. Renderer 0.17.0
+  with `rounded-source-clip`.
 - Native projection now refreshes when the live slide or theme changes, not
   only when the scene document changes; scene control updates are serialized
   to avoid concurrent scene-event races.
