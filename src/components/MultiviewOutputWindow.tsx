@@ -81,21 +81,8 @@ export const MultiviewOutputWindow: React.FC = () => {
     return unsubscribe;
   }, []);
 
-  const program = scenes.find(scene => scene.id === activeSceneId);
-  const preview = scenes.find(scene => scene.id === previewSceneId);
-
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#070a11] text-foreground">
-      <header className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3">
-        <span className="text-2xs font-semibold tracking-tight">Multiview</span>
-        <span className="text-2xs text-muted-foreground">
-          {scenes.length} scenes · all sources live · 15 fps tiles
-        </span>
-        <span className="ml-auto text-2xs text-muted-foreground">
-          PGM <span className="font-medium text-live">{program?.name || '—'}</span>
-          {'  ·  '}PVW <span className="font-medium text-preview">{preview?.name || '—'}</span>
-        </span>
-      </header>
       <div className="grid min-h-0 flex-1 grid-cols-2 content-start gap-2 overflow-y-auto p-2 2xl:grid-cols-3">
         {scenes.map(scene => {
           const isProgram = scene.id === activeSceneId;
@@ -108,6 +95,7 @@ export const MultiviewOutputWindow: React.FC = () => {
               }`}
               title={scene.name}
               onClick={() => sceneLibrary.setPreviewScene(scene.id)}
+              onDoubleClick={() => sceneLibrary.setActiveScene(scene.id)}
             >
               <SceneCanvas
                 scene={scene}
