@@ -47,6 +47,7 @@ struct Layer {
   int textAlign = 0;  // 0 left, 1 center, 2 right
   int verticalAlign = 1;  // 0 top, 1 middle, 2 bottom
   float lineHeight = 1.25f;
+  bool italic = false;
   bool shadow = false;
   Color textBackground{0.0f, 0.0f, 0.0f, 0.0f};
   float textBackgroundOpacity = 0.0f;

@@ -140,6 +140,9 @@ export function buildNativeSceneProtocol(
     const rect = normalizeFrame(scene, element).join(' ');
     let emitted = false;
     if (element.type === 'text') {
+      if ((element.letterSpacing ?? 0) !== 0) {
+        return { supported: false, lines: [], reason: 'Letter-spaced text is not native yet.' };
+      }
       let content = element.content;
       if (element.binding) {
         const resolved = options?.resolvedTextById?.[element.id];
@@ -147,12 +150,6 @@ export function buildNativeSceneProtocol(
           return { supported: false, lines: [], reason: `Text binding ${element.binding} is not resolved yet.` };
         }
         content = resolved;
-      }
-      if ((element.letterSpacing ?? 0) !== 0) {
-        return { supported: false, lines: [], reason: 'Letter-spaced text is not native yet.' };
-      }
-      if (element.italic) {
-        return { supported: false, lines: [], reason: 'Italic text is not native yet.' };
       }
       const color = nativeColor(element.color);
       if (!color) return { supported: false, lines: [], reason: 'Unsupported text colour.' };
@@ -281,6 +278,9 @@ export function buildNativeSceneProtocol(
       return { supported: false, lines: [], reason: `${element.type} sources are not native yet.` };
     }
     if (emitted) {
+      if (element.type === 'text' && element.italic) {
+        lines.push(`layer-text-style ${layerIndex} 1`);
+      }
       if (element.type !== 'text' && element.type !== 'shape' && 'radius' in element &&
           Number(element.radius) > 0) {
         lines.push(`layer-clip ${layerIndex} ${Number(element.radius)}`);

@@ -64,7 +64,8 @@ Implemented:
 - Text layers support a rounded background fill (`backgroundColor`,
   `backgroundOpacity`, `radius`) drawn behind the DirectWrite text with the
   element animation opacity applied.
-- Italic text, blurred elements and presentation elements with their background
+- Italic text is rendered with a DirectWrite italic font style. Letter-spaced
+  text, blurred elements and presentation elements with their background
   suppressed are not native yet; the serializer sends those scenes to the
   Chromium fallback instead of rendering a mismatched style.
 - While the native projector is open, live slide/theme changes resubscribe the

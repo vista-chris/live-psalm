@@ -1385,7 +1385,8 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
       }
       HRESULT hr = gpu.dwriteFactory->CreateTextFormat(
           layer.fontFamily.c_str(), nullptr, static_cast<DWRITE_FONT_WEIGHT>(layer.fontWeight),
-          DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, fontSize, L"en-us", &format);
+          layer.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
+          DWRITE_FONT_STRETCH_NORMAL, fontSize, L"en-us", &format);
       if (FAILED(hr) || !format) continue;
       const DWRITE_TEXT_ALIGNMENT align =
           layer.textAlign == 1 ? DWRITE_TEXT_ALIGNMENT_CENTER
@@ -1402,6 +1403,15 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
       const float padding = std::max(0.0f, layer.padding * scale);
       const D2D1_RECT_F textRect = D2D1::RectF(rect.left + padding, rect.top + padding,
                                               rect.right - padding, rect.bottom - padding);
+      IDWriteTextLayout *layout = nullptr;
+      hr = gpu.dwriteFactory->CreateTextLayout(
+          layer.text.c_str(), static_cast<UINT32>(layer.text.size()), format,
+          std::max(0.0f, textRect.right - textRect.left),
+          std::max(0.0f, textRect.bottom - textRect.top), &layout);
+      if (FAILED(hr) || !layout) {
+        release(format);
+        continue;
+      }
       ID2D1SolidColorBrush *brush = nullptr;
       if (SUCCEEDED(context->CreateSolidColorBrush(toD2D(layer.color), &brush)) && brush) {
         brush->SetOpacity(motion.opacity);
@@ -1414,15 +1424,16 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
                 D2D1::RectF(textRect.left + offset, textRect.top + offset, textRect.right + offset,
                             textRect.bottom + offset);
             shadow->SetOpacity(0.65f * motion.opacity);
-            context->DrawText(layer.text.c_str(), static_cast<UINT32>(layer.text.size()), format, shadowRect,
-                              shadow, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            context->DrawTextLayout(D2D1::Point2F(shadowRect.left, shadowRect.top), layout, shadow,
+                                    D2D1_DRAW_TEXT_OPTIONS_CLIP);
             release(shadow);
           }
         }
-        context->DrawText(layer.text.c_str(), static_cast<UINT32>(layer.text.size()), format, textRect, brush,
-                          D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        context->DrawTextLayout(D2D1::Point2F(textRect.left, textRect.top), layout, brush,
+                                D2D1_DRAW_TEXT_OPTIONS_CLIP);
         release(brush);
       }
+      release(layout);
       release(format);
     } else if ((layer.kind == LayerKind::Media && !layer.imagePath.empty()) ||
                layer.kind == LayerKind::Camera) {
@@ -1946,7 +1957,7 @@ int runControl(const std::string &sizeArgument) {
   bool transitionActive = false;
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.18.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.19.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1,\"framePort\":%u}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight, framePort);
   std::fflush(stdout);
@@ -2029,6 +2040,12 @@ int runControl(const std::string &sizeArgument) {
       if (index >= 0 && static_cast<size_t>(index) < pendingScene.layers.size()) {
         pendingScene.layers[static_cast<size_t>(index)].clipRadius =
             std::max(0.0f, numeric(tokens[2], 0.0f));
+      }
+    } else if (command == "layer-text-style" && tokens.size() >= 3) {
+      const int index = static_cast<int>(numeric(tokens[1], -1.0f));
+      if (index >= 0 && static_cast<size_t>(index) < pendingScene.layers.size()) {
+        Layer &layer = pendingScene.layers[static_cast<size_t>(index)];
+        layer.italic = numeric(tokens[2], 0.0f) != 0.0f;
       }
     } else if (command == "layer-text" && tokens.size() >= 15) {
       Layer layer;
@@ -2290,7 +2307,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.18.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.19.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -2307,6 +2324,7 @@ int printStatus() {
       "\"text-background\","
       "\"rounded-source-clip\","
       "\"ellipse-shapes\","
+      "\"text-style-italic\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {
