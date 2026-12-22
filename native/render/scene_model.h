@@ -43,6 +43,8 @@ struct Layer {
   int textAlign = 0;  // 0 left, 1 center, 2 right
   float lineHeight = 1.2f;
   bool shadow = false;
+  float padding = 0.0f;
+  float radius = 0.0f;
   // Image layer (WIC decoded to a Direct2D bitmap).
   std::wstring imagePath;
   int fit = 0;  // 0 contain, 1 cover
@@ -55,6 +57,9 @@ struct Scene {
   int width = 1920;
   int height = 1080;
   Color background;
+  bool gradientBackground = false;
+  Color backgroundTo;
+  float backgroundAngle = 135.0f;
   std::vector<Layer> layers;
 };
 

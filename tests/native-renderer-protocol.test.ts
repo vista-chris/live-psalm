@@ -61,11 +61,12 @@ describe('native renderer protocol', () => {
     expect(result.lines[1]).toBe('background 14 14 16 255');
     expect(result.lines[2]).toMatch(/^layer-image 0\.833333 0\.074074 0\.104167 0\.111111 0 /);
     expect(decodeNativeBase64(result.lines[2].split(' ')[6])).toBe('C:\\Live Psalms\\media\\logo.png');
-    expect(result.lines[3]).toBe('layer-solid 0 0.759259 1 0.166667 10 10 12 184');
+    expect(result.lines[3]).toBe('layer-solid 0 0.759259 1 0.166667 10 10 12 184 16');
     expect(result.lines[4]).toMatch(/^layer-text 0\.083333 0\.111111 0\.833333 0\.277778 72 700 1 1 254 254 254 255 /);
     const textTokens = result.lines[4].split(' ');
     expect(decodeNativeBase64(textTokens[13])).toBe('Segoe UI');
     expect(decodeNativeBase64(textTokens[14])).toBe('Welcome to worship');
+    expect(textTokens[15]).toBe('24');
     expect(result.lines[5]).toBe('scene-commit');
   });
 
@@ -81,6 +82,12 @@ describe('native renderer protocol', () => {
     const gradient = createScene('Gradient', {
       canvas: { width: 1920, height: 1080, background: { type: 'gradient', from: '#000000', to: '#ffffff' } }
     });
-    expect(buildNativeSceneProtocol(gradient).supported).toBe(false);
+    const gradientProtocol = buildNativeSceneProtocol(gradient);
+    expect(gradientProtocol.supported).toBe(true);
+    expect(gradientProtocol.lines[1]).toBe('background-gradient 0 0 0 255 255 255 255 255 135');
+    const imageBackground = createScene('Image background', {
+      canvas: { width: 1920, height: 1080, background: { type: 'image', src: 'C:\\images\\bg.jpg' } }
+    });
+    expect(buildNativeSceneProtocol(imageBackground).supported).toBe(false);
   });
 });

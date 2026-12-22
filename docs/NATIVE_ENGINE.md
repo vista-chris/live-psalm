@@ -30,9 +30,10 @@ Implemented:
 - A program render target (optionally DXGI-shared).
 - Native scene-layer model (`scene_model.h`): background, solid layers, text,
   normalized rectangles, texture-layer hooks.
-- `renderScene()` composites the program **once**.
-- Direct2D/DirectWrite text and solid-shape layers share the D3D11 device and
-  render directly into the program texture.
+- `renderScene()` composites the program **once**, including solid or linear
+  gradient backgrounds.
+- Direct2D/DirectWrite text, rounded solid-shape layers and gradients share the
+  D3D11 device and render directly into the program texture.
 - Image layers decode through Windows Imaging Component (WIC) into a cached
   Direct2D bitmap, with contain/cover fitting.
 - `renderProjector()` samples that one program texture into a destination
@@ -54,8 +55,10 @@ Control protocol encoding:
 - Text/font values are base64-encoded UTF-8 tokens, so arbitrary scene text is
   safe in the line protocol.
 - `layer-text` token order:
-  `x y w h fontSize fontWeight align shadow r g b a fontFamilyB64 textB64`.
+  `x y w h fontSize fontWeight align shadow r g b a fontFamilyB64 textB64 [padding]`.
+- `layer-solid` accepts an optional radius token after the RGBA channels.
 - `layer-image` token order: `x y w h fit pathB64` (`fit 0=contain, 1=cover`).
+- `background-gradient FROM_RGBA TO_RGBA ANGLE` sets a linear gradient.
 
 Build: `npm run build:native:win` → `native/render/live_psalms_renderer.exe`
 
@@ -92,7 +95,8 @@ Started:
   native commands. It returns `supported: false` for unsupported elements so
   the existing Chromium/WebRTC/JPEG path remains the safe fallback.
 - Native-supported subset so far: solid background, solid rectangular shapes,
-  plain text and local-file images (contain/cover).
+  linear gradient backgrounds, rounded solid rectangles, padded plain text and
+  local-file images (contain/cover).
 
 Planned:
 

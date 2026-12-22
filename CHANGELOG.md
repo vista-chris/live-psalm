@@ -44,6 +44,9 @@ are `v<version>` and must match that version.
   display bounds, plus an experimental **Open native projector** control in
   Settings → Displays. Supported live scenes sync as they change; unsupported
   scenes close the native projector with an explanation.
+- Expanded native scene fidelity with linear gradient backgrounds, rounded
+  solid rectangle radii and text padding; serializer and control protocol
+  tests cover the new fields.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are

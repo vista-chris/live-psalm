@@ -379,8 +379,31 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene) {
   context->SetTarget(target.d2dTarget);
   context->BeginDraw();
   context->SetTransform(D2D1::Matrix3x2F::Identity());
-  context->Clear(toD2D(scene.background));
   const float scale = static_cast<float>(target.width) / static_cast<float>(scene.width > 0 ? scene.width : 1920);
+  if (scene.gradientBackground) {
+    const float radians = scene.backgroundAngle * 3.14159265358979323846f / 180.0f;
+    const float dx = std::cos(radians) * target.width * 0.5f;
+    const float dy = std::sin(radians) * target.height * 0.5f;
+    const D2D1_POINT_2F start = D2D1::Point2F(target.width * 0.5f - dx, target.height * 0.5f - dy);
+    const D2D1_POINT_2F end = D2D1::Point2F(target.width * 0.5f + dx, target.height * 0.5f + dy);
+    const D2D1_GRADIENT_STOP stops[2] = {
+        {0.0f, toD2D(scene.background)},
+        {1.0f, toD2D(scene.backgroundTo)}
+    };
+    ID2D1GradientStopCollection *collection = nullptr;
+    ID2D1LinearGradientBrush *brush = nullptr;
+    if (SUCCEEDED(context->CreateGradientStopCollection(stops, 2, &collection)) && collection &&
+        SUCCEEDED(context->CreateLinearGradientBrush(
+            D2D1::LinearGradientBrushProperties(start, end), collection, &brush)) &&
+        brush) {
+      context->FillRectangle(
+          D2D1::RectF(0.0f, 0.0f, static_cast<float>(target.width), static_cast<float>(target.height)), brush);
+    }
+    release(brush);
+    release(collection);
+  } else {
+    context->Clear(toD2D(scene.background));
+  }
 
   for (const Layer &layer : scene.layers) {
     const D2D1_RECT_F rect = D2D1::RectF(
@@ -389,7 +412,14 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene) {
     if (layer.kind == LayerKind::SolidColor) {
       ID2D1SolidColorBrush *brush = nullptr;
       if (SUCCEEDED(context->CreateSolidColorBrush(toD2D(layer.color), &brush)) && brush) {
-        context->FillRectangle(rect, brush);
+        const float radius = std::max(0.0f, layer.radius * scale);
+        if (radius > 0.5f) {
+          const float limited = std::min(radius, std::min((rect.right - rect.left) * 0.5f,
+                                                         (rect.bottom - rect.top) * 0.5f));
+          context->FillRoundedRectangle(D2D1::RoundedRect(rect, limited, limited), brush);
+        } else {
+          context->FillRectangle(rect, brush);
+        }
         release(brush);
       }
     } else if (layer.kind == LayerKind::Text && !layer.text.empty()) {
@@ -407,6 +437,9 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene) {
       format->SetTextAlignment(align);
       format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
       format->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+      const float padding = std::max(0.0f, layer.padding * scale);
+      const D2D1_RECT_F textRect = D2D1::RectF(rect.left + padding, rect.top + padding,
+                                              rect.right - padding, rect.bottom - padding);
       ID2D1SolidColorBrush *brush = nullptr;
       if (SUCCEEDED(context->CreateSolidColorBrush(toD2D(layer.color), &brush)) && brush) {
         if (layer.shadow) {
@@ -415,13 +448,14 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene) {
               shadow) {
             const float offset = 2.5f * scale;
             const D2D1_RECT_F shadowRect =
-                D2D1::RectF(rect.left + offset, rect.top + offset, rect.right + offset, rect.bottom + offset);
+                D2D1::RectF(textRect.left + offset, textRect.top + offset, textRect.right + offset,
+                            textRect.bottom + offset);
             context->DrawText(layer.text.c_str(), static_cast<UINT32>(layer.text.size()), format, shadowRect,
                               shadow, D2D1_DRAW_TEXT_OPTIONS_CLIP);
             release(shadow);
           }
         }
-        context->DrawText(layer.text.c_str(), static_cast<UINT32>(layer.text.size()), format, rect, brush,
+        context->DrawText(layer.text.c_str(), static_cast<UINT32>(layer.text.size()), format, textRect, brush,
                           D2D1_DRAW_TEXT_OPTIONS_CLIP);
         release(brush);
       }
@@ -948,7 +982,7 @@ int runControl(const std::string &sizeArgument) {
   const std::vector<RECT> monitors = monitorRects();
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.4.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.5.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight);
   std::fflush(stdout);
@@ -982,11 +1016,18 @@ int runControl(const std::string &sizeArgument) {
       if (tokens.size() >= 3) pendingScene.height = std::max(1, static_cast<int>(numeric(tokens[2], 1080)));
     } else if (command == "background") {
       pendingScene.background = colorFromTokens(tokens, 1);
+      pendingScene.gradientBackground = false;
+    } else if (command == "background-gradient" && tokens.size() >= 10) {
+      pendingScene.background = colorFromTokens(tokens, 1);
+      pendingScene.backgroundTo = colorFromTokens(tokens, 5);
+      pendingScene.backgroundAngle = numeric(tokens[9], 135.0f);
+      pendingScene.gradientBackground = true;
     } else if (command == "layer-solid" && tokens.size() >= 9) {
       Layer layer;
       layer.kind = LayerKind::SolidColor;
       layer.rect = {numeric(tokens[1]), numeric(tokens[2]), numeric(tokens[3]), numeric(tokens[4])};
       layer.color = colorFromTokens(tokens, 5);
+      if (tokens.size() >= 10) layer.radius = std::max(0.0f, numeric(tokens[9], 0.0f));
       pendingScene.layers.push_back(layer);
     } else if (command == "layer-text" && tokens.size() >= 15) {
       Layer layer;
@@ -997,6 +1038,7 @@ int runControl(const std::string &sizeArgument) {
       layer.textAlign = std::max(0, std::min(2, static_cast<int>(numeric(tokens[7], 0.0f))));
       layer.shadow = numeric(tokens[8], 0.0f) != 0.0f;
       layer.color = colorFromTokens(tokens, 9);
+      if (tokens.size() >= 16) layer.padding = std::max(0.0f, numeric(tokens[15], 0.0f));
       layer.fontFamily = utf8ToWide(decodeBase64(tokens[13]));
       if (layer.fontFamily.empty()) layer.fontFamily = L"Segoe UI";
       layer.text = utf8ToWide(decodeBase64(tokens[14]));
@@ -1115,9 +1157,10 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.4.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.5.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
+      "\"gradient-background\",\"rounded-shapes\",\"text-padding\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {

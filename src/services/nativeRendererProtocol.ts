@@ -79,18 +79,22 @@ function colorTokens(color: [number, number, number, number] | null): string | n
  * must keep using the Chromium/WebRTC path for that scene.
  */
 export function buildNativeSceneProtocol(scene: SceneDocument): NativeSceneProtocol {
-  if (scene.canvas.background.type !== 'solid') {
-    return { supported: false, lines: [], reason: 'Only solid scene backgrounds are native so far.' };
+  const background = scene.canvas.background;
+  const lines = [`scene-begin ${scene.canvas.width} ${scene.canvas.height}`];
+  if (background.type === 'gradient') {
+    const from = nativeColor(background.from);
+    const to = nativeColor(background.to);
+    if (!from || !to) {
+      return { supported: false, lines: [], reason: 'Unsupported gradient scene background colour.' };
+    }
+    lines.push(`background-gradient ${from.join(' ')} ${to.join(' ')} ${background.angle ?? 135}`);
+  } else if (background.type === 'solid') {
+    const color = nativeColor(background.color);
+    if (!color) return { supported: false, lines: [], reason: 'Unsupported scene background colour.' };
+    lines.push(`background ${color.join(' ')}`);
+  } else {
+    return { supported: false, lines: [], reason: 'Image scene backgrounds are not native yet.' };
   }
-  const background = nativeColor(scene.canvas.background.color);
-  if (!background) {
-    return { supported: false, lines: [], reason: 'Unsupported scene background colour.' };
-  }
-
-  const lines = [
-    `scene-begin ${scene.canvas.width} ${scene.canvas.height}`,
-    `background ${background.join(' ')}`
-  ];
   const elements = [...scene.elements].sort((a, b) => a.zIndex - b.zIndex);
   for (const element of elements) {
     if (!element.visible || element.type === 'audioInput') continue;
@@ -118,7 +122,8 @@ export function buildNativeSceneProtocol(scene: SceneDocument): NativeSceneProto
       const content = element.uppercase ? element.content.toUpperCase() : element.content;
       lines.push(
         `layer-text ${rect} ${element.fontSize} ${weight} ${align} ${element.shadow ? 1 : 0} ` +
-        `${color.join(' ')} ${nativeBase64(element.fontFamily || 'Segoe UI')} ${nativeBase64(content)}`
+        `${color.join(' ')} ${nativeBase64(element.fontFamily || 'Segoe UI')} ${nativeBase64(content)} ` +
+        `${Math.max(0, element.padding ?? 0)}`
       );
     } else if (element.type === 'shape') {
       if (element.kind !== 'rect' || (element.fillType && element.fillType !== 'solid')) {
@@ -130,7 +135,7 @@ export function buildNativeSceneProtocol(scene: SceneDocument): NativeSceneProto
       const finalColor: [number, number, number, number] = [
         color[0], color[1], color[2], Math.round(color[3] * fillOpacity)
       ];
-      lines.push(`layer-solid ${rect} ${finalColor.join(' ')}`);
+      lines.push(`layer-solid ${rect} ${finalColor.join(' ')} ${Math.max(0, element.radius ?? 0)}`);
     } else if (element.type === 'image') {
       let source = element.src;
       if (!source && element.assetId) {
