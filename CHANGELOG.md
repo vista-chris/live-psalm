@@ -123,6 +123,9 @@ are `v<version>` and must match that version.
   matching Chromium behavior).
 - Added native image scene backgrounds (`background-image`), with cover fill
   and Electron asset caching; renderer 0.21.0 with `image-scene-backgrounds`.
+- NDI/raw sockets now reconnect after receiver restarts or protocol errors
+  instead of marking the source permanently failed. Native test destroys the
+  mock NDI socket and asserts a second receiver connection. Renderer 0.22.0.
 - Native projection now refreshes when the live slide or theme changes, not
   only when the scene document changes; scene control updates are serialized
   to avoid concurrent scene-event races.

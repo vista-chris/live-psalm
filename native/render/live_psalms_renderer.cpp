@@ -791,7 +791,7 @@ ID2D1Bitmap *captureBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
   } else {
     state = existing->second;
   }
-  if (!state || state->failed) return nullptr;
+  if (!state) return nullptr;
   if (static_cast<uint64_t>(std::max(0.0f, timeMs)) >= state->nextCaptureAt) {
     captureScreenFrame(gpu, *state);
     state->nextCaptureAt = static_cast<uint64_t>(std::max(0.0f, timeMs)) + 33;
@@ -896,9 +896,9 @@ ID2D1Bitmap *ndiBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
     if (received > 0) {
       state->buffer.insert(state->buffer.end(), chunk, chunk + received);
       if (state->buffer.size() > 64 * 1024 * 1024) {
-        state->failed = true;
         closeNdiSocket(*state);
-        return nullptr;
+        state->nextAttemptAt = now + 1000;
+        return state->bitmap;
       }
       continue;
     }
@@ -922,9 +922,9 @@ ID2D1Bitmap *ndiBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
     const std::string headers(state->buffer.begin(), headerEnd);
     if (headers.find(" 200 ") == std::string::npos) {
       std::fprintf(stderr, "native ndi: raw endpoint rejected request\n");
-      state->failed = true;
       closeNdiSocket(*state);
-      return nullptr;
+      state->nextAttemptAt = now + 1000;
+      return state->bitmap;
     }
     state->buffer.erase(state->buffer.begin(), headerEnd + 4);
   }
@@ -932,9 +932,9 @@ ID2D1Bitmap *ndiBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
     const uint8_t *header = state->buffer.data();
     if (std::memcmp(header, "LPR1", 4) != 0) {
       std::fprintf(stderr, "native ndi: raw frame magic mismatch\n");
-      state->failed = true;
       closeNdiSocket(*state);
-      return nullptr;
+      state->nextAttemptAt = now + 1000;
+      return state->bitmap;
     }
     const uint32_t width = readLe32(header + 4);
     const uint32_t height = readLe32(header + 8);
@@ -943,9 +943,9 @@ ID2D1Bitmap *ndiBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
     if (format != 1 || width == 0 || height == 0 || width > 16384 || height > 16384 ||
         payload != width * height * 4 || payload > 512u * 1024u * 1024u) {
       std::fprintf(stderr, "native ndi: invalid raw frame header\n");
-      state->failed = true;
       closeNdiSocket(*state);
-      return nullptr;
+      state->nextAttemptAt = now + 1000;
+      return state->bitmap;
     }
     if (state->buffer.size() < 24u + payload) break;
     if (!state->bitmap || state->width != width || state->height != height) {
@@ -956,9 +956,9 @@ ID2D1Bitmap *ndiBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
           D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96.0f, 96.0f);
       if (FAILED(gpu.d2dContext->CreateBitmap(D2D1::SizeU(width, height), nullptr, 0, properties,
                                               &state->bitmap))) {
-        state->failed = true;
         closeNdiSocket(*state);
-        return nullptr;
+        state->nextAttemptAt = now + 1000;
+        return state->bitmap;
       }
     }
     const uint8_t *rgba = header + 24;
@@ -2036,7 +2036,7 @@ int runControl(const std::string &sizeArgument) {
   bool transitionActive = false;
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.21.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.22.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1,\"framePort\":%u}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight, framePort);
   std::fflush(stdout);
@@ -2389,7 +2389,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.21.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.22.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -2409,6 +2409,7 @@ int printStatus() {
       "\"text-style-italic\","
       "\"source-lifetime-prune\","
       "\"image-scene-backgrounds\","
+      "\"ndi-reconnect\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {

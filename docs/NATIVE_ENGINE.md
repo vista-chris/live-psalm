@@ -46,6 +46,9 @@ Implemented:
 - NDI sources are supplied by the existing NDI receiver's `/raw` LPR1 endpoint
   and streamed over a non-blocking loopback socket into a GPU texture; RGBA is
   converted to BGRA once per received frame, shared by every projector.
+- NDI/raw protocol errors, invalid headers and dropped sockets close the socket
+  and retry the same raw URL after a short backoff instead of permanently
+  disabling the layer; the last decoded frame remains visible while retrying.
 - Browser-source textures follow the same raw path: Electron's Chromium
   browser-source manager publishes captured RGBA frames to a loopback
   `NativeBrowserSourceServer`, and the native renderer consumes its `/raw`

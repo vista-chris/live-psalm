@@ -25,7 +25,9 @@ const renderer = path.join(
 async function testControlProtocol() {
   const ndiTimers = new Set();
   const ndiSockets = new Set();
+  let ndiConnectionCount = 0;
   const ndiServer = net.createServer(socket => {
+    ndiConnectionCount += 1;
     ndiSockets.add(socket);
     let started = false;
     socket.on('error', () => {});
@@ -146,7 +148,7 @@ async function testControlProtocol() {
   try {
     const ready = await waitForEvent('ready');
     assert.strictEqual(ready.backend, 'Direct3D 11');
-    assert.strictEqual(ready.renderer, '0.21.0');
+    assert.strictEqual(ready.renderer, '0.22.0');
     send([
       'scene-begin 1920 1080',
       'background-gradient 6 8 18 255 20 25 40 255 135',
@@ -215,6 +217,9 @@ async function testControlProtocol() {
       magic: 'LPR1', width: 640, height: 360, format: 1, payload: 640 * 360 * 4,
       receivedPayload: 640 * 360 * 4
     });
+    for (const socket of ndiSockets) socket.destroy();
+    await new Promise(resolve => setTimeout(resolve, 1400));
+    assert.ok(ndiConnectionCount >= 2, 'NDI raw client reconnects after the receiver drops');
     events.length = 0;
     send(['scene-begin 1920 1080', 'background 0 0 0 255', 'transition 1 180', 'scene-commit']);
     const transitionScene = await waitForEvent('scene');
