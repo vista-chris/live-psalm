@@ -300,7 +300,7 @@ describe('native renderer protocol', () => {
     expect(decodeNativeBase64(textLine.split(' ')[14])).toBe('Amazing grace, how sweet the sound');
   });
 
-  it('falls back instead of silently ignoring crop or blur', () => {
+  it('falls back for blur and serializes crop as a native layer command', () => {
     const image = createImageElement({
       src: 'C:\\media\\background.png',
       frame: { x: 0, y: 0, width: 1920, height: 1080 },
@@ -313,7 +313,8 @@ describe('native renderer protocol', () => {
       frame: { x: 0, y: 0, width: 1920, height: 1080 },
       crop: { left: 0.1, top: 0, right: 0, bottom: 0 }
     });
-    expect(buildNativeSceneProtocol(createScene('Cropped', { elements: [cropped] })))
-      .toMatchObject({ supported: false, reason: expect.stringContaining('Cropped') });
+    const croppedResult = buildNativeSceneProtocol(createScene('Cropped', { elements: [cropped] }));
+    expect(croppedResult.supported).toBe(true);
+    expect(croppedResult.lines).toContain('layer-crop 0 0.1 0 0 0');
   });
 });

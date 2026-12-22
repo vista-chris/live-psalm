@@ -62,6 +62,10 @@ struct Layer {
   float animationDelayMs = 0.0f;
   bool animationLoop = false;
   int animationEasing = 1;  // 0 linear, 1 ease-out (default), 2 ease-in-out
+  float cropLeft = 0.0f;
+  float cropTop = 0.0f;
+  float cropRight = 0.0f;
+  float cropBottom = 0.0f;
   // Image layer (WIC decoded to a Direct2D bitmap).
   std::wstring imagePath;
   int fit = 0;  // 0 contain, 1 cover

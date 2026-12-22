@@ -106,6 +106,8 @@ Control protocol encoding:
 - `layer-camera x y w h fit mirror deviceIndex` opens a Media Foundation video
   capture device into a scene layer.
 - `layer-capture x y w h fit sourceIdB64` captures a desktop monitor or window.
+- `layer-crop INDEX LEFT TOP RIGHT BOTTOM` crops the source content of a layer
+  by normalized fractions before fit/cover placement.
 - `layer-ndi x y w h fit rawUrlB64` reads LPR1 RGBA frames from the local NDI
   receiver raw endpoint.
 - `background-gradient FROM_RGBA TO_RGBA ANGLE` sets a linear gradient.
@@ -160,8 +162,10 @@ Started:
 - Native-supported subset so far: solid/linear-gradient backgrounds, rounded
   rectangles with solid/linear/radial fills, padded plain text with line
   height/vertical alignment, and images (contain/cover).
-- Crop and blur on scene elements are not native yet; the serializer rejects
-  those elements so they stay on Chromium instead of rendering incorrectly.
+- Normalized crop (`left/top/right/bottom`) is applied natively to bitmap,
+  video, camera, capture, browser and NDI source textures, including cover
+  fitting inside the cropped region. Blur is still not native; blurred elements
+  are rejected so they stay on Chromium instead of rendering incorrectly.
 - Media-vault, data-URL and http images are resolved by the Electron client and
   cached as content-addressed files through `native-renderer-cache-image` so
   WIC can decode them; the persisted SceneDocument keeps its original asset refs.

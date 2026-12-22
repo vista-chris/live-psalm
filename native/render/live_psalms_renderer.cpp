@@ -1107,35 +1107,47 @@ void serveProgramFrame(Gpu &gpu, Target &program, std::vector<FrameClient> &clie
 }
 
 void drawFittedBitmap(ID2D1DeviceContext *context, ID2D1Bitmap *bitmap, const D2D1_RECT_F &rect, int fit,
-                      float opacity) {
+                      float opacity, float cropLeft = 0.0f, float cropTop = 0.0f,
+                      float cropRight = 0.0f, float cropBottom = 0.0f) {
   const D2D1_SIZE_F imageSize = bitmap->GetSize();
   const float frameWidth = rect.right - rect.left;
   const float frameHeight = rect.bottom - rect.top;
   if (imageSize.width <= 0.0f || imageSize.height <= 0.0f || frameWidth <= 0.0f || frameHeight <= 0.0f) return;
+  const float left = std::max(0.0f, std::min(0.9f, cropLeft));
+  const float top = std::max(0.0f, std::min(0.9f, cropTop));
+  const float right = std::max(0.0f, std::min(0.9f - left, cropRight));
+  const float bottom = std::max(0.0f, std::min(0.9f - top, cropBottom));
+  D2D1_RECT_F source = D2D1::RectF(
+      imageSize.width * left, imageSize.height * top,
+      imageSize.width * (1.0f - right), imageSize.height * (1.0f - bottom));
+  const float sourceWidth = source.right - source.left;
+  const float sourceHeight = source.bottom - source.top;
+  if (sourceWidth <= 0.0f || sourceHeight <= 0.0f) return;
   if (fit == 1) {
     const float frameAspect = frameWidth / frameHeight;
-    const float imageAspect = imageSize.width / imageSize.height;
-    D2D1_RECT_F source = D2D1::RectF(0.0f, 0.0f, imageSize.width, imageSize.height);
+    const float imageAspect = sourceWidth / sourceHeight;
     if (imageAspect > frameAspect) {
-      const float cropWidth = imageSize.height * frameAspect;
-      const float inset = (imageSize.width - cropWidth) * 0.5f;
-      source.left = inset;
-      source.right = inset + cropWidth;
+      const float cropWidth = sourceHeight * frameAspect;
+      const float inset = (sourceWidth - cropWidth) * 0.5f;
+      source.left += inset;
+      source.right = source.left + cropWidth;
     } else {
-      const float cropHeight = imageSize.width / frameAspect;
-      const float inset = (imageSize.height - cropHeight) * 0.5f;
-      source.top = inset;
-      source.bottom = inset + cropHeight;
+      const float cropHeight = sourceWidth / frameAspect;
+      const float inset = (sourceHeight - cropHeight) * 0.5f;
+      source.top += inset;
+      source.bottom = source.top + cropHeight;
     }
-    context->DrawBitmap(bitmap, rect, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
+    context->DrawBitmap(bitmap, rect, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        &source);
   } else {
-    const float scale = std::min(frameWidth / imageSize.width, frameHeight / imageSize.height);
-    const float width = imageSize.width * scale;
-    const float height = imageSize.height * scale;
+    const float scale = std::min(frameWidth / sourceWidth, frameHeight / sourceHeight);
+    const float width = sourceWidth * scale;
+    const float height = sourceHeight * scale;
     const D2D1_RECT_F destination = D2D1::RectF(
         rect.left + (frameWidth - width) * 0.5f, rect.top + (frameHeight - height) * 0.5f,
         rect.left + (frameWidth + width) * 0.5f, rect.top + (frameHeight + height) * 0.5f);
-    context->DrawBitmap(bitmap, destination, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, nullptr);
+    context->DrawBitmap(bitmap, destination, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        &source);
   }
 }
 
@@ -1384,49 +1396,21 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
     } else if ((layer.kind == LayerKind::Media && !layer.imagePath.empty()) ||
                layer.kind == LayerKind::Camera) {
       ID2D1Bitmap *bitmap = mediaBitmap(gpu, layer, timeMs);
-      if (bitmap) drawFittedBitmap(context, bitmap, rect, layer.fit, motion.opacity);
+      if (bitmap) drawFittedBitmap(context, bitmap, rect, layer.fit, motion.opacity,
+                                   layer.cropLeft, layer.cropTop, layer.cropRight, layer.cropBottom);
     } else if (layer.kind == LayerKind::Capture && !layer.imagePath.empty()) {
       ID2D1Bitmap *bitmap = captureBitmap(gpu, layer, timeMs);
-      if (bitmap) drawFittedBitmap(context, bitmap, rect, layer.fit, motion.opacity);
+      if (bitmap) drawFittedBitmap(context, bitmap, rect, layer.fit, motion.opacity,
+                                   layer.cropLeft, layer.cropTop, layer.cropRight, layer.cropBottom);
     } else if (layer.kind == LayerKind::Ndi && !layer.imagePath.empty()) {
       ID2D1Bitmap *bitmap = ndiBitmap(gpu, layer, timeMs);
-      if (bitmap) drawFittedBitmap(context, bitmap, rect, layer.fit, motion.opacity);
+      if (bitmap) drawFittedBitmap(context, bitmap, rect, layer.fit, motion.opacity,
+                                   layer.cropLeft, layer.cropTop, layer.cropRight, layer.cropBottom);
     } else if (layer.kind == LayerKind::Image && !layer.imagePath.empty()) {
       ID2D1Bitmap1 *bitmap = imageBitmap(gpu, layer.imagePath);
       if (!bitmap) continue;
-      const D2D1_SIZE_F imageSize = bitmap->GetSize();
-      const float frameWidth = rect.right - rect.left;
-      const float frameHeight = rect.bottom - rect.top;
-      if (imageSize.width <= 0.0f || imageSize.height <= 0.0f || frameWidth <= 0.0f || frameHeight <= 0.0f) {
-        continue;
-      }
-      if (layer.fit == 1) {
-        // Cover: take the centre crop from the image, filling the frame.
-        const float frameAspect = frameWidth / frameHeight;
-        const float imageAspect = imageSize.width / imageSize.height;
-        D2D1_RECT_F source = D2D1::RectF(0.0f, 0.0f, imageSize.width, imageSize.height);
-        if (imageAspect > frameAspect) {
-          const float cropWidth = imageSize.height * frameAspect;
-          const float inset = (imageSize.width - cropWidth) * 0.5f;
-          source.left = inset;
-          source.right = inset + cropWidth;
-        } else {
-          const float cropHeight = imageSize.width / frameAspect;
-          const float inset = (imageSize.height - cropHeight) * 0.5f;
-          source.top = inset;
-          source.bottom = inset + cropHeight;
-        }
-        context->DrawBitmap(bitmap, rect, motion.opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
-      } else {
-        // Contain: fit inside the frame and centre the letterboxed image.
-        const float scale = std::min(frameWidth / imageSize.width, frameHeight / imageSize.height);
-        const float width = imageSize.width * scale;
-        const float height = imageSize.height * scale;
-        const D2D1_RECT_F destination = D2D1::RectF(
-            rect.left + (frameWidth - width) * 0.5f, rect.top + (frameHeight - height) * 0.5f,
-            rect.left + (frameWidth + width) * 0.5f, rect.top + (frameHeight + height) * 0.5f);
-        context->DrawBitmap(bitmap, destination, motion.opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, nullptr);
-      }
+      drawFittedBitmap(context, bitmap, rect, layer.fit, motion.opacity,
+                       layer.cropLeft, layer.cropTop, layer.cropRight, layer.cropBottom);
     }
     // LayerKind::Texture resolves through the GPU source-texture registry in
     // the next phase (camera, media, image, browser and NDI decoders).
@@ -1927,7 +1911,7 @@ int runControl(const std::string &sizeArgument) {
   bool transitionActive = false;
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.14.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.15.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1,\"framePort\":%u}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight, framePort);
   std::fflush(stdout);
@@ -1993,6 +1977,15 @@ int runControl(const std::string &sizeArgument) {
         layer.animationDelayMs = std::max(0.0f, numeric(tokens[4], 0.0f));
         layer.animationLoop = numeric(tokens[5], 0.0f) != 0.0f;
         layer.animationEasing = std::max(0, std::min(2, static_cast<int>(numeric(tokens[6], 1.0f))));
+      }
+    } else if (command == "layer-crop" && tokens.size() >= 6) {
+      const int index = static_cast<int>(numeric(tokens[1], -1.0f));
+      if (index >= 0 && static_cast<size_t>(index) < pendingScene.layers.size()) {
+        Layer &layer = pendingScene.layers[static_cast<size_t>(index)];
+        layer.cropLeft = std::max(0.0f, std::min(0.9f, numeric(tokens[2], 0.0f)));
+        layer.cropTop = std::max(0.0f, std::min(0.9f, numeric(tokens[3], 0.0f)));
+        layer.cropRight = std::max(0.0f, std::min(0.9f - layer.cropLeft, numeric(tokens[4], 0.0f)));
+        layer.cropBottom = std::max(0.0f, std::min(0.9f - layer.cropTop, numeric(tokens[5], 0.0f)));
       }
     } else if (command == "layer-text" && tokens.size() >= 15) {
       Layer layer;
@@ -2247,7 +2240,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.14.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.15.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -2260,6 +2253,7 @@ int printStatus() {
       "\"program-frame-server\","
       "\"scene-transitions\","
       "\"per-projector-remove\","
+      "\"element-crop\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {

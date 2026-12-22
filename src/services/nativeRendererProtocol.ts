@@ -137,11 +137,6 @@ export function buildNativeSceneProtocol(
     if ((element.blur ?? 0) > 0) {
       return { supported: false, lines: [], reason: `Blurred ${element.type} elements are not native yet.` };
     }
-    const crop = element.crop;
-    if (crop && ((crop.left ?? 0) > 0 || (crop.top ?? 0) > 0 ||
-        (crop.right ?? 0) > 0 || (crop.bottom ?? 0) > 0)) {
-      return { supported: false, lines: [], reason: `Cropped ${element.type} elements are not native yet.` };
-    }
     const rect = normalizeFrame(scene, element).join(' ');
     let emitted = false;
     if (element.type === 'text') {
@@ -275,6 +270,14 @@ export function buildNativeSceneProtocol(
       return { supported: false, lines: [], reason: `${element.type} sources are not native yet.` };
     }
     if (emitted) {
+      const crop = element.crop;
+      if (crop && ((crop.left ?? 0) > 0 || (crop.top ?? 0) > 0 ||
+          (crop.right ?? 0) > 0 || (crop.bottom ?? 0) > 0)) {
+        lines.push(
+          `layer-crop ${layerIndex} ${Math.max(0, crop.left ?? 0)} ${Math.max(0, crop.top ?? 0)} ` +
+          `${Math.max(0, crop.right ?? 0)} ${Math.max(0, crop.bottom ?? 0)}`
+        );
+      }
       const animation = resolveElementAnimation(element, scene.groups);
       if (animation && animation.preset !== 'none') {
         lines.push(

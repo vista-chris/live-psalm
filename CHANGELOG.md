@@ -99,7 +99,10 @@ are `v<version>` and must match that version.
   native text layers; presentation-snapshot scenes skip duplicate bound text.
 - Hardened the native encoder raw stream to send complete frames or drop a
   stalled client after 250 ms; Native test now verifies the full 640×360 RGBA
-  payload arrives. Crop/blur elements now explicitly fall back to Chromium.
+  payload arrives. Blurred elements now explicitly fall back to Chromium.
+- Added native normalized source cropping (`layer-crop`) for images, video,
+  camera, desktop/window capture, browser and NDI layers, including
+  crop-aware cover fitting. Blur still falls back to Chromium.
 - Native projection now refreshes when the live slide or theme changes, not
   only when the scene document changes; scene control updates are serialized
   to avoid concurrent scene-event races.
