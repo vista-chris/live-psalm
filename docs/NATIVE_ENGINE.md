@@ -46,6 +46,8 @@ Implemented:
   hot-plug/reconnect without permanently disabling the camera layer.
 - Desktop/window capture layers use a native GDI `BitBlt` → Direct2D bitmap
   path (`screen:<index>:0` / `window:<hwnd>:0`) with fit/cover sizing.
+- Capture startup failures retry after a 2-second backoff; the last frame is
+  retained while waiting. This covers window recreation/desktop reattachment.
 - NDI sources are supplied by the existing NDI receiver's `/raw` LPR1 endpoint
   and streamed over a non-blocking loopback socket into a GPU texture; RGBA is
   converted to BGRA once per received frame, shared by every projector.
@@ -57,6 +59,9 @@ Implemented:
   `NativeBrowserSourceServer`, and the native renderer consumes its `/raw`
   endpoint. This keeps Chromium for browser execution while the program
   composite/projectors stay native; a fully embedded CEF source is not used.
+- Browser capture frames are only published while a native projector is open
+  and the persistent source URL is referenced by a visible element in the
+  active scene, avoiding IPC copies for idle background webviews.
 - Presentation snapshots render through `drawPresentationSlideIntoFrame` into
   an offscreen Chromium canvas and publish the same loopback raw texture path.
   This supports designed presentation snapshots natively in the composite;

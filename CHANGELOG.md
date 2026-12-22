@@ -129,6 +129,9 @@ are `v<version>` and must match that version.
 - Camera layers now retry device activation after startup/read failure with a
   2-second backoff instead of permanently failing; renderer 0.23.0 with
   `camera-hotplug-retry`.
+- Desktop/window capture layers also retry after failure with a 2-second
+  backoff. Chromium browser-source frames are now only published when the
+  active scene visibly references that URL. Renderer 0.24.0.
 - Native projection now refreshes when the live slide or theme changes, not
   only when the scene document changes; scene control updates are serialized
   to avoid concurrent scene-event races.

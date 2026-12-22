@@ -16,7 +16,7 @@
 import { getElectronIpc } from '../services/electronBridge';
 import { isNativeProjectorOpen } from '../services/nativeProjectorClient';
 import { acquireMjpegStream, resolveDirectMjpegUrls } from './mjpegStreams';
-import { sceneLibrary } from './store';
+import { getActiveScene, sceneLibrary } from './store';
 
 interface WebviewImage {
   toDataURL: () => string;
@@ -46,6 +46,10 @@ let nativePublishCanvas: HTMLCanvasElement | null = null;
 
 function publishNativeBrowserFrame(url: string, bitmap: ImageBitmap) {
   if (!isNativeProjectorOpen()) return;
+  const activeScene = getActiveScene(sceneLibrary.get());
+  if (!activeScene?.elements.some(
+    element => element.type === 'browser' && element.visible && element.url === url
+  )) return;
   const ipc = getElectronIpc();
   if (!ipc) return;
   try {

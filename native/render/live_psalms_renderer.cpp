@@ -111,6 +111,7 @@ struct CaptureState {
   uint64_t nextCaptureAt = 0;
   ID2D1Bitmap *bitmap = nullptr;
   bool failed = false;
+  uint64_t nextAttemptAt = 0;
   RECT sourceRect{};
   HWND hwnd = nullptr;
 };
@@ -802,6 +803,20 @@ ID2D1Bitmap *captureBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
     state->nextCaptureAt = static_cast<uint64_t>(std::max(0.0f, timeMs)) + 33;
   } else {
     state = existing->second;
+  }
+  const uint64_t attemptNow = static_cast<uint64_t>(std::max(0.0f, timeMs));
+  if (state && state->failed) {
+    if (state->nextAttemptAt == 0) state->nextAttemptAt = attemptNow + 2000;
+    if (attemptNow < state->nextAttemptAt) return state->bitmap;
+    release(state->bitmap);
+    if (state->memoryDC) DeleteDC(state->memoryDC);
+    if (state->bitmapHandle) DeleteObject(state->bitmapHandle);
+    delete state;
+    state = openCaptureSource(gpu, sourceId);
+    gpu.captures[sourceId] = state;
+    if (state->failed) state->nextAttemptAt = attemptNow + 2000;
+    if (!state->failed) captureScreenFrame(gpu, *state);
+    state->nextCaptureAt = attemptNow + 33;
   }
   if (!state) return nullptr;
   if (static_cast<uint64_t>(std::max(0.0f, timeMs)) >= state->nextCaptureAt) {
@@ -2048,7 +2063,7 @@ int runControl(const std::string &sizeArgument) {
   bool transitionActive = false;
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.23.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.24.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1,\"framePort\":%u}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight, framePort);
   std::fflush(stdout);
@@ -2401,7 +2416,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.23.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.24.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -2423,6 +2438,7 @@ int printStatus() {
       "\"image-scene-backgrounds\","
       "\"ndi-reconnect\","
       "\"camera-hotplug-retry\","
+      "\"capture-window-retry\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {
