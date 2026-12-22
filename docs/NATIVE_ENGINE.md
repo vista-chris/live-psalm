@@ -66,6 +66,9 @@ Implemented:
   projector is open, WebCodecs consumes that stream into a frame canvas and
   encodes the same native program texture the projectors display; otherwise
   the existing Broadcast canvas remains the encoder source.
+- Program frame broadcasts use a bounded complete-send loop with a 250 ms
+  deadline, so a backpressured encoder client is dropped instead of receiving
+  corrupt partial LPR1 frames.
 - `renderProjector()` samples that one program texture into a destination
   target, preserving aspect ratio and letterboxing.
 - Win32 projector windows, swap chains and a message loop (`--present`).
@@ -153,6 +156,8 @@ Started:
 - Native-supported subset so far: solid/linear-gradient backgrounds, rounded
   rectangles with solid/linear/radial fills, padded plain text with line
   height/vertical alignment, and images (contain/cover).
+- Crop and blur on scene elements are not native yet; the serializer rejects
+  those elements so they stay on Chromium instead of rendering incorrectly.
 - Media-vault, data-URL and http images are resolved by the Electron client and
   cached as content-addressed files through `native-renderer-cache-image` so
   WIC can decode them; the persisted SceneDocument keeps its original asset refs.

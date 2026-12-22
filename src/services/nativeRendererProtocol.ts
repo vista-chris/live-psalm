@@ -134,6 +134,14 @@ export function buildNativeSceneProtocol(
     if ((frame.rotation || 0) !== 0 || (frame.opacity ?? 1) !== 1) {
       return { supported: false, lines: [], reason: `Transformed ${element.type} elements are not native yet.` };
     }
+    if ((element.blur ?? 0) > 0) {
+      return { supported: false, lines: [], reason: `Blurred ${element.type} elements are not native yet.` };
+    }
+    const crop = element.crop;
+    if (crop && ((crop.left ?? 0) > 0 || (crop.top ?? 0) > 0 ||
+        (crop.right ?? 0) > 0 || (crop.bottom ?? 0) > 0)) {
+      return { supported: false, lines: [], reason: `Cropped ${element.type} elements are not native yet.` };
+    }
     const rect = normalizeFrame(scene, element).join(' ');
     let emitted = false;
     if (element.type === 'text') {

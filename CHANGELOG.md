@@ -97,6 +97,9 @@ are `v<version>` and must match that version.
 - Added resolved live slide/theme text bindings to the native serializer:
   title, content, subtitle, scripture reference and theme name now render as
   native text layers; presentation-snapshot scenes skip duplicate bound text.
+- Hardened the native encoder raw stream to send complete frames or drop a
+  stalled client after 250 ms; Native test now verifies the full 640×360 RGBA
+  payload arrives. Crop/blur elements now explicitly fall back to Chromium.
 - Windows native builds now also produce `native/render/live_psalms_renderer.exe`.
 - Architecture, phase plan and current limitations are documented in
   `docs/NATIVE_ENGINE.md`; source decoders and the Electron control bridge are

@@ -1078,9 +1078,25 @@ void serveProgramFrame(Gpu &gpu, Target &program, std::vector<FrameClient> &clie
   gpu.context->Unmap(staging, 0);
   for (FrameClient &client : clients) {
     if (!client.ready) continue;
-    const int sent = send(client.socket, reinterpret_cast<const char *>(frame.data()),
-                          static_cast<int>(frame.size()), 0);
-    if (sent == SOCKET_ERROR && WSAGetLastError() != WSAEWOULDBLOCK) {
+    size_t offset = 0;
+    const uint64_t deadline = GetTickCount64() + 250;
+    bool complete = true;
+    while (offset < frame.size()) {
+      const int sent = send(client.socket, reinterpret_cast<const char *>(frame.data() + offset),
+                            static_cast<int>(frame.size() - offset), 0);
+      if (sent > 0) {
+        offset += static_cast<size_t>(sent);
+        continue;
+      }
+      if (sent == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK &&
+          GetTickCount64() < deadline) {
+        Sleep(0);
+        continue;
+      }
+      complete = false;
+      break;
+    }
+    if (!complete) {
       closesocket(client.socket);
       client.socket = INVALID_SOCKET;
     }

@@ -299,4 +299,21 @@ describe('native renderer protocol', () => {
     const textLine = result.lines.find(line => line.startsWith('layer-text '))!;
     expect(decodeNativeBase64(textLine.split(' ')[14])).toBe('Amazing grace, how sweet the sound');
   });
+
+  it('falls back instead of silently ignoring crop or blur', () => {
+    const image = createImageElement({
+      src: 'C:\\media\\background.png',
+      frame: { x: 0, y: 0, width: 1920, height: 1080 },
+      blur: 8
+    });
+    expect(buildNativeSceneProtocol(createScene('Blurred', { elements: [image] })))
+      .toMatchObject({ supported: false, reason: expect.stringContaining('Blurred') });
+    const cropped = createImageElement({
+      src: 'C:\\media\\background.png',
+      frame: { x: 0, y: 0, width: 1920, height: 1080 },
+      crop: { left: 0.1, top: 0, right: 0, bottom: 0 }
+    });
+    expect(buildNativeSceneProtocol(createScene('Cropped', { elements: [cropped] })))
+      .toMatchObject({ supported: false, reason: expect.stringContaining('Cropped') });
+  });
 });

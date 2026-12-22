@@ -186,13 +186,16 @@ async function testControlProtocol() {
         response.on('data', chunk => {
           buffered = Buffer.concat([buffered, chunk]);
           if (buffered.length >= 24) {
+            const payload = buffered.readUInt32LE(16);
+            if (buffered.length < 24 + payload) return;
             request.destroy();
             resolve({
               magic: buffered.toString('ascii', 0, 4),
               width: buffered.readUInt32LE(4),
               height: buffered.readUInt32LE(8),
               format: buffered.readUInt32LE(12),
-              payload: buffered.readUInt32LE(16)
+              payload,
+              receivedPayload: buffered.length - 24
             });
           }
         });
@@ -204,7 +207,8 @@ async function testControlProtocol() {
       setTimeout(() => reject(new Error('Timed out waiting for native encoder raw frame')), 4000);
     });
     assert.deepStrictEqual(encoderFrame, {
-      magic: 'LPR1', width: 640, height: 360, format: 1, payload: 640 * 360 * 4
+      magic: 'LPR1', width: 640, height: 360, format: 1, payload: 640 * 360 * 4,
+      receivedPayload: 640 * 360 * 4
     });
     events.length = 0;
     send(['scene-begin 1920 1080', 'background 0 0 0 255', 'transition 1 180', 'scene-commit']);
