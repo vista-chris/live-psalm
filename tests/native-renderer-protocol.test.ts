@@ -252,6 +252,7 @@ describe('native renderer protocol', () => {
 
   it('serializes a presentation snapshot raw texture and falls back without it', () => {
     const presentation = createPresentationElement({
+      showBackground: true,
       frame: { x: 0, y: 0, width: 1920, height: 1080 }
     });
     const scene = createScene('Presentation', { elements: [presentation] });
@@ -335,5 +336,18 @@ describe('native renderer protocol', () => {
     expect(result.supported).toBe(true);
     const textLine = result.lines.find(line => line.startsWith('layer-text '))!;
     expect(textLine.endsWith('0.6 17 34 51 255 20')).toBe(true);
+  });
+
+  it('falls back for italic text and background-suppressed presentation elements', () => {
+    const italic = createTextElement({ content: 'Italic', italic: true, frame: { x: 0, y: 0, width: 800, height: 120 } });
+    expect(buildNativeSceneProtocol(createScene('Italic', { elements: [italic] })))
+      .toMatchObject({ supported: false, reason: expect.stringContaining('Italic') });
+    const presentation = createPresentationElement({
+      showBackground: false,
+      frame: { x: 0, y: 0, width: 1920, height: 1080 }
+    });
+    expect(buildNativeSceneProtocol(createScene('No background', { elements: [presentation] }), {
+      resolvedPresentationById: { [presentation.id]: 'http://127.0.0.1:5678/browser/p/raw' }
+    })).toMatchObject({ supported: false, reason: expect.stringContaining('Background-suppressed') });
   });
 });

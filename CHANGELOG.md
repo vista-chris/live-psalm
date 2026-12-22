@@ -109,6 +109,8 @@ are `v<version>` and must match that version.
 - Added native rounded source clipping (`layer-clip`) for image, video,
   camera, capture, browser/presentation raw textures and NDI. Renderer 0.17.0
   with `rounded-source-clip`.
+- Final fidelity guards: italic text and background-suppressed presentation
+  elements now fall back to Chromium rather than silently losing styling.
 - Native projection now refreshes when the live slide or theme changes, not
   only when the scene document changes; scene control updates are serialized
   to avoid concurrent scene-event races.

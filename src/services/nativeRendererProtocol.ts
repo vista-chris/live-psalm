@@ -151,6 +151,9 @@ export function buildNativeSceneProtocol(
       if ((element.letterSpacing ?? 0) !== 0) {
         return { supported: false, lines: [], reason: 'Letter-spaced text is not native yet.' };
       }
+      if (element.italic) {
+        return { supported: false, lines: [], reason: 'Italic text is not native yet.' };
+      }
       const color = nativeColor(element.color);
       if (!color) return { supported: false, lines: [], reason: 'Unsupported text colour.' };
       const rawWeight = String(element.fontWeight).toLowerCase();
@@ -249,6 +252,9 @@ export function buildNativeSceneProtocol(
       emitted = true;
     } else if (element.type === 'presentation') {
       const rawUrl = options?.resolvedPresentationById?.[element.id];
+      if (!element.showBackground) {
+        return { supported: false, lines: [], reason: 'Background-suppressed presentation elements are not native yet.' };
+      }
       if (!rawUrl) {
         return { supported: false, lines: [], reason: 'Presentation snapshot texture is not available yet.' };
       }

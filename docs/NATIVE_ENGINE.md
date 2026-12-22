@@ -64,6 +64,9 @@ Implemented:
 - Text layers support a rounded background fill (`backgroundColor`,
   `backgroundOpacity`, `radius`) drawn behind the DirectWrite text with the
   element animation opacity applied.
+- Italic text, blurred elements and presentation elements with their background
+  suppressed are not native yet; the serializer sends those scenes to the
+  Chromium fallback instead of rendering a mismatched style.
 - While the native projector is open, live slide/theme changes resubscribe the
   native scene sync so bound lyric text and theme bindings refresh in the same
   program texture. Scene updates are serialized through one promise queue so
