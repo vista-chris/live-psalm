@@ -118,6 +118,11 @@ Implemented:
 - Text layers support a rounded background fill (`backgroundColor`,
   `backgroundOpacity`, `radius`) drawn behind the DirectWrite text with the
   element animation opacity applied.
+- Operator-uploaded slide fonts are registered with the native renderer as
+  DirectWrite custom font files. Electron caches the FontVault data URLs
+  (`ttf/otf/woff/woff2`) to local files and sends `register-font ALIAS PATH`;
+  native resolves the CSS filename alias to the font's internal family name and
+  builds a system+custom font collection for native text layers.
 - Italic text is rendered with a DirectWrite italic font style. Letter-spaced
   text and blurred non-image elements are not native yet; the serializer sends
   those scenes to the Chromium fallback instead of rendering a mismatched

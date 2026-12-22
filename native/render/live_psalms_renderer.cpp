@@ -20,6 +20,7 @@
 #include <d2d1_1.h>
 #include <d2d1effects.h>
 #include <dwrite.h>
+#include <dwrite_3.h>
 #include <wincodec.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -46,6 +47,7 @@
 #include "scene_model.h"
 
 using lp::Color;
+using lp::FontFile;
 using lp::Layer;
 using lp::LayerKind;
 using lp::RectF;
@@ -77,6 +79,9 @@ struct Gpu {
   ID2D1Device *d2dDevice = nullptr;
   ID2D1DeviceContext *d2dContext = nullptr;
   IDWriteFactory *dwriteFactory = nullptr;
+  IDWriteFontCollection1 *customFontCollection = nullptr;
+  std::unordered_map<std::wstring, std::wstring> fontAliases;
+  std::vector<std::wstring> registeredFontKey;
   IWICImagingFactory *wicFactory = nullptr;
   std::unordered_map<std::wstring, ID2D1Bitmap1 *> images;
   std::unordered_map<std::wstring, ID2D1Bitmap1 *> blurredImages;
@@ -217,6 +222,7 @@ void destroyGpu(Gpu &gpu) {
   release(gpu.wicFactory);
   release(gpu.d2dContext);
   release(gpu.d2dDevice);
+  release(gpu.customFontCollection);
   release(gpu.dwriteFactory);
   release(gpu.d2dFactory);
   release(gpu.colorBuffer);
@@ -1386,6 +1392,83 @@ void pruneSceneSources(Gpu &gpu, const Scene &scene) {
   }
 }
 
+void rebuildFontCollection(Gpu &gpu, const std::vector<FontFile> &fonts) {
+  std::vector<std::wstring> key;
+  key.reserve(fonts.size());
+  for (const FontFile &font : fonts) key.push_back(font.alias + L"|" + font.path);
+  if (key == gpu.registeredFontKey) return;
+  gpu.registeredFontKey = key;
+  gpu.fontAliases.clear();
+  release(gpu.customFontCollection);
+  gpu.customFontCollection = nullptr;
+  if (fonts.empty() || !gpu.dwriteFactory) return;
+  IDWriteFactory3 *factory3 = nullptr;
+  if (FAILED(gpu.dwriteFactory->QueryInterface(__uuidof(IDWriteFactory3),
+                                               reinterpret_cast<void **>(&factory3))) ||
+      !factory3) {
+    return;
+  }
+  IDWriteFontSet *systemSet = nullptr;
+  if (FAILED(factory3->GetSystemFontSet(&systemSet)) || !systemSet) {
+    release(factory3);
+    return;
+  }
+  for (const FontFile &font : fonts) {
+    IDWriteFontSetBuilder *singleBuilder = nullptr;
+    if (FAILED(factory3->CreateFontSetBuilder(&singleBuilder)) || !singleBuilder) continue;
+    IDWriteFontSetBuilder2 *singleBuilder2 = nullptr;
+    IDWriteFontSet *singleSet = nullptr;
+    IDWriteFontCollection1 *singleCollection = nullptr;
+    if (SUCCEEDED(singleBuilder->QueryInterface(__uuidof(IDWriteFontSetBuilder2),
+                                                reinterpret_cast<void **>(&singleBuilder2))) &&
+        singleBuilder2 && SUCCEEDED(singleBuilder2->AddFontFile(font.path.c_str()))) {
+      if (SUCCEEDED(singleBuilder2->CreateFontSet(&singleSet)) && singleSet) {
+        if (SUCCEEDED(factory3->CreateFontCollectionFromFontSet(singleSet, &singleCollection)) &&
+            singleCollection) {
+          IDWriteFontFamily1 *family = nullptr;
+          if (SUCCEEDED(singleCollection->GetFontFamily(0, &family)) && family) {
+            IDWriteLocalizedStrings *names = nullptr;
+            if (SUCCEEDED(family->GetFamilyNames(&names)) && names) {
+              UINT32 index = 0;
+              BOOL exists = FALSE;
+              if (FAILED(names->FindLocaleName(L"en-us", &index, &exists)) || !exists) index = 0;
+              wchar_t familyName[256]{};
+              if (SUCCEEDED(names->GetString(index, familyName, 256))) {
+                gpu.fontAliases[font.alias] = familyName;
+              }
+            }
+            release(names);
+          }
+          release(family);
+        }
+        release(singleCollection);
+      }
+      release(singleSet);
+    }
+    release(singleBuilder2);
+    release(singleBuilder);
+  }
+  IDWriteFontSetBuilder *builder = nullptr;
+  IDWriteFontSet *combinedSet = nullptr;
+  if (SUCCEEDED(factory3->CreateFontSetBuilder(&builder)) && builder) {
+    IDWriteFontSetBuilder2 *builder2 = nullptr;
+    if (SUCCEEDED(builder->QueryInterface(__uuidof(IDWriteFontSetBuilder2),
+                                           reinterpret_cast<void **>(&builder2))) &&
+        builder2) {
+      builder2->AddFontSet(systemSet);
+      for (const FontFile &font : fonts) builder2->AddFontFile(font.path.c_str());
+      if (SUCCEEDED(builder2->CreateFontSet(&combinedSet)) && combinedSet) {
+        factory3->CreateFontCollectionFromFontSet(combinedSet, &gpu.customFontCollection);
+      }
+      release(combinedSet);
+    }
+    release(builder2);
+  }
+  release(builder);
+  release(systemSet);
+  release(factory3);
+}
+
 void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.0f) {
   if (!gpu.d2dContext || !gpu.dwriteFactory || !target.d2dTarget) return;
   ID2D1DeviceContext *context = gpu.d2dContext;
@@ -1544,8 +1627,12 @@ void renderScene(Gpu &gpu, Target &target, const Scene &scene, float timeMs = 0.
           release(backgroundBrush);
         }
       }
+      std::wstring resolvedFontFamily = layer.fontFamily;
+      const auto fontAlias = gpu.fontAliases.find(layer.fontFamily);
+      if (fontAlias != gpu.fontAliases.end()) resolvedFontFamily = fontAlias->second;
       HRESULT hr = gpu.dwriteFactory->CreateTextFormat(
-          layer.fontFamily.c_str(), nullptr, static_cast<DWRITE_FONT_WEIGHT>(layer.fontWeight),
+          resolvedFontFamily.c_str(), gpu.customFontCollection,
+          static_cast<DWRITE_FONT_WEIGHT>(layer.fontWeight),
           layer.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
           DWRITE_FONT_STRETCH_NORMAL, fontSize, L"en-us", &format);
       if (FAILED(hr) || !format) continue;
@@ -2120,7 +2207,7 @@ int runControl(const std::string &sizeArgument) {
   bool transitionActive = false;
 
   std::printf(
-      "{\"event\":\"ready\",\"renderer\":\"0.28.0\",\"backend\":\"Direct3D 11\","
+      "{\"event\":\"ready\",\"renderer\":\"0.29.0\",\"backend\":\"Direct3D 11\","
       "\"hardware\":%s,\"program\":\"%ux%u\",\"protocol\":1,\"framePort\":%u}\n",
       gpu.hardware ? "true" : "false", programWidth, programHeight, framePort);
   std::fflush(stdout);
@@ -2162,6 +2249,11 @@ int runControl(const std::string &sizeArgument) {
       pendingScene.gradientBackground = true;
     } else if (command == "background-image" && tokens.size() >= 2) {
       pendingScene.backgroundImage = utf8ToWide(decodeBase64(tokens[1]));
+    } else if (command == "register-font" && tokens.size() >= 3) {
+      FontFile font;
+      font.alias = utf8ToWide(decodeBase64(tokens[1]));
+      font.path = utf8ToWide(decodeBase64(tokens[2]));
+      if (!font.alias.empty() && !font.path.empty()) pendingScene.fonts.push_back(font);
     } else if (command == "layer-solid" && tokens.size() >= 9) {
       Layer layer;
       layer.kind = LayerKind::SolidColor;
@@ -2303,6 +2395,7 @@ int runControl(const std::string &sizeArgument) {
       }
       activeScene = pendingScene;
       pruneSceneSources(gpu, activeScene);
+      rebuildFontCollection(gpu, activeScene.fonts);
       sceneStartedAt = commitNow;
       sceneReady = true;
       dirty = true;
@@ -2444,10 +2537,10 @@ int runControl(const std::string &sizeArgument) {
         std::printf(
             "{\"event\":\"presented\",\"frame\":%u,\"projectors\":%zu,\"ok\":%s,"
             "\"program\":\"%ux%u\",\"animated\":%s,\"mediaFrames\":%llu,\"captureFrames\":%llu,"
-            "\"ndiFrames\":%llu}\n",
+            "\"ndiFrames\":%llu,\"registeredFonts\":%zu}\n",
             framesPresented, projectors.size(), presented ? "true" : "false", programWidth, programHeight,
             animated ? "true" : "false", gpu.mediaFramesDecoded, gpu.captureFramesCaptured,
-            gpu.ndiFramesDecoded);
+            gpu.ndiFramesDecoded, gpu.fontAliases.size());
         std::fflush(stdout);
       }
       dirty = false;
@@ -2479,7 +2572,7 @@ int runControl(const std::string &sizeArgument) {
 int printStatus() {
   const std::vector<RECT> monitors = monitorRects();
   std::printf(
-      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.28.0\","
+      "{\"ok\":true,\"name\":\"live_psalms_renderer\",\"version\":\"0.29.0\","
       "\"backend\":\"Direct3D 11\",\"capabilities\":[\"shared-program-texture\","
       "\"multi-projector\",\"offscreen-selftest\",\"solid-layers\",\"direct2d-text\","
       "\"gradient-background\",\"shape-gradients\",\"rounded-shapes\",\"text-padding\","
@@ -2506,6 +2599,7 @@ int printStatus() {
       "\"text-shadow-parity\","
       "\"image-gaussian-blur\","
       "\"text-shadow-vertical\","
+      "\"custom-font-files\","
       "\"wic-image\",\"line-control-protocol\"],"
       "\"monitors\":[");
   for (size_t i = 0; i < monitors.size(); ++i) {

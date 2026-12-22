@@ -11,13 +11,50 @@ import {
 } from './nativePresentationSource';
 import {
   buildNativeSceneProtocol,
+  nativeBase64,
   nativeBase64Bytes,
   type NativeSceneProtocol
 } from './nativeRendererProtocol';
+import { FontVaultService } from './fontVault';
 
 let nativeProjectorOpen = false;
 const nativeProjectorOutputs = new Map<string, number>();
 const stateListeners = new Set<() => void>();
+const cachedNativeFontPaths = new Map<string, string>();
+
+async function resolveNativeFontLines(): Promise<string[]> {
+  const ipc = getElectronIpc();
+  if (!ipc) return [];
+  let fonts: Awaited<ReturnType<typeof FontVaultService.loadAll>> = [];
+  try {
+    fonts = await FontVaultService.loadAll();
+  } catch {
+    return [];
+  }
+  const lines: string[] = [];
+  for (const font of fonts) {
+    const extension = (font.fileName.split('.').pop() || '').toLowerCase();
+    if (!['ttf', 'otf', 'woff', 'woff2'].includes(extension)) continue;
+    const match = font.dataUrl.match(/^data:[^;,]*;base64,(.+)$/);
+    if (!match) continue;
+    try {
+      let cachedPath = cachedNativeFontPaths.get(font.dataUrl);
+      if (!cachedPath) {
+        const cached = await ipc.invoke('native-renderer-cache-image', {
+          base64: match[1],
+          extension
+        });
+        if (!cached?.success || !cached.path) continue;
+        cachedPath = cached.path;
+        cachedNativeFontPaths.set(font.dataUrl, cachedPath!);
+      }
+      lines.push(`register-font ${nativeBase64(font.family)} ${nativeBase64(cachedPath!)}`);
+    } catch {
+      /* a malformed font falls back to the system family */
+    }
+  }
+  return lines;
+}
 
 function setNativeProjectorOpen(open: boolean) {
   if (nativeProjectorOpen === open) return;
@@ -292,7 +329,7 @@ async function protocolForActiveScene(): Promise<NativeSceneProtocol> {
   const resolvedBrowserById = (await resolveNativeBrowserPaths()) || undefined;
   const resolvedPresentationById = (await resolveNativePresentationPaths()) || undefined;
   const resolvedTextById = resolveNativeTextBindings() || undefined;
-  return buildNativeSceneProtocol(scene, {
+  const protocol = buildNativeSceneProtocol(scene, {
     resolvedImageById,
     resolvedMediaById,
     resolvedNdiById,
@@ -301,6 +338,13 @@ async function protocolForActiveScene(): Promise<NativeSceneProtocol> {
     resolvedTextById,
     resolvedBackgroundImage: resolvedImageById?.['__scene-background__']
   });
+  if (!protocol.supported) return protocol;
+  const fontLines = await resolveNativeFontLines();
+  if (fontLines.length === 0) return protocol;
+  return {
+    supported: true,
+    lines: [protocol.lines[0], ...fontLines, ...protocol.lines.slice(1)]
+  };
 }
 
 /**

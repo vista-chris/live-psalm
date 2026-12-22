@@ -154,6 +154,11 @@ are `v<version>` and must match that version.
 - Recorded delivered objective coverage in `docs/NATIVE_ENGINE.md`: all eight
   requested native categories now have a working path, with documented hybrid
   fallbacks and fidelity follow-ups.
+- Fixed custom slide fonts on native Audience/LED projection: Electron now
+  caches operator-uploaded FontVault files and registers them with DirectWrite
+  as aliased custom fonts (`register-font`), so lyric/theme text uses the
+  uploaded font instead of falling back to a system family. Renderer 0.29.0
+  with `custom-font-files`.
 - Native projection now refreshes when the live slide or theme changes, not
   only when the scene document changes; scene control updates are serialized
   to avoid concurrent scene-event races.
