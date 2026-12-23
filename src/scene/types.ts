@@ -208,6 +208,8 @@ export type BrowserElement = BaseElement & {
   radius: number;
   /** Capture rate for the embedded page, in frames per second (1–60). */
   frameRate?: number;
+  /** Mirror the page or NDI feed horizontally in place. */
+  mirror?: boolean;
 };
 
 export type PresentationElement = BaseElement & {

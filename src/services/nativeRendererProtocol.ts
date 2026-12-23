@@ -296,6 +296,9 @@ export function buildNativeSceneProtocol(
       if (element.type === 'text' && element.italic) {
         lines.push(`layer-text-style ${layerIndex} 1`);
       }
+      if (element.type === 'browser' && element.mirror) {
+        lines.push(`layer-mirror ${layerIndex} 1`);
+      }
       if ((element.type === 'camera' || element.type === 'browser' ||
            element.type === 'display' || element.type === 'window') && element.flipVertical) {
         lines.push(`layer-flip-vertical ${layerIndex} 1`);

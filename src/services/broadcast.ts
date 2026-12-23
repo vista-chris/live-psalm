@@ -46,7 +46,9 @@ export type BroadcastMessageType =
   /** Output window reports current playback state */
   | 'MEDIA_STATUS'
   | 'CAMERA_RELAY_REQUEST'
-  | 'CAMERA_RELAY_FRAME';
+  | 'CAMERA_RELAY_FRAME'
+  /** Live broadcast audio meter levels for secondary output windows. */
+  | 'AUDIO_LEVELS_UPDATE';
 
 export interface BroadcastPayload {
   type: BroadcastMessageType;
@@ -67,6 +69,8 @@ export interface BroadcastPayload {
   countdownTargetScreen?: 'audience' | 'stage' | 'both';
   countdownTitle?: string;
   countdownOvertimeTitle?: string;
+  /** Broadcast audio meter levels (left/right/peak) for multiview tiles. */
+  audioLevels?: { left: number; right: number; peak: number; peakDb: number; connected: boolean; error?: string };
   mediaState?: { playing: boolean; volume: number; url?: string };
   lowerThirdText?: { title?: string; subtitle?: string; content?: string } | null;
   /** Global looping video BG URL — null to clear */
@@ -164,6 +168,7 @@ export class BroadcastService {
 
     const isHighFreq =
       stampedPayload.type === 'MEDIA_STATUS' ||
+      stampedPayload.type === 'AUDIO_LEVELS_UPDATE' ||
       stampedPayload.type === 'CAMERA_RELAY_FRAME' ||
       stampedPayload.type === 'CAMERA_RELAY_REQUEST';
 
@@ -619,75 +624,6 @@ export class BroadcastService {
     return true;
   }
 
-  // ── Direct OBS Studio Integration (No Browser/Window Capture Required) ──
-  private static obsWs: WebSocket | null = null;
-  private static obsConnected = false;
-  private static obsStatusListeners = new Set<(connected: boolean, error?: string) => void>();
-  private static lastObsData: {
-    title?: string;
-    content?: string;
-    subtitle?: string;
-    ticker?: string;
-    isBlack?: boolean;
-    isClear?: boolean;
-  } = {};
-
-  public static isObsConnected(): boolean {
-    return this.obsConnected;
-  }
-
-  /** Master switch for the OBS integration, shared with the desktop bridge. */
-  public static isObsEnabled(): boolean {
-    try {
-      return localStorage.getItem('live_psalms_obs_enabled') !== 'false';
-    } catch {
-      return true;
-    }
-  }
-
-  /**
-   * Turns the OBS integration on or off: persists the choice locally, tells
-   * the main process (which owns the real connection and its restart probe),
-   * and drops the dev-server socket when disabling.
-   */
-  public static async setObsEnabled(enabled: boolean): Promise<void> {
-    try {
-      localStorage.setItem('live_psalms_obs_enabled', String(enabled));
-    } catch {
-      /* storage unavailable */
-    }
-    if (!enabled) {
-      this.closeRendererObsSocket();
-      this.notifyObsStatus(false);
-    }
-    const ipc = getElectronIpc();
-    if (ipc) {
-      try {
-        await ipc.invoke('obs-set-enabled', enabled);
-      } catch {
-        /* the integration is optional */
-      }
-    }
-  }
-
-  public static onObsStatusChange(cb: (connected: boolean, error?: string) => void): () => void {
-    this.obsStatusListeners.add(cb);
-    return () => this.obsStatusListeners.delete(cb);
-  }
-
-  private static notifyObsStatus(connected: boolean, error?: string) {
-    this.obsConnected = connected;
-    this.obsStatusListeners.forEach(cb => cb(connected, error));
-  }
-
-  private static async computeObsAuthResponse(password: string, salt: string, challenge: string): Promise<string> {
-    const enc = new TextEncoder();
-    const secretBuf = await crypto.subtle.digest('SHA-256', enc.encode(password + salt));
-    const secretB64 = btoa(String.fromCharCode(...new Uint8Array(secretBuf)));
-    const authBuf = await crypto.subtle.digest('SHA-256', enc.encode(secretB64 + challenge));
-    return btoa(String.fromCharCode(...new Uint8Array(authBuf)));
-  }
-
   /** Display/control token supplied in the LAN URL (?token=...). */
   private static lanToken(): string {
     try {
@@ -701,286 +637,6 @@ export class BroadcastService {
   private static lanHeaders(extra: Record<string, string> = {}): Record<string, string> {
     const token = this.lanToken();
     return token ? { ...extra, 'X-LP-Token': token } : { ...extra };
-  }
-
-  /** Closes only the renderer-side socket (used before reconnecting). */
-  private static closeRendererObsSocket() {
-    if (!this.obsWs) return;
-    try {
-      this.sendObsSetInputSettings('LivePsalms_Slide', { text: '' });
-      this.sendObsSetInputSettings('LivePsalms_Title', { text: '' });
-      this.sendObsSetInputSettings('LivePsalms_Ticker', { text: '' });
-      this.obsWs.close();
-    } catch {
-      /* already closed */
-    }
-    this.obsWs = null;
-  }
-
-  public static connectObsWebSocket(url?: string, password = '') {
-    if (!this.isObsEnabled()) {
-      this.notifyObsStatus(false, 'The OBS integration is disabled in Settings.');
-      return;
-    }
-    const defaultHost = typeof window !== 'undefined' && window.location.hostname ? window.location.hostname : '127.0.0.1';
-    const targetUrl = url || localStorage.getItem('live_psalms_obs_ws_url') || `ws://${defaultHost}:4455`;
-    const targetPw = password || localStorage.getItem('live_psalms_obs_ws_pw') || '';
-
-    this.closeRendererObsSocket();
-
-    // In the desktop app the main process owns the one OBS connection: it can
-    // authenticate, reconnect with backoff and validate responses.  Opening a
-    // second WebSocket here would race with it and duplicate source updates.
-    const ipc = getElectronIpc();
-    if (ipc) {
-      ipc
-        .invoke('obs-connect', { url: targetUrl, password: targetPw })
-        .then((result: { connected?: boolean; error?: string }) => {
-          if (result?.connected) {
-            this.notifyObsStatus(true);
-            this.syncObsDirectOutput(this.lastObsData);
-          } else {
-            this.notifyObsStatus(false, result?.error || 'OBS did not accept the connection.');
-          }
-        })
-        .catch((error: Error) => this.notifyObsStatus(false, error?.message));
-      return;
-    }
-
-    // Browser dev server: use the same bridge through the Vite middleware.
-    if (typeof window !== 'undefined' && typeof fetch === 'function') {
-      fetch('/api/obs/connect', {
-        method: 'POST',
-        headers: this.lanHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ url: targetUrl, password: targetPw })
-      })
-        .then(r => r.json())
-        .then(res => {
-          if (res?.connected) {
-            this.notifyObsStatus(true);
-            this.syncObsDirectOutput(this.lastObsData);
-          }
-        })
-        .catch(() => {});
-      // The Vite middleware owns the socket and source provisioning.  Opening
-      // a renderer-side WebSocket as well would duplicate the connection and
-      // its message listeners.
-      return;
-    }
-
-    try {
-      const ws = new WebSocket(targetUrl);
-      this.obsWs = ws;
-
-      ws.onmessage = async (event) => {
-        try {
-          const msg = JSON.parse(event.data);
-          // OpCode 0 = Hello from OBS WebSocket v5
-          if (msg.op === 0) {
-            const auth = msg.d?.authentication;
-            let authString: string | undefined;
-            if (auth && auth.challenge && auth.salt) {
-              authString = await this.computeObsAuthResponse(targetPw, auth.salt, auth.challenge);
-            }
-            // Send OpCode 1 = Identify
-            ws.send(JSON.stringify({
-              op: 1,
-              d: {
-                rpcVersion: 1,
-                ...(authString ? { authentication: authString } : {})
-              }
-            }));
-          } else if (msg.op === 2) {
-            // OpCode 2 = Identified (Connected!)
-            this.notifyObsStatus(true);
-            this.ensureObsTextSources();
-          }
-        } catch (e) {}
-      };
-
-      ws.onerror = () => {
-        // Only report error if the server-side bridge is also not connected
-        setTimeout(() => {
-          if (!this.obsConnected) {
-            this.notifyObsStatus(false, 'Could not connect to OBS WebSocket. Make sure OBS Studio WebSocket Server (Tools → WebSocket Server Settings) is enabled.');
-          }
-        }, 600);
-      };
-
-      ws.onclose = () => {};
-    } catch (err: any) {
-      if (!this.obsConnected) {
-        this.notifyObsStatus(false, err?.message || 'Invalid WebSocket URL');
-      }
-    }
-  }
-
-  public static disconnectObsWebSocket() {
-    const ipc = getElectronIpc();
-    if (ipc) {
-      ipc.invoke('obs-disconnect').catch(() => {});
-    } else if (typeof window !== 'undefined' && typeof fetch === 'function') {
-      fetch('/api/obs/disconnect', { method: 'POST', headers: this.lanHeaders() }).catch(() => {});
-    }
-    this.closeRendererObsSocket();
-    this.notifyObsStatus(false);
-  }
-
-  private static sendObsRequest(requestType: string, requestData: any = {}) {
-    if (!this.obsWs || this.obsWs.readyState !== WebSocket.OPEN) return;
-    this.obsWs.send(JSON.stringify({
-      op: 6,
-      d: {
-        requestType,
-        requestId: `lp-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        requestData
-      }
-    }));
-  }
-
-  private static sendObsSetInputSettings(inputName: string, inputSettings: any) {
-    this.sendObsRequest('SetInputSettings', {
-      inputName,
-      inputSettings,
-      overlay: true
-    });
-  }
-
-  public static ensureObsTextSources() {
-    if (!this.obsWs || this.obsWs.readyState !== WebSocket.OPEN) return;
-    // Query current program scene so we can auto-create LivePsalms_Slide if needed
-    const reqId = `scene-${Date.now()}`;
-    let timeout: ReturnType<typeof setTimeout> | null = null;
-    const cleanup = () => {
-      if (timeout !== null) clearTimeout(timeout);
-      timeout = null;
-      this.obsWs?.removeEventListener('message', listener);
-    };
-    const listener = (evt: MessageEvent) => {
-      try {
-        const msg = JSON.parse(evt.data);
-        if (msg.op === 7 && msg.d?.requestId === reqId && msg.d?.requestStatus?.result) {
-          const sceneName = msg.d.responseData?.currentProgramSceneName;
-          if (sceneName) {
-            const hidden = !!(this.lastObsData.isBlack || this.lastObsData.isClear);
-            const titleText = hidden ? '' : (this.lastObsData.title || '');
-            const bodyText = hidden ? '' : (this.lastObsData.content || '');
-            const subText = hidden ? '' : (this.lastObsData.subtitle || '');
-            const slideBodyText = [bodyText, subText].filter(Boolean).join('\n');
-            const tickerText = hidden ? '' : (this.lastObsData.ticker || '');
-
-            // Try both FreeType2 (Linux/macOS/Windows) and GDI+ (Windows) text sources
-            ['text_gdiplus_v2', 'text_ft2_source_v2'].forEach(inputKind => {
-              this.sendObsRequest('CreateInput', {
-                sceneName,
-                inputName: 'LivePsalms_Slide',
-                inputKind,
-                inputSettings: {
-                  text: slideBodyText,
-                  font: { face: 'Sans Serif', size: 48, flags: 1, style: 'Bold' },
-                  word_wrap: true,
-                  custom_width: 1600,
-                  drop_shadow: true,
-                  outline: true
-                },
-                sceneItemEnabled: false
-              });
-              this.sendObsRequest('CreateInput', {
-                sceneName,
-                inputName: 'LivePsalms_Title',
-                inputKind,
-                inputSettings: {
-                  text: titleText,
-                  font: { face: 'Sans Serif', size: 36, flags: 1, style: 'Bold' },
-                  word_wrap: true,
-                  custom_width: 1600,
-                  drop_shadow: true,
-                  outline: true
-                },
-                sceneItemEnabled: false
-              });
-              this.sendObsRequest('CreateInput', {
-                sceneName,
-                inputName: 'LivePsalms_Ticker',
-                inputKind,
-                inputSettings: {
-                  text: tickerText,
-                  font: { face: 'Sans Serif', size: 32, flags: 1, style: 'Bold' },
-                  word_wrap: true,
-                  custom_width: 1600,
-                  drop_shadow: true,
-                  outline: true
-                },
-                sceneItemEnabled: false
-              });
-            });
-
-            // Also update existing sources if they already exist
-            setTimeout(() => {
-              this.syncObsDirectOutput(this.lastObsData);
-            }, 300);
-          }
-          cleanup();
-        }
-      } catch (e) {}
-    };
-    this.obsWs.addEventListener('message', listener);
-    // Never leave a request listener behind when OBS does not answer.
-    timeout = setTimeout(cleanup, 3000);
-    this.obsWs.send(JSON.stringify({
-      op: 6,
-      d: {
-        requestType: 'GetCurrentProgramScene',
-        requestId: reqId
-      }
-    }));
-  }
-
-  public static syncObsDirectOutput(data: {
-    title?: string;
-    content?: string;
-    subtitle?: string;
-    ticker?: string;
-    isBlack?: boolean;
-    isClear?: boolean;
-  }) {
-    this.lastObsData = data;
-    // The desktop app owns OBS in the main process: write the Read-from-file
-    // text and push the same data over the single WebSocket connection there.
-    const ipc = getElectronIpc();
-    if (ipc) {
-      try {
-        ipc.send('write-obs-files', data);
-        ipc.invoke('obs-sync', data).catch(() => {});
-      } catch {
-        /* IPC not available after a reload */
-      }
-      return;
-    }
-
-    // Browser dev server: write files and let the Vite bridge talk to OBS.
-    if (typeof window !== 'undefined' && typeof fetch === 'function') {
-      fetch('/api/obs/sync', {
-        method: 'POST',
-        headers: this.lanHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify(data)
-      }).catch(() => {});
-      return;
-    }
-
-    // Direct WebSocket (browser only), when the dev bridge is unavailable.
-    if (this.obsConnected && this.obsWs && this.obsWs.readyState === WebSocket.OPEN) {
-      const hidden = !!(data.isBlack || data.isClear);
-      const titleText = hidden ? '' : (data.title || '');
-      const bodyText = hidden ? '' : (data.content || '');
-      const subText = hidden ? '' : (data.subtitle || '');
-      const slideBodyText = [bodyText, subText].filter(Boolean).join('\n');
-      const tickerText = hidden ? '' : (data.ticker || '');
-
-      this.sendObsSetInputSettings('LivePsalms_Slide', { text: slideBodyText });
-      this.sendObsSetInputSettings('LivePsalms_Title', { text: titleText });
-      this.sendObsSetInputSettings('LivePsalms_Ticker', { text: tickerText });
-    }
   }
 
   public static isAudienceOpen(): boolean {

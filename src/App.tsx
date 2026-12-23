@@ -28,6 +28,7 @@ import {
 import type { ContentScope, ThemeSelection } from './services/themeScope';
 import { rebindThemeSlideOverrides } from './services/slideBackground';
 import { useAudioSettings } from './hooks/useAudio';
+import { audioMonitor, type AudioLevels } from './services/audioMonitor';
 import {
   audioOutputMonitor,
   loadMonitorSettings,
@@ -76,14 +77,13 @@ import { formatCountdownText } from './utils/countdownText';
 import { StageDisplayWindow } from './components/StageDisplayWindow';
 import { LedWallOutputWindow } from './components/LedWallOutputWindow';
 import { MultiviewOutputWindow } from './components/MultiviewOutputWindow';
-import { ObsOutputWindow } from './components/ObsOutputWindow';
 import { PresentationEditor } from './presentation/PresentationEditor';
 import { presentationLibrary } from './presentation/store';
 import { presentationToPlaylistItem } from './presentation/bridge';
 import type { PresentationDocument } from './presentation/types';
 
 export const App: React.FC = () => {
-  // Check if current URL is Audience, Stage, LED Wall, or OBS window
+  // Check if current URL is Audience, Stage, LED Wall, or Multiview window
   const urlParams = new URLSearchParams(window.location.search);
   const outputMode = urlParams.get('output');
 
@@ -101,9 +101,6 @@ export const App: React.FC = () => {
   }
   if (outputMode === 'led') {
     return <LedWallOutputWindow />;
-  }
-  if (outputMode === 'obs') {
-    return <ObsOutputWindow />;
   }
   if (outputMode === 'multiview') {
     return <MultiviewOutputWindow />;
@@ -174,6 +171,30 @@ export const App: React.FC = () => {
     return () => {
       window.removeEventListener(MONITOR_SETTINGS_EVENT, sync);
       window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  // Relay the operator window's broadcast meter to standalone multiview output
+  // windows (separate renderer processes) at a UI-friendly rate.
+  useEffect(() => {
+    let pending: AudioLevels | null = null;
+    let timer: number | null = null;
+    const flush = () => {
+      timer = null;
+      if (!pending) return;
+      const levels = pending;
+      pending = null;
+      if (!BroadcastService.isMultiviewOpen()) return;
+      BroadcastService.postMessage({ type: 'AUDIO_LEVELS_UPDATE', audioLevels: levels });
+    };
+    const unsubscribe = audioMonitor.subscribeLevels(levels => {
+      if (!BroadcastService.isMultiviewOpen()) return;
+      pending = levels;
+      if (timer === null) timer = window.setTimeout(flush, 66);
+    });
+    return () => {
+      unsubscribe();
+      if (timer !== null) window.clearTimeout(timer);
     };
   }, []);
 
@@ -983,21 +1004,6 @@ export const App: React.FC = () => {
     }
   }, [countdownSeconds, isCountdownRunning, countUp, countdownEndAction]);
 
-  // Sync live slide, ticker, and emergency state directly to OBS Studio (WebSocket + Local Files)
-  useEffect(() => {
-    const tickerFormatted = activeLowerThirdText
-      ? [activeLowerThirdText.title, activeLowerThirdText.content, activeLowerThirdText.subtitle].filter(Boolean).join(' — ')
-      : '';
-    const isPureVideo = !!(liveSlide && liveSlide.backgroundType === 'video' && !liveSlide.content);
-    BroadcastService.syncObsDirectOutput({
-      title: isPureVideo ? '' : (liveSlide?.title || liveSlide?.sectionLabel || ''),
-      content: isPureVideo ? '' : (liveSlide?.content || ''),
-      subtitle: isPureVideo ? '' : (liveSlide?.subtitle || ''),
-      ticker: tickerFormatted,
-      isBlack: emergency.isBlack,
-      isClear: emergency.isClear
-    });
-  }, [liveSlide, activeLowerThirdText, emergency.isBlack, emergency.isClear]);
   // Broadcast Updates to Audience Display
   useEffect(() => {
     BroadcastService.postMessage({
@@ -1162,6 +1168,7 @@ export const App: React.FC = () => {
           countdownTitle,
           countdownOvertimeTitle
         });
+        BroadcastService.postMessage({ type: 'AUDIO_LEVELS_UPDATE', audioLevels: audioMonitor.getLevels() });
         let savedMsg: string | null = null;
         let savedFlash = false;
         try {

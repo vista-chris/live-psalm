@@ -13,6 +13,7 @@ import { FullscreenVideoPlayer } from './FullscreenVideoPlayer';
 import { ProgramFeedView } from './ProgramFeedView';
 import { AudienceCameraLayer } from './AudienceCameraLayer';
 import { PresentationLiveView } from '../presentation/PresentationSlideView';
+import { FullSlideCountdown } from './FullSlideCountdown';
 function isVideoUrl(url?: string | null, bgType?: Slide['backgroundType']): boolean {
   if (!url) return false;
   if (bgType === 'video') return true;
@@ -524,21 +525,6 @@ export const AudienceOutputWindow: React.FC = () => {
     }
   };
 
-  const formatCountdownDisplay = (secs: number) => {
-    const isOvertime = secs < 0;
-    const totalSecs = Math.abs(secs);
-    const d = Math.floor(totalSecs / 86400);
-    const h = Math.floor((totalSecs % 86400) / 3600);
-    const m = Math.floor((totalSecs % 3600) / 60);
-    const s = totalSecs % 60;
-    const base = d > 0
-      ? `${d}d ${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
-      : h > 0
-      ? `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
-      : `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-    return isOvertime ? `+${base}` : base;
-  };
-
   const showFullSlideCountdown =
     !emergency.isClear &&
     countdownState.isFullSlide &&
@@ -728,44 +714,12 @@ export const AudienceOutputWindow: React.FC = () => {
 
           {/* ── FULL-SLIDE COUNTDOWN MODE ── */}
           {showFullSlideCountdown && (
-            <div className="absolute inset-0 z-30 flex flex-col items-center justify-center text-center px-[6vw] animate-slide-fade">
-              <div
-                className="font-black uppercase tracking-[0.28em] text-white/70 bg-white/10 px-[3vw] py-[1vh] rounded-full border border-white/15 mb-[3vh] max-w-[88vw] truncate"
-                style={{ fontSize: 'clamp(0.8rem, 1.9vw, 2.1rem)' }}
-              >
-                {countdownState.remaining < 0
-                  ? (countdownState.overtimeTitle || 'IN PROGRESS')
-                  : (countdownState.title || 'SERVICE STARTING IN')}
-              </div>
-              <div
-                className={`font-mono font-black tracking-wider drop-shadow-[0_8px_30px_rgba(0,0,0,0.95)] tabular-nums ${
-                  countdownState.remaining < 0
-                    ? 'text-rose-400 '
-                    : countdownState.remaining <= 60
-                    ? 'text-amber-300 '
-                    : 'text-white'
-                }`}
-                style={{
-                  fontSize:
-                    Math.abs(countdownState.remaining) >= 86400
-                      ? 'clamp(2.5rem, 10vw, 11rem)'
-                      : Math.abs(countdownState.remaining) >= 3600
-                      ? 'clamp(3rem, 12.5vw, 14rem)'
-                      : 'clamp(4rem, 16vw, 18rem)',
-                  lineHeight: 1
-                }}
-              >
-                {formatCountdownDisplay(countdownState.remaining)}
-              </div>
-              {churchProfile.name && (
-                <div
-                  className="font-bold text-slate-300 mt-[4vh] tracking-widest uppercase opacity-80"
-                  style={{ fontSize: 'clamp(0.8rem, 1.6vw, 1.8rem)' }}
-                >
-                  {churchProfile.name}
-                </div>
-              )}
-            </div>
+            <FullSlideCountdown
+              remaining={countdownState.remaining}
+              running={countdownState.running}
+              title={countdownState.title}
+              overtimeTitle={countdownState.overtimeTitle}
+            />
           )}
 
           {/* MAIN CONTENT — only shown for text slides (hidden in Camera Only mode) */}

@@ -9,7 +9,7 @@ export const TICKER_TARGET_OPTIONS: {
   { id: 'audience', label: 'Audience screen', hint: 'Projector output' },
   { id: 'stage', label: 'Stage display', hint: 'Confidence monitor' },
   { id: 'led', label: 'LED wall', hint: 'Overflow / IMAG wall' },
-  { id: 'stream', label: 'Broadcast / OBS', hint: 'Broadcast monitor & OBS source' }
+  { id: 'stream', label: 'Broadcast', hint: 'Broadcast monitor stream overlay' }
 ];
 
 /**

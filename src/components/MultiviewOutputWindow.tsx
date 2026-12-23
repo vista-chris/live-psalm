@@ -1,7 +1,10 @@
 import React from 'react';
 import { SceneCanvas } from '../scene/SceneCanvas';
+import { sceneHasAudio } from '../scene/audioSources';
 import { sceneLibrary, useSceneLibrary } from '../scene/store';
 import { BroadcastService, type BroadcastPayload } from '../services/broadcast';
+import { audioMonitor, type AudioLevels } from '../services/audioMonitor';
+import { AudioMeterOverlay } from './AudioMeter';
 import { StorageService } from '../services/storage';
 import { resolveThemeForSlide } from '../services/themeScope';
 import { FontVaultService } from '../services/fontVault';
@@ -53,6 +56,12 @@ export const MultiviewOutputWindow: React.FC = () => {
     try { return StorageService.getSavedData().media || []; } catch { return []; }
   });
   const [countdownText, setCountdownText] = React.useState('');
+  const [audioLevels, setAudioLevels] = React.useState<AudioLevels>(() => audioMonitor.getLevels());
+  const scenesById = React.useMemo(() => {
+    const map: Record<string, (typeof scenes)[number]> = {};
+    scenes.forEach(scene => { map[scene.id] = scene; });
+    return map;
+  }, [scenes]);
 
   React.useEffect(() => {
     void FontVaultService.loadAll().then(fonts => FontVaultService.register(fonts));
@@ -74,6 +83,8 @@ export const MultiviewOutputWindow: React.FC = () => {
       else if (payload.type === 'COUNTDOWN_UPDATE') {
         setCountdownText(typeof payload.countdownRemaining === 'number'
           ? formatCountdown(payload.countdownRemaining) : '');
+      } else if (payload.type === 'AUDIO_LEVELS_UPDATE' && payload.audioLevels) {
+        setAudioLevels(payload.audioLevels);
       }
     };
     const unsubscribe = BroadcastService.subscribe(onMessage);
@@ -111,6 +122,7 @@ export const MultiviewOutputWindow: React.FC = () => {
                 outputHeight={270}
                 maxFps={15}
               />
+              {sceneHasAudio(scene, scenesById) && <AudioMeterOverlay levels={audioLevels} />}
               <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1.5 bg-gradient-to-t from-black/85 to-transparent px-2 pb-1.5 pt-5">
                 <span className={`size-1.5 rounded-full ${isProgram ? 'bg-live' : isPreview ? 'bg-preview' : 'bg-muted-foreground/60'}`} />
                 <span className="truncate text-2xs font-medium">{scene.name}</span>

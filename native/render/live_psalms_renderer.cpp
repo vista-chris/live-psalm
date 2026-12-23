@@ -2307,6 +2307,12 @@ int runControl(const std::string &sizeArgument) {
         pendingScene.layers[static_cast<size_t>(index)].blur =
             std::max(0.0f, std::min(80.0f, numeric(tokens[2], 0.0f)));
       }
+    } else if (command == "layer-mirror" && tokens.size() >= 3) {
+      const int index = static_cast<int>(numeric(tokens[1], -1.0f));
+      if (index >= 0 && static_cast<size_t>(index) < pendingScene.layers.size()) {
+        pendingScene.layers[static_cast<size_t>(index)].mirror =
+            numeric(tokens[2], 0.0f) != 0.0f;
+      }
     } else if (command == "layer-flip-vertical" && tokens.size() >= 3) {
       const int index = static_cast<int>(numeric(tokens[1], -1.0f));
       if (index >= 0 && static_cast<size_t>(index) < pendingScene.layers.size()) {

@@ -9,6 +9,7 @@ import { ProgramFeedView } from './ProgramFeedView';
 import { resolveThemeForSlide } from '../services/themeScope';
 import { resolveEffectiveBackground, themeBackgroundBlur } from '../services/slideBackground';
 import { SlideTextBands } from './SlideTextBands';
+import { FullSlideCountdown } from './FullSlideCountdown';
 
 function isVideoUrl(url?: string | null, bgType?: Slide['backgroundType']): boolean {
   if (!url) return false;
@@ -37,23 +38,6 @@ function safePlayVideo(vid: HTMLVideoElement | null) {
       vid.play().catch(() => {});
     });
   }
-}
-
-function formatCountdownDisplay(secs: number): string {
-  const total = Math.abs(secs);
-  const days = Math.floor(total / 86400);
-  const hours = Math.floor((total % 86400) / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = total % 60;
-  if (days > 0) {
-    return `${days}d ${hours.toString().padStart(2, '0')}:${minutes
-      .toString()
-      .padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-  }
-  if (hours > 0) {
-    return `${hours}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-  }
-  return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
 }
 
 export const LedWallOutputWindow: React.FC = () => {
@@ -437,36 +421,13 @@ export const LedWallOutputWindow: React.FC = () => {
 
           {/* FULL-SLIDE COUNTDOWN */}
           {showFullSlideCountdown && (
-            <div className="absolute inset-0 z-40 flex flex-col items-center justify-center text-center px-[6vw] animate-slide-fade">
-              <div
-                className="font-black uppercase tracking-[0.28em] text-white/70 bg-white/10 px-[3vw] py-[1vh] rounded-full border border-white/15 mb-[3vh] max-w-[88vw] truncate"
-                style={{ fontSize: 'clamp(0.8rem, 1.9vw, 2.1rem)' }}
-              >
-                {countdownState.remaining < 0
-                  ? countdownState.overtimeTitle || 'IN PROGRESS'
-                  : countdownState.title || 'SERVICE STARTING IN'}
-              </div>
-              <div
-                className={`font-mono font-black tracking-wider drop-shadow-[0_8px_30px_rgba(0,0,0,0.95)] tabular-nums ${
-                  countdownState.remaining < 0
-                    ? 'text-rose-400'
-                    : countdownState.remaining <= 60
-                    ? 'text-amber-300'
-                    : 'text-white'
-                }`}
-                style={{
-                  fontSize:
-                    Math.abs(countdownState.remaining) >= 86400
-                      ? 'clamp(2.5rem, 10vw, 11rem)'
-                      : Math.abs(countdownState.remaining) >= 3600
-                      ? 'clamp(3rem, 12.5vw, 14rem)'
-                      : 'clamp(4rem, 16vw, 18rem)',
-                  lineHeight: 1
-                }}
-              >
-                {formatCountdownDisplay(countdownState.remaining)}
-              </div>
-            </div>
+            <FullSlideCountdown
+              remaining={countdownState.remaining}
+              running={countdownState.running}
+              title={countdownState.title}
+              overtimeTitle={countdownState.overtimeTitle}
+              layerClassName="z-40"
+            />
           )}
 
           {/* LIVE TICKER CRAWL — only when the LED wall is a selected target */}

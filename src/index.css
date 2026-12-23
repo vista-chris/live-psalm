@@ -331,6 +331,42 @@
     padding-left: 100%;
     animation: crawlLine 22s linear infinite;
   }
+
+  /* Final-ten-seconds full-slide countdown: restart on every tick via React key. */
+  .lp-countdown-pulse {
+    animation: lpCountdownPulse 0.92s cubic-bezier(0.16, 1, 0.3, 1) both;
+    will-change: transform, filter;
+  }
+
+  .lp-countdown-heading-flash {
+    animation: lpCountdownHeadingFlash 0.9s ease-out both;
+  }
+}
+
+@keyframes lpCountdownPulse {
+  0% {
+    transform: scale(1);
+    filter: brightness(1.65) drop-shadow(0 0 36px rgba(253, 224, 71, 0.85));
+  }
+  28% {
+    transform: scale(1.13);
+    filter: brightness(1.5) drop-shadow(0 0 48px rgba(253, 224, 71, 0.75));
+  }
+  100% {
+    transform: scale(1);
+    filter: brightness(1) drop-shadow(0 0 0 rgba(253, 224, 71, 0));
+  }
+}
+
+@keyframes lpCountdownHeadingFlash {
+  0% {
+    color: rgb(254 240 138);
+    text-shadow: 0 0 34px rgba(253, 224, 71, 0.8);
+  }
+  100% {
+    color: rgba(255, 255, 255, 0.9);
+    text-shadow: 0 4px 24px rgba(0, 0, 0, 0.75);
+  }
 }
 
 @keyframes slideFadeIn {

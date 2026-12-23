@@ -397,9 +397,12 @@ function drawBrowserElement(ctx: CanvasRenderingContext2D, element: BrowserEleme
   ctx.fillRect(frame.x, frame.y, frame.width, frame.height);
   const blur = Math.min(40, Math.max(0, element.blur ?? 0));
   if (blur > 0) ctx.filter = `blur(${blur}px)`;
-  if (element.flipVertical) {
-    ctx.translate(0, frame.y * 2 + frame.height);
-    ctx.scale(1, -1);
+  if (element.mirror || element.flipVertical) {
+    ctx.translate(
+      frame.x + (element.mirror ? frame.width : 0),
+      frame.y + (element.flipVertical ? frame.height : 0)
+    );
+    ctx.scale(element.mirror ? -1 : 1, element.flipVertical ? -1 : 1);
   }
   ctx.drawImage(
     image,

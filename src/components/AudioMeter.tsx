@@ -130,6 +130,21 @@ export const AudioMeter: React.FC<AudioMeterProps> = ({
   );
 };
 
+/** Stereo meter overlay for projected canvases and multiview scene tiles. */
+export const AudioMeterOverlay: React.FC<{ levels: AudioLevels; className?: string }> = ({
+  levels,
+  className
+}) => (
+  <div
+    className={cn(
+      'pointer-events-none absolute bottom-1.5 right-1.5 top-1.5 z-30 flex items-end rounded-sm bg-black/45 p-1',
+      className
+    )}
+  >
+    <AudioMeter levels={levels} className="h-full" />
+  </div>
+);
+
 /** Small labelled meter used inside the stream setup dialog. */
 export const AudioMeterRow: React.FC<{ levels: AudioLevels }> = ({ levels }) => (
   <div className="flex items-center gap-3">

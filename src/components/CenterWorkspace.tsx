@@ -39,7 +39,7 @@ import { Input } from './ui/input';
 import { Badge } from './ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { EmptyState } from './ui/primitives';
-import { AudioMeter } from './AudioMeter';
+import { AudioMeterOverlay } from './AudioMeter';
 import { LiveSceneMediaControls } from './LiveSceneMediaControls';
 import { AudienceCameraLayer } from './AudienceCameraLayer';
 import { useAudioLevels, useAudioSettings, useStreamStatus } from '../hooks/useAudio';
@@ -380,11 +380,7 @@ export const SlideCanvas: React.FC<{
  */
 const BroadcastAudioMeterOverlay: React.FC = React.memo(() => {
   const levels = useAudioLevels();
-  return (
-    <div className="absolute bottom-1.5 right-1.5 top-1.5 z-30 flex items-end rounded-sm bg-black/45 p-1">
-      <AudioMeter levels={levels} className="h-full" />
-    </div>
-  );
+  return <AudioMeterOverlay levels={levels} />;
 });
 
 const BroadcastAudioDbReadout: React.FC = React.memo(() => {

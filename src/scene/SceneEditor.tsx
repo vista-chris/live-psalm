@@ -1897,6 +1897,14 @@ const SourceProperties: React.FC<{
           />
         </Field>
         <div className="flex items-center justify-between">
+          <Label className="text-2xs">Mirror</Label>
+          <Switch
+            checked={element.mirror === true}
+            onCheckedChange={mirror => onChange({ mirror } as Partial<SourceElement>)}
+            aria-label={/^ndi:\/\//i.test(element.url) ? 'Mirror NDI' : 'Mirror browser'}
+          />
+        </div>
+        <div className="flex items-center justify-between">
           <Label className="text-2xs">Flip vertically</Label>
           <Switch
             checked={element.flipVertical === true}

@@ -13,7 +13,6 @@ const {
   extractToken,
   BROADCAST_MESSAGE_ROLES
 } = require('./local-auth.cjs');
-const { ObsService, parseObsEndpoint } = require('./obs-service.cjs');
 const { NdiReceiverManager } = require('./ndi-receiver-manager.cjs');
 const { BroadcastDiagnostics } = require('./broadcast-diagnostics.cjs');
 const { attachRendererLifecycle } = require('./renderer-lifecycle.cjs');
@@ -102,8 +101,6 @@ if (!linuxSandbox.available) {
 
 /** Session tokens for the LAN output/control server. */
 const localAuth = new LocalAuth();
-/** One OBS Studio bridge for the whole app (see electron/obs-service.cjs). */
-let obsService = null;
 let ndiReceivers = null;
 const lanRateLimiter = new RateLimiter({ limit: 120, windowMs: 60_000 });
 const broadcastRateLimiter = new RateLimiter({ limit: 60, windowMs: 60_000 });
@@ -199,48 +196,6 @@ const broadcastSessions = new BroadcastSessionRegistry({
   onSessionFinalized: (session, info) => broadcastDiagnostics.observeFinalized(session, info)
 });
 
-// Default directory for Direct OBS File Output (Text GDI+ Read-from-file integration)
-function getObsOutputDir() {
-  try {
-    const docsDir = app.getPath('documents');
-    return path.join(docsDir, 'LivePsalms-OBS');
-  } catch (e) {
-    return path.join(os.homedir(), 'LivePsalms-OBS');
-  }
-}
-
-function writeObsDirectFiles(data = {}) {
-  try {
-    const outDir = getObsOutputDir();
-    if (!fs.existsSync(outDir)) {
-      fs.mkdirSync(outDir, { recursive: true });
-    }
-    const isHidden = data.isBlack || data.isClear;
-    const slideTitle = isHidden ? '' : (data.title || '');
-    const slideContent = isHidden ? '' : (data.content || '');
-    const slideSubtitle = isHidden ? '' : (data.subtitle || '');
-    const tickerText = isHidden ? '' : (data.ticker || '');
-    const combinedSlide = [slideTitle, slideContent, slideSubtitle].filter(Boolean).join('\n');
-
-    fs.writeFileSync(path.join(outDir, 'live_title.txt'), slideTitle, 'utf-8');
-    fs.writeFileSync(path.join(outDir, 'live_slide.txt'), slideContent, 'utf-8');
-    fs.writeFileSync(path.join(outDir, 'live_subtitle.txt'), slideSubtitle, 'utf-8');
-    fs.writeFileSync(path.join(outDir, 'live_combined.txt'), combinedSlide, 'utf-8');
-    fs.writeFileSync(path.join(outDir, 'lower_third.txt'), tickerText, 'utf-8');
-    fs.writeFileSync(path.join(outDir, 'obs_state.json'), JSON.stringify({
-      title: slideTitle,
-      content: slideContent,
-      subtitle: slideSubtitle,
-      ticker: tickerText,
-      updatedAt: Date.now()
-    }, null, 2), 'utf-8');
-    return { success: true, dir: outDir };
-  } catch (err) {
-    console.warn('Error writing OBS direct files:', err.message);
-    return { success: false, error: err.message };
-  }
-}
-
 // Bounded SSE fan-out with a replay cache for newly connected displays.
 // See electron/sse-hub.cjs: a slow client can no longer grow the app's memory.
 const sseHub = new SseHub({
@@ -330,7 +285,7 @@ function tokenByLabel(label) {
   return '';
 }
 
-/** Tokenised URLs for the operator screen (Settings -> OBS and network). */
+/** Tokenised URLs for the operator screen (Settings -> NDI and network). */
 function getPairingInfo() {
   const byLabel = tokenByLabel;
   const host = getLocalIpAddresses()[0] || '127.0.0.1';
@@ -571,7 +526,7 @@ function startLocalNetworkServer() {
             error:
               apiAuth.reason === 'insufficient-role'
                 ? 'This link is read-only. Use the remote-control link from Live Psalms to control the service.'
-                : 'Missing or expired display token. Open Settings -> OBS and network in Live Psalms and use the links shown there.'
+                : 'Missing or expired display token. Open Settings -> NDI and network in Live Psalms and use the links shown there.'
           });
           return;
         }
@@ -588,7 +543,7 @@ function startLocalNetworkServer() {
         return;
       }
 
-      // SSE endpoint for real-time wireless network display sync (Stage tablets, Audience, LED walls, OBS)
+      // SSE endpoint for real-time wireless network display sync (Stage tablets, Audience, LED walls)
       if (pathname === '/api/events') {
         res.writeHead(200, {
           'Content-Type': 'text/event-stream',
@@ -658,79 +613,6 @@ function startLocalNetworkServer() {
             }
           }
           sendJson(res, 200, { ok: true });
-        });
-        return;
-      }
-
-      // Direct JSON state endpoint for OBS / external integrations
-      if (pathname === '/api/obs/state') {
-        const outDir = getObsOutputDir();
-        const statePath = path.join(outDir, 'obs_state.json');
-        let jsonStr = JSON.stringify({ title: '', content: '', subtitle: '', ticker: '' });
-        if (fs.existsSync(statePath)) {
-          try { jsonStr = fs.readFileSync(statePath, 'utf-8'); } catch (e) {}
-        }
-        res.writeHead(200, {
-          'Content-Type': 'application/json',
-          'Cache-Control': 'no-cache',
-          'Access-Control-Allow-Origin': '*'
-        });
-        res.end(jsonStr, 'utf-8');
-        return;
-      }
-
-      if (pathname === '/api/obs/connect' && req.method === 'POST') {
-        if (!ensureRole(req, res, parsedUrl, 'operator')) return;
-        readJsonBody(req, res, 16 * 1024, async (_err, data = {}) => {
-          if (!obsService) {
-            sendJson(res, 503, { connected: false, error: 'OBS bridge is not available.' });
-            return;
-          }
-          const url = typeof data.url === 'string' && data.url ? data.url : obsService.url;
-          const password = typeof data.password === 'string' ? data.password : '';
-          try {
-            const result = await obsService.connect({ url, password, persist: true });
-            sendJson(res, 200, result);
-          } catch (error) {
-            sendJson(res, 200, { connected: false, error: error.message });
-          }
-        });
-        return;
-      }
-
-      if (pathname === '/api/obs/disconnect' && req.method === 'POST') {
-        if (!ensureRole(req, res, parsedUrl, 'operator')) return;
-        if (obsService) await obsService.disconnect();
-        sendJson(res, 200, { connected: false });
-        return;
-      }
-
-      if (pathname === '/api/obs/sync' && req.method === 'POST') {
-        if (!ensureRole(req, res, parsedUrl, 'operator')) return;
-        readJsonBody(req, res, MAX_BROADCAST_BODY_BYTES, async (_err, data = {}) => {
-          const dir = writeObsDirectFiles(data);
-          if (!obsService) {
-            sendJson(res, 200, { ok: true, dir, obsConnected: false });
-            return;
-          }
-          try {
-            const result = await obsService.push(data);
-            sendJson(res, 200, { ok: true, dir, obsConnected: result.connected });
-          } catch (error) {
-            sendJson(res, 200, { ok: false, dir, obsConnected: false, error: error.message });
-          }
-        });
-        return;
-      }
-
-      if (pathname === '/api/obs/info' && req.method === 'GET') {
-        if (!ensureRole(req, res, parsedUrl, 'monitor')) return;
-        sendJson(res, 200, {
-          obsOutputDir: getObsOutputDir(),
-          networkIps: getLocalIpAddresses(),
-          obsConnected: Boolean(obsService && obsService.status().connected),
-          obsState: obsService ? obsService.status().state : 'unavailable',
-          obsError: obsService ? obsService.status().error || null : null
         });
         return;
       }
@@ -1162,44 +1044,6 @@ registerHandle('regenerate-pairing-tokens', () => {
   return getPairingInfo();
 });
 
-registerHandle('get-obs-status', () =>
-  obsService ? obsService.status() : { connected: false, state: 'unavailable', enabled: false }
-);
-
-registerHandle('obs-set-enabled', async (_event, enabled) => {
-  if (!obsService) {
-    return { connected: false, enabled: false, state: 'unavailable', error: 'OBS bridge is not available.' };
-  }
-  const status = await obsService.setEnabled(Boolean(enabled));
-  // Turning the integration back on should connect when OBS is already up,
-  // without making the operator press Connect as well.
-  if (status.enabled) probeObsAndConnect();
-  return status;
-});
-
-registerHandle('obs-connect', async (_event, options = {}) => {
-  if (!obsService) return { connected: false, error: 'OBS bridge is not available.' };
-  const url = typeof options.url === 'string' && options.url ? options.url : obsService.url;
-  const password = typeof options.password === 'string' ? options.password : '';
-  return obsService.connect({ url, password, persist: true });
-});
-
-registerHandle('obs-disconnect', async () => {
-  if (!obsService) return { connected: false };
-  return obsService.disconnect();
-});
-
-registerHandle('obs-sync', async (_event, data = {}) => {
-  writeObsDirectFiles(data);
-  if (!obsService) return { ok: true, obsConnected: false };
-  try {
-    const result = await obsService.push(data);
-    return { ok: true, obsConnected: result.connected };
-  } catch (error) {
-    return { ok: false, error: error.message, obsConnected: false };
-  }
-});
-
 registerHandle('get-window-status', () => ({
   audience: !!(audienceWindow && !audienceWindow.isDestroyed()),
   stage: !!(stageWindow && !stageWindow.isDestroyed()),
@@ -1332,19 +1176,6 @@ registerOn('close-led-window', () => {
     ledWindow.close();
   }
   ledWindow = null;
-});
-
-// Direct OBS File Feed IPC Handlers
-registerHandle('get-obs-output-dir', () => {
-  const dir = getObsOutputDir();
-  if (!fs.existsSync(dir)) {
-    try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {}
-  }
-  return dir;
-});
-
-registerOn('write-obs-files', (_event, data) => {
-  writeObsDirectFiles(data);
 });
 
 // ---------------------------------------------------------------- ffmpeg
@@ -2339,17 +2170,24 @@ registerHandle('detect-encoders', async () => {
     return cRes.encoders;
   }
   return new Promise((resolve) => {
-    execFile(ffmpegPath, ['-hide_banner', '-encoders'], (err, stdout = '') => {
-      if (err) {
-        resolve(['libx264']);
-        return;
+    execFile(
+      ffmpegPath,
+      ['-hide_banner', '-encoders'],
+      { timeout: 5000, windowsHide: true },
+      async (err, stdout = '') => {
+        if (err) {
+          resolve(['libx264']);
+          return;
+        }
+        const candidates = ['h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_vaapi', 'h264_v4l2m2m'].filter(
+          enc => stdout.includes(enc)
+        );
+        const usable = await Promise.all(
+          candidates.map(async enc => ((await encoderUsable(ffmpegPath, enc)) ? enc : null))
+        );
+        resolve(['libx264', ...usable.filter(Boolean)]);
       }
-      const available = ['libx264'];
-      if (stdout.includes('h264_nvenc')) available.push('h264_nvenc');
-      if (stdout.includes('h264_vaapi')) available.push('h264_vaapi');
-      if (stdout.includes('h264_qsv')) available.push('h264_qsv');
-      resolve(available);
-    });
+    );
   });
 });
 
@@ -3090,31 +2928,6 @@ app.on('before-quit', (event) => {
   });
 });
 
-// OBS owns a WebSocket plus reconnect timers.  Hold the first quit until the
-// service has detached its listeners and sent a clean WebSocket close so OBS
-// does not keep a dead client and the next launch starts from a known state.
-let quitObsCleanupDone = false;
-let quitObsCleanupPromise = null;
-app.on('before-quit', (event) => {
-  if (quitObsCleanupDone || !obsService) return;
-  event.preventDefault();
-  if (quitObsCleanupPromise) return;
-  quitObsCleanupPromise = Promise.resolve()
-    .then(() => obsService.disconnect())
-    .catch((error) => {
-      console.warn(
-        `[obs] shutdown during app quit failed: ${
-          error && error.message ? error.message : String(error)
-        }`
-      );
-    })
-    .finally(() => {
-      quitObsCleanupDone = true;
-      quitObsCleanupPromise = null;
-      app.quit();
-    });
-});
-
 registerHandle('benchmark-native-engine', async (_event, opts) => {
   const w = String(opts?.width || 1920);
   const h = String(opts?.height || 1080);
@@ -3181,33 +2994,6 @@ registerHandle('get-native-media-devices', async () => {
   return result;
 });
 
-/**
- * Connect to OBS only when something is actually listening on its WebSocket
- * port.  Called at startup and when the operator re-enables the integration.
- */
-function probeObsAndConnect() {
-  if (!obsService || obsService.enabled === false) return;
-  const endpoint = parseObsEndpoint(obsService.url) || { host: '127.0.0.1', port: 4455 };
-  const socket = net.connect({ port: endpoint.port, host: endpoint.host });
-  let settled = false;
-  const finish = (open) => {
-    if (settled) return;
-    settled = true;
-    socket.destroy();
-    if (open) {
-      try {
-        obsService.autoConnect();
-      } catch {
-        /* OBS is optional */
-      }
-    }
-  };
-  socket.setTimeout(1200);
-  socket.once('connect', () => finish(true));
-  socket.once('timeout', () => finish(false));
-  socket.once('error', () => finish(false));
-}
-
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   await getConnectedDisplaysList().catch(() => {});
@@ -3265,23 +3051,8 @@ app.whenReady().then(async () => {
     });
   } catch (e) {}
 
-  obsService = new ObsService({
-    configPath: path.join(app.getPath('userData'), 'obs-connection.json'),
-    overlayUrl: () => {
-      // A Browser source needs a LAN URL, not file://; the OBS output page
-      // reads the event stream and therefore needs the display token.
-      const token = tokenByLabel('Displays');
-      const host = getLocalIpAddresses()[0] || '127.0.0.1';
-      return `http://${host}:${localNetworkPort}/?output=obs&token=${encodeURIComponent(token)}`;
-    }
-  });
-
   createMainWindow();
   startLocalNetworkServer();
-  // Try OBS in the background, but only when something is listening on the
-  // OBS port.  Blindly connecting (the old behaviour) produced a reconnect
-  // loop and log noise on every machine without OBS.
-  setTimeout(() => probeObsAndConnect(), 1500);
 
   const broadcastDisplayChange = async () => {
     const list = await getConnectedDisplaysList();

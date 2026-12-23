@@ -3,7 +3,11 @@ import { MonitorPlay, X } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
 import { SceneCanvas } from './SceneCanvas';
+import { sceneHasAudio } from './audioSources';
 import { sceneLibrary, useSceneLibrary } from './store';
+import { useAudioLevels } from '../hooks/useAudio';
+import { audioMonitor } from '../services/audioMonitor';
+import { AudioMeterOverlay } from '../components/AudioMeter';
 import type { MediaAsset, Slide, Theme } from '../types/presentation';
 
 interface SceneMultiviewProps {
@@ -31,6 +35,18 @@ export const SceneMultiview: React.FC<SceneMultiviewProps> = ({
   countdownText
 }) => {
   const { scenes, activeSceneId, previewSceneId } = useSceneLibrary();
+  const audioLevels = useAudioLevels();
+  const scenesById = React.useMemo(() => {
+    const map: Record<string, (typeof scenes)[number]> = {};
+    scenes.forEach(scene => { map[scene.id] = scene; });
+    return map;
+  }, [scenes]);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    audioMonitor.retain();
+    return () => audioMonitor.release();
+  }, [isOpen]);
 
   React.useEffect(() => {
     if (!isOpen) return;
@@ -100,6 +116,7 @@ export const SceneMultiview: React.FC<SceneMultiviewProps> = ({
                   outputWidth={640}
                   outputHeight={360}
                 />
+                {sceneHasAudio(scene, scenesById) && <AudioMeterOverlay levels={audioLevels} />}
               </div>
               <div className="absolute left-1.5 top-1.5 flex items-center gap-1">
                 {isProgram && <Badge variant="live">PGM</Badge>}

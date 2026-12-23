@@ -2226,7 +2226,6 @@ export class StorageService {
       apiBibleEnabled: false, // OFF by default as requested by user
       networkServerPort: 3000,
       churchProfile: profile,
-      obsAlphaBackground: false,
       ...DEFAULT_NDI_SETTINGS
     };
   }

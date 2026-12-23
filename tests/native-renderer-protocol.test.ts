@@ -318,6 +318,27 @@ describe('native renderer protocol', () => {
       .not.toContain('layer-flip-vertical 0 1');
   });
 
+  it('serializes horizontal mirror for browser and NDI source layers', () => {
+    const ndi = createNdiElement('Studio Camera', { mirror: true });
+    const ndiResult = buildNativeSceneProtocol(createScene('Mirrored NDI', { elements: [ndi] }), {
+      resolvedNdiById: { [ndi.id]: 'http://127.0.0.1:4567/raw' }
+    });
+    expect(ndiResult.supported).toBe(true);
+    expect(ndiResult.lines).toContain('layer-mirror 0 1');
+
+    const browser = createBrowserElement({ url: 'https://example.com', mirror: true });
+    const browserResult = buildNativeSceneProtocol(createScene('Mirrored browser', { elements: [browser] }), {
+      resolvedBrowserById: { [browser.id]: 'http://127.0.0.1:5678/browser/abc/raw' }
+    });
+    expect(browserResult.supported).toBe(true);
+    expect(browserResult.lines).toContain('layer-mirror 0 1');
+
+    const normal = createBrowserElement({ url: 'https://example.com' });
+    expect(buildNativeSceneProtocol(createScene('Normal browser', { elements: [normal] }), {
+      resolvedBrowserById: { [normal.id]: 'http://127.0.0.1:5678/browser/abc/raw' }
+    }).lines).not.toContain('layer-mirror 0 1');
+  });
+
   it('serializes native scene transition types and duration', () => {
     const base = createScene('Transitions', {
       elements: [],

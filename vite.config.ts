@@ -4,7 +4,6 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { execFile } from 'child_process';
-import { createRequire } from 'module';
 
 const sseClients = new Set<any>();
 const cachedPayloads = new Map<string, any>();
@@ -24,76 +23,14 @@ if (process.platform === 'win32') {
   process.env.TMP = buildTemp;
 }
 
-// OBS Studio bridge: the same implementation the packaged app uses
-// (electron/obs-service.cjs), so authentication, reconnection, response
-// validation and source de-duplication behave identically in both places.
-const requireCjs = createRequire(import.meta.url);
-const { ObsService } = requireCjs('./electron/obs-service.cjs');
-
-let obsService: any = null;
-
-function getObsService() {
-  if (!obsService) {
-    obsService = new ObsService({
-      configPath: path.join(os.homedir(), '.live-psalms', 'obs-connection-dev.json'),
-      overlayUrl: () => {
-        const host = getLocalIps()[0] || '127.0.0.1';
-        return `http://${host}:3000/?output=obs`;
-      }
-    });
-  }
-  return obsService;
-}
-
-function getObsOutputDir() {
+function getMediaOutputDir() {
   const docsDir = path.join(os.homedir(), 'Documents');
   const base = fs.existsSync(docsDir) ? docsDir : os.homedir();
-  const outDir = path.join(base, 'LivePsalms-OBS');
+  const outDir = path.join(base, 'LivePsalms-Media');
   if (!fs.existsSync(outDir)) {
     try { fs.mkdirSync(outDir, { recursive: true }); } catch (e) {}
   }
   return outDir;
-}
-
-function getLocalIps() {
-  const interfaces = os.networkInterfaces();
-  const ips: string[] = [];
-  for (const name of Object.keys(interfaces)) {
-    for (const net of interfaces[name] || []) {
-      if (net.family === 'IPv4' && !net.internal) {
-        ips.push(net.address);
-      }
-    }
-  }
-  return ips.length > 0 ? ips : ['127.0.0.1'];
-}
-
-function writeObsDirectFiles(data: any = {}) {
-  try {
-    const outDir = getObsOutputDir();
-    const isHidden = data.isBlack || data.isClear;
-    const slideTitle = isHidden ? '' : (data.title || '');
-    const slideContent = isHidden ? '' : (data.content || '');
-    const slideSubtitle = isHidden ? '' : (data.subtitle || '');
-    const tickerText = isHidden ? '' : (data.ticker || '');
-    const combinedSlide = [slideTitle, slideContent, slideSubtitle].filter(Boolean).join('\n');
-
-    fs.writeFileSync(path.join(outDir, 'live_title.txt'), slideTitle, 'utf-8');
-    fs.writeFileSync(path.join(outDir, 'live_slide.txt'), slideContent, 'utf-8');
-    fs.writeFileSync(path.join(outDir, 'live_subtitle.txt'), slideSubtitle, 'utf-8');
-    fs.writeFileSync(path.join(outDir, 'live_combined.txt'), combinedSlide, 'utf-8');
-    fs.writeFileSync(path.join(outDir, 'lower_third.txt'), tickerText, 'utf-8');
-    fs.writeFileSync(path.join(outDir, 'obs_state.json'), JSON.stringify({
-      title: slideTitle,
-      content: slideContent,
-      subtitle: slideSubtitle,
-      ticker: tickerText,
-      updatedAt: Date.now()
-    }, null, 2), 'utf-8');
-    return outDir;
-  } catch (e) {
-    return getObsOutputDir();
-  }
 }
 
 export default defineConfig({
@@ -101,56 +38,10 @@ export default defineConfig({
   plugins: [
     react(),
     {
-      name: 'live-psalms-obs-and-sse-bridge',
+      name: 'live-psalms-sse-bridge',
       configureServer(server) {
-        // Initialize OBS directory & empty files on startup, then try OBS in
-        // the background once.  Never block the dev server on it.
-        writeObsDirectFiles({});
-        setTimeout(() => {
-          try {
-            getObsService().autoConnect();
-          } catch {
-            /* OBS is optional */
-          }
-        }, 1000);
-
         server.middlewares.use((req, res, next) => {
           const url = req.url?.split('?')[0] || '';
-
-          if (url === '/api/obs/connect' && req.method === 'POST') {
-            let body = '';
-            req.on('data', chunk => { body += chunk; });
-            req.on('end', async () => {
-              const service = getObsService();
-              let targetUrl = service.url;
-              let password = '';
-              try {
-                const parsed = JSON.parse(body || '{}');
-                if (parsed.url) targetUrl = String(parsed.url);
-                if (typeof parsed.password === 'string') password = parsed.password;
-              } catch (e) {}
-              try {
-                const result = await service.connect({ url: targetUrl, password, persist: true });
-                res.writeHead(200, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify(result));
-              } catch (error: any) {
-                res.writeHead(200, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ connected: false, error: error?.message || 'OBS connection failed.' }));
-              }
-            });
-            return;
-          }
-
-          if (url === '/api/obs/disconnect' && req.method === 'POST') {
-            getObsService()
-              .disconnect()
-              .catch(() => {})
-              .finally(() => {
-                res.writeHead(200, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ connected: false }));
-              });
-            return;
-          }
 
           if (url === '/api/system/displays' && req.method === 'GET') {
             if (process.platform === 'linux') {
@@ -280,30 +171,12 @@ export default defineConfig({
             return;
           }
 
-          if (url === '/api/obs/sync' && req.method === 'POST') {
-            let body = '';
-            req.on('data', chunk => { body += chunk; });
-            req.on('end', async () => {
-              let dir = getObsOutputDir();
-              let obsConnected = false;
-              try {
-                const data = JSON.parse(body);
-                dir = writeObsDirectFiles(data);
-                const result = await getObsService().push(data);
-                obsConnected = Boolean(result?.connected);
-              } catch (e) {}
-              res.writeHead(200, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ ok: true, dir, obsConnected }));
-            });
-            return;
-          }
-
           if (url === '/api/media/upload' && req.method === 'POST') {
             const queryStr = req.url?.split('?')[1] || '';
             const params = new URLSearchParams(queryStr);
             const rawName = params.get('name') || `media-${Date.now()}.mp4`;
             const safeName = `${Date.now()}-${rawName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-            const mediaDir = path.join(getObsOutputDir(), 'media');
+            const mediaDir = path.join(getMediaOutputDir(), 'media');
             if (!fs.existsSync(mediaDir)) {
               try { fs.mkdirSync(mediaDir, { recursive: true }); } catch (e) {}
             }
@@ -324,7 +197,7 @@ export default defineConfig({
           if (url.startsWith('/api/media/') && req.method === 'GET') {
             const filename = decodeURIComponent(url.replace('/api/media/', ''));
             const safeFilename = path.basename(filename);
-            const mediaDir = path.join(getObsOutputDir(), 'media');
+            const mediaDir = path.join(getMediaOutputDir(), 'media');
             const filePath = path.join(mediaDir, safeFilename);
             if (!fs.existsSync(filePath)) {
               res.writeHead(404);
@@ -368,34 +241,6 @@ export default defineConfig({
               });
               fs.createReadStream(filePath).pipe(res);
             }
-            return;
-          }
-
-          if (url === '/api/obs/info' && req.method === 'GET') {
-            const status = getObsService().status();
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({
-              obsOutputDir: getObsOutputDir(),
-              networkIps: getLocalIps(),
-              obsConnected: Boolean(status?.connected),
-              obsState: status?.state,
-              obsError: status?.error || null
-            }));
-            return;
-          }
-
-          if (url === '/api/obs/state' && req.method === 'GET') {
-            const statePath = path.join(getObsOutputDir(), 'obs_state.json');
-            let jsonStr = JSON.stringify({ title: '', content: '', subtitle: '', ticker: '' });
-            if (fs.existsSync(statePath)) {
-              try { jsonStr = fs.readFileSync(statePath, 'utf-8'); } catch (e) {}
-            }
-            res.writeHead(200, {
-              'Content-Type': 'application/json',
-              'Cache-Control': 'no-cache',
-              'Access-Control-Allow-Origin': '*'
-            });
-            res.end(jsonStr);
             return;
           }
 

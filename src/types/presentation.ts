@@ -351,7 +351,6 @@ export interface AppSettings {
   apiBibleEnabled: boolean;
   networkServerPort: number;
   churchProfile: ChurchProfile;
-  obsAlphaBackground: boolean;
   audienceViewMode?: AudienceViewMode;
   stageViewMode?: AudienceViewMode;
   defaultTransition?: TransitionType;

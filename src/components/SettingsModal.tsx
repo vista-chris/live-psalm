@@ -22,7 +22,6 @@ import { Label } from './ui/label';
 import { Field, FieldGroup } from './ui/field';
 import { Switch } from './ui/switch';
 import { Slider } from './ui/slider';
-import { Badge } from './ui/badge';
 import { Separator } from './ui/separator';
 import { Kbd } from './ui/primitives';
 import {
@@ -54,7 +53,7 @@ interface SettingsModalProps {
   onResetDefaults: () => void;
 }
 
-type SettingsTab = 'profile' | 'projection' | 'io' | 'api' | 'obs' | 'shortcuts' | 'backup';
+type SettingsTab = 'profile' | 'projection' | 'io' | 'api' | 'network' | 'shortcuts' | 'backup';
 
 const OUTPUT_ROWS = [
   { key: 'audience' as const, label: 'Audience output' },
@@ -62,6 +61,15 @@ const OUTPUT_ROWS = [
   { key: 'led' as const, label: 'LED wall' },
   { key: 'multiview' as const, label: 'Multiview' }
 ];
+
+const VIDEO_ENCODER_LABELS: Record<string, string> = {
+  libx264: 'x264 (CPU, safest)',
+  h264_nvenc: 'NVIDIA NVENC',
+  h264_qsv: 'Intel Quick Sync',
+  h264_amf: 'AMD AMF',
+  h264_vaapi: 'VA-API (Linux)',
+  h264_v4l2m2m: 'V4L2 M2M (Linux)'
+};
 
 const SHORTCUTS = [
   { keys: 'Space / → / ↓', description: 'Next slide and take it live' },
@@ -108,16 +116,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     remoteControl?: string;
     expiresAt?: number;
   } | null>(null);
-  const [obsWsUrl, setObsWsUrl] = useState<string>(
-    () => localStorage.getItem('live_psalms_obs_ws_url') || 'ws://127.0.0.1:4455'
-  );
-  const [obsWsPassword, setObsWsPassword] = useState<string>(
-    () => localStorage.getItem('live_psalms_obs_ws_pw') || ''
-  );
-  const [obsConnected, setObsConnected] = useState<boolean>(() => BroadcastService.isObsConnected());
-  const [obsEnabled, setObsEnabled] = useState<boolean>(() => BroadcastService.isObsEnabled());
-  const [obsError, setObsError] = useState<string>('');
-  const [obsOutputDir, setObsOutputDir] = useState<string>('~/Documents/LivePsalms-OBS');
   const [copiedKey, setCopiedKey] = useState<string>('');
   const [backupNotice, setBackupNotice] = useState<string>('');
   const [profileNotice, setProfileNotice] = useState<string>('');
@@ -143,6 +141,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [streamEncoder, setStreamEncoder] = useState<string>(
     () => localStorage.getItem('live_psalms_stream_encoder') || 'libx264'
   );
+  const [availableEncoders, setAvailableEncoders] = useState<string[]>(['libx264']);
+  const [encodersDetecting, setEncodersDetecting] = useState(false);
+
+  // Ask the main process which encoders actually initialise on this machine;
+  // ffmpeg lists NVENC/QSV/AMF regardless of the installed GPU.
+  useEffect(() => {
+    if (!isOpen) return;
+    const ipc = getElectronIpc();
+    if (!ipc) {
+      setAvailableEncoders(['libx264']);
+      return;
+    }
+    let cancelled = false;
+    setEncodersDetecting(true);
+    ipc
+      .invoke('detect-encoders')
+      .then((encs: unknown) => {
+        if (cancelled) return;
+        const detected = Array.isArray(encs)
+          ? encs.filter((enc): enc is string => typeof enc === 'string' && enc.length > 0)
+          : [];
+        const next = detected.includes('libx264') ? detected : ['libx264', ...detected];
+        setAvailableEncoders(next);
+        setStreamEncoder(current => {
+          if (next.includes(current)) return current;
+          const fallback = next[0] || 'libx264';
+          try {
+            localStorage.setItem('live_psalms_stream_encoder', fallback);
+          } catch {}
+          return fallback;
+        });
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setEncodersDetecting(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
+  const encoderOptions = useMemo(() => {
+    const list = [...availableEncoders];
+    if (streamEncoder && !list.includes(streamEncoder)) list.unshift(streamEncoder);
+    return list;
+  }, [availableEncoders, streamEncoder]);
 
   useEffect(() => {
     if (!isOpen || activeTab !== 'io') return;
@@ -170,14 +214,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const xmlFileInputRef = React.useRef<HTMLInputElement>(null);
   const backupFileInputRef = React.useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const unsub = BroadcastService.onObsStatusChange((connected, err) => {
-      setObsConnected(connected);
-      setObsError(err || '');
-    });
-    return () => unsub();
-  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -225,19 +261,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           .invoke('get-network-port')
           .then((p: number) => {
             if (typeof p === 'number' && p > 0) setLiveNetworkPort(p);
-          })
-          .catch(() => {});
-        ipc
-          .invoke('get-obs-output-dir')
-          .then((dir: string) => {
-            if (dir) setObsOutputDir(dir);
-          })
-          .catch(() => {});
-        ipc
-          .invoke('get-obs-status')
-          .then((status: { connected?: boolean; enabled?: boolean }) => {
-            if (typeof status?.enabled === 'boolean') setObsEnabled(status.enabled);
-            if (status?.connected) setObsConnected(true);
           })
           .catch(() => {});
       } else {
@@ -293,14 +316,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           localStorage.setItem('live_psalms_detected_displays_v1', JSON.stringify(detected));
         } catch {}
 
-        fetch('/api/obs/info')
-          .then(r => r.json())
-          .then(info => {
-            if (info?.obsOutputDir) setObsOutputDir(info.obsOutputDir);
-            if (Array.isArray(info?.networkIps)) setNetworkIps(info.networkIps);
-            if (info?.obsConnected) setObsConnected(true);
-          })
-          .catch(() => {});
       }
     } catch (e) {}
   };
@@ -309,8 +324,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!isOpen) return;
     setSettings(StorageService.getSettings());
     setCustomBibles(StorageService.getCustomBibles());
-    setObsConnected(BroadcastService.isObsConnected());
-    setObsEnabled(BroadcastService.isObsEnabled());
     setBackupNotice('');
     refreshSystemInfo();
 
@@ -515,7 +528,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     { id: 'projection', label: 'Display and transitions' },
     { id: 'io', label: 'Input & Output' },
     { id: 'api', label: 'Bible and library' },
-    { id: 'obs', label: 'OBS and network' },
+    { id: 'network', label: 'NDI and network' },
     { id: 'shortcuts', label: 'Hotkeys' },
     { id: 'backup', label: 'System and backup' }
   ];
@@ -523,18 +536,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const logoSize = settings.churchProfile?.logoSize ?? 35;
   const transitionMs = settings.transitionDurationMs ?? 300;
   const networkBase = `http://${hostIp}:${port}`;
-
-  const toggleObsEnabled = async (enabled: boolean) => {
-    setObsEnabled(enabled);
-    setObsError('');
-    if (!enabled) setObsConnected(false);
-    await BroadcastService.setObsEnabled(enabled);
-    if (enabled) {
-      // Report reality immediately: connects when OBS is running, otherwise
-      // the status listener surfaces the reason.
-      BroadcastService.connectObsWebSocket(obsWsUrl, obsWsPassword);
-    }
-  };
 
   return (
     <Dialog
@@ -546,7 +547,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <DialogContent className="max-w-[840px]">
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
-          <DialogDescription>Displays, transitions, OBS, Bible sources and backups.</DialogDescription>
+          <DialogDescription>Displays, transitions, network outputs, Bible sources and backups.</DialogDescription>
         </DialogHeader>
 
         <div className="flex min-h-0 flex-1">
@@ -1069,40 +1070,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       aria-label="Open audience screen at startup"
                     />
                   </div>
-
-                  <div className="flex items-start justify-between gap-4 border-t border-border/70 pt-3">
-                    <div className="min-w-0">
-                      <Label htmlFor="settings-broadcast-multiview">Broadcast multiview</Label>
-                      <p className="mt-0.5 text-2xs leading-relaxed text-muted-foreground">
-                        Shows the Multiview tab inside the Broadcast dock to monitor Preview, Program, and all scenes.
-                      </p>
-                    </div>
-                    <Switch
-                      id="settings-broadcast-multiview"
-                      checked={settings.broadcastMultiviewEnabled ?? false}
-                      onCheckedChange={(value) => updateSettings({ broadcastMultiviewEnabled: value })}
-                      aria-label="Broadcast multiview"
-                    />
-                  </div>
-
-                  <Field
-                    label="Audience screen font size"
-                    action={
-                      <span className="tabular text-xs font-medium text-foreground">
-                        {Math.max(100, settings.audienceMinFontSize ?? 100)} px (min 100)
-                      </span>
-                    }
-                    className="border-t border-border/70 pt-3"
-                  >
-                    <Slider
-                      value={[Math.max(100, settings.audienceMinFontSize ?? 100)]}
-                      min={100}
-                      max={260}
-                      step={2}
-                      onValueChange={([value]) => updateSettings({ audienceMinFontSize: Math.max(100, value) })}
-                      aria-label="Audience screen font size"
-                    />
-                  </Field>
                 </FieldGroup>
               </div>
             )}
@@ -1363,7 +1330,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </Select>
                   </Field>
 
-                  <Field label="Video encoder" hint="x264 pads CBR; hardware encoders offload the CPU.">
+                  <Field
+                    label="Video encoder"
+                    hint={
+                      encodersDetecting
+                        ? 'Detecting supported encoders on this machine…'
+                        : 'Only encoders that initialise on this machine are listed.'
+                    }
+                  >
                     <Select
                       value={streamEncoder}
                       onValueChange={value => {
@@ -1375,10 +1349,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="libx264">x264 (CPU, safest)</SelectItem>
-                        <SelectItem value="h264_nvenc">NVIDIA NVENC</SelectItem>
-                        <SelectItem value="h264_qsv">Intel Quick Sync</SelectItem>
-                        <SelectItem value="h264_amf">AMD AMF</SelectItem>
+                        {encoderOptions.map(enc => (
+                          <SelectItem key={enc} value={enc}>
+                            {VIDEO_ENCODER_LABELS[enc] || enc}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </Field>
@@ -1525,118 +1500,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             )}
 
-            {activeTab === 'obs' && (
+            {activeTab === 'network' && (
               <div className="space-y-5">
-                <FieldGroup title="OBS Studio" description="Connect over the OBS WebSocket server (OBS 28 and later).">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="min-w-0">
-                      <Label htmlFor="settings-obs-enabled">Enable OBS WebSocket</Label>
-                      <p className="mt-0.5 text-2xs leading-relaxed text-muted-foreground">
-                        Connect to OBS Studio’s WebSocket server for titles, slides and the browser source.
-                        Turn this off when OBS is not used.
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <Badge variant={obsEnabled && obsConnected ? 'success' : 'outline'}>
-                        {!obsEnabled ? 'Disabled' : obsConnected ? 'Connected' : 'Disconnected'}
-                      </Badge>
-                      <Switch
-                        id="settings-obs-enabled"
-                        checked={obsEnabled}
-                        onCheckedChange={(value) => void toggleObsEnabled(value)}
-                        aria-label="Enable OBS WebSocket"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="min-w-0">
-                      <Label htmlFor="settings-obs-alpha">Transparent background</Label>
-                      <p className="mt-0.5 text-2xs leading-relaxed text-muted-foreground">
-                        Sends a transparent background to OBS for lower thirds and overlays.
-                      </p>
-                    </div>
-                    <Switch
-                      id="settings-obs-alpha"
-                      checked={settings.obsAlphaBackground}
-                      onCheckedChange={(value) => updateSettings({ obsAlphaBackground: value })}
-                      aria-label="Transparent background"
-                    />
-                  </div>
-
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <Field label="WebSocket URL" htmlFor="settings-obs-url">
-                      <Input
-                        id="settings-obs-url"
-                        type="text"
-                        value={obsWsUrl}
-                        onChange={(e) => {
-                          setObsWsUrl(e.target.value);
-                          localStorage.setItem('live_psalms_obs_ws_url', e.target.value);
-                        }}
-                        placeholder="ws://127.0.0.1:4455"
-                        className="font-mono"
-                      />
-                    </Field>
-                    <Field label="Password" htmlFor="settings-obs-password" hint="Leave blank if the server has no password.">
-                      <Input
-                        id="settings-obs-password"
-                        type="password"
-                        value={obsWsPassword}
-                        onChange={(e) => {
-                          setObsWsPassword(e.target.value);
-                          localStorage.setItem('live_psalms_obs_ws_pw', e.target.value);
-                        }}
-                        placeholder="Optional"
-                        className="font-mono"
-                      />
-                    </Field>
-                  </div>
-
-                  {obsError && <p className="text-2xs text-destructive">{obsError}</p>}
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {!obsEnabled ? (
-                      <p className="text-2xs text-muted-foreground">
-                        OBS integration is off. Turn on “Enable OBS WebSocket” to connect.
-                      </p>
-                    ) : obsConnected ? (
-                      <>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => BroadcastService.disconnectObsWebSocket()}
-                        >
-                          Disconnect
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => BroadcastService.ensureObsTextSources()}
-                        >
-                          Re-sync scene sources
-                        </Button>
-                      </>
-                    ) : (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => {
-                          setObsError('');
-                          BroadcastService.connectObsWebSocket(obsWsUrl, obsWsPassword);
-                        }}
-                      >
-                        Connect
-                      </Button>
-                    )}
-                  </div>
-                </FieldGroup>
-
-                <Separator />
-
                 <FieldGroup
                   title="NDI input"
                   description="Receiver settings for NDI scene sources. Changes apply immediately by restarting active receivers."
@@ -1849,44 +1714,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     >
                       Restore NDI defaults
                     </Button>
-                  </div>
-                </FieldGroup>
-
-                <Separator />
-
-                <FieldGroup
-                  title="Local file output"
-                  description="OBS text sources read these files. Copy a path into the source properties."
-                >
-                  <div>
-                    {[
-                      { label: 'Full slide', file: 'live_combined.txt' },
-                      { label: 'Slide body', file: 'live_slide.txt' },
-                      { label: 'Title and reference', file: 'live_title.txt' },
-                      { label: 'Lower third', file: 'lower_third.txt' }
-                    ].map(item => {
-                      const sep = obsOutputDir.includes('\\') ? '\\' : '/';
-                      const fullPath = `${obsOutputDir}${sep}${item.file}`;
-                      return (
-                        <div
-                          key={item.file}
-                          className="flex items-center justify-between gap-3 border-t border-border/70 py-1.5 first:border-t-0"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-2xs text-muted-foreground">{item.label}</p>
-                            <p className="truncate font-mono text-2xs text-foreground">{fullPath}</p>
-                          </div>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="xs"
-                            onClick={() => copyText(item.file, fullPath)}
-                          >
-                            {copiedKey === item.file ? 'Copied' : 'Copy'}
-                          </Button>
-                        </div>
-                      );
-                    })}
                   </div>
                 </FieldGroup>
 
