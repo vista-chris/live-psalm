@@ -90,6 +90,7 @@ export const SlideTextBands: React.FC<{
       slide?.title,
       theme.fontFamily,
       theme.fontSize,
+      theme.lineHeight,
       theme.italic,
       theme.bandPlacement,
       farMode,
@@ -218,7 +219,7 @@ export const SlideTextBands: React.FC<{
                 style={{
                   fontFamily: theme.fontFamily,
                   fontSize: `${fittedPx ?? mainZonePx}px`,
-                  lineHeight: sizing.lineHeight,
+                  lineHeight: theme.lineHeight ?? sizing.lineHeight,
                   textAlign: theme.align,
                   fontWeight: theme.fontWeight || (farMode ? 900 : 800),
                   fontStyle: theme.italic ? 'italic' : 'normal',

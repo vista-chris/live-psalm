@@ -103,6 +103,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const isScripture = activeSlide?.sectionLabel === 'Scripture';
   const scopedFonts = customFonts.filter(font => !FONT_STACK.includes(font.family));
   const mainSize = Math.min(200, Math.max(24, Math.round(theme.fontSize || 120)));
+  const lineHeight =
+    typeof theme.lineHeight === 'number' && Number.isFinite(theme.lineHeight)
+      ? Math.min(2, Math.max(0.8, theme.lineHeight))
+      : 1.25;
   const topSize = Math.min(70, Math.max(8, Math.round(theme.topFontSize ?? 50)));
   const bottomSize = Math.min(70, Math.max(8, Math.round(theme.bottomFontSize ?? 35)));
   const showTop = theme.showTopZone !== false;
@@ -455,6 +459,23 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     </Select>
                   </Field>
                 </div>
+
+                <Field
+                  label="Line height"
+                  action={<span className="tabular text-2xs text-muted-foreground">{lineHeight.toFixed(2)}</span>}
+                  hint="Vertical spacing between lines of the main text."
+                >
+                  <Slider
+                    value={[lineHeight]}
+                    min={0.8}
+                    max={2}
+                    step={0.05}
+                    onValueChange={([value]) =>
+                      onUpdateTheme({ lineHeight: Math.round(value * 100) / 100 })
+                    }
+                    aria-label="Main text line height"
+                  />
+                </Field>
 
                 <Field label="Alignment">
                   <div className="grid grid-cols-3 gap-1 rounded-md border border-border bg-background/60 p-0.5">

@@ -488,6 +488,7 @@ export const AudienceOutputWindow: React.FC = () => {
       liveSlide?.id,
       liveSlide?.content,
       theme.fontSize,
+      theme.lineHeight,
       theme.fontWeight,
       theme.italic,
       theme.projectorLayout,
@@ -770,6 +771,7 @@ export const AudienceOutputWindow: React.FC = () => {
                         fontFamily: theme.fontFamily,
                         fontWeight: theme.fontWeight || (isFarMode ? '900' : '800'),
                         fontStyle: theme.italic ? 'italic' : 'normal',
+                        lineHeight: theme.lineHeight,
                         fontSize: bannerFittedPx
                           ? `${bannerFittedPx}px`
                           : isFarMode

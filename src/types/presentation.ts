@@ -190,6 +190,8 @@ export interface Theme {
   fontFamily: string;
   /** Main (centre) lyric/verse size in 1920×1080 design pixels. Max 200. */
   fontSize: number; // in px or rem equivalent
+  /** Line height multiplier for the main lyric/verse text. Undefined keeps automatic fitting. */
+  lineHeight?: number;
   fontWeight: string;
   textColor: string;
   align: 'left' | 'center' | 'right';

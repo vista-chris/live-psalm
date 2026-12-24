@@ -312,15 +312,17 @@ export function renderBroadcastScene(
         ctx.shadowColor = 'rgba(0,0,0,0.95)';
         ctx.shadowBlur = 12 * scaleFactor;
 
+        const lineHeight =
+          (src.type === 'live_slide' ? theme?.lineHeight : undefined) ?? 1.28;
         let lines = wrapTextLines(ctx, slide.content.trim(), boxW - padX * 2);
         let fontPx = baseFont;
-        while (lines.length * fontPx * 1.28 > boxH * 0.65 && fontPx > 14 * scaleFactor) {
+        while (lines.length * fontPx * lineHeight > boxH * 0.65 && fontPx > 14 * scaleFactor) {
           fontPx = Math.max(14 * scaleFactor, Math.floor(fontPx * 0.88));
           ctx.font = `800 ${fontPx}px ${fontFam}`;
           lines = wrapTextLines(ctx, slide.content.trim(), boxW - padX * 2);
         }
 
-        const lineH = fontPx * 1.28;
+        const lineH = fontPx * lineHeight;
         const totalTextH = lines.length * lineH;
         const textX = alignVal === 'left' ? boxX + padX : alignVal === 'right' ? boxX + boxW - padX : boxX + boxW / 2;
         const mainVerticalAlign = theme?.mainVerticalAlign || 'middle';

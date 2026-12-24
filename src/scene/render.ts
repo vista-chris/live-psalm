@@ -496,7 +496,7 @@ function drawPresentationElement(
     color: context.theme.textColor || '#ffffff',
     align: context.theme.align || 'center',
     verticalAlign: context.theme.mainVerticalAlign || 'middle',
-    lineHeight: 1.25,
+    lineHeight: context.theme.lineHeight ?? 1.25,
     letterSpacing: 0,
     shadow: true,
     backgroundOpacity: 0,

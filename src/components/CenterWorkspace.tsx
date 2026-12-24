@@ -1834,6 +1834,9 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
                               className="whitespace-pre-line font-semibold leading-tight text-white drop-shadow"
                               style={{
                                 ...getFlexibleFontSize(slide.content, 11),
+                                ...(previewTheme.lineHeight != null
+                                  ? { lineHeight: previewTheme.lineHeight }
+                                  : {}),
                                 color: previewTheme.textColor || '#ffffff',
                                 fontFamily: previewTheme.fontFamily,
                                 fontStyle: previewTheme.italic ? 'italic' : 'normal'
