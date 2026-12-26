@@ -6,7 +6,7 @@ import { StorageService } from '../services/storage';
 import { normaliseTickerTargets, tickerTargetsFromSettings } from '../services/tickerTargets';
 import { resolveThemeForSlide } from '../services/themeScope';
 import { resolveEffectiveBackground, themeBackgroundBlur } from '../services/slideBackground';
-import { Flame, Megaphone, Bell } from 'lucide-react';
+import { Flame, Bell } from 'lucide-react';
 import { SlideTextBands } from './SlideTextBands';
 import { useAutoFitFontSize } from '../utils/useAutoFitFontSize';
 import { FullscreenVideoPlayer } from './FullscreenVideoPlayer';
@@ -840,23 +840,6 @@ export const AudienceOutputWindow: React.FC = () => {
               className="absolute bottom-0 left-0 right-0 z-30 bg-[#070b15]/95 border-t border-white/15 flex items-center overflow-hidden animate-slide-fade"
               style={{ height: '10vh', minHeight: '60px' }}
             >
-              {/* Badge */}
-              <div
-                className="h-full px-[2.5vw] bg-black/70 flex items-center gap-[1vw] text-white font-black uppercase tracking-wider shrink-0 border-r border-white/10"
-                style={{ fontSize: 'clamp(0.6rem, 1.2vw, 1.2rem)' }}
-              >
-                <Megaphone style={{ width: '2vw', height: '2vw', minWidth: 16 }} className="text-amber-300 " />
-                <span>ANNOUNCEMENT</span>
-                {lowerThirdAnnouncement.title && (
-                  <span
-                    className="font-semibold text-white/80 bg-white/10 px-[1vw] py-[0.3vh] rounded-full border border-white/10"
-                    style={{ fontSize: 'clamp(0.55rem, 1vw, 1rem)' }}
-                  >
-                    {lowerThirdAnnouncement.title}
-                  </span>
-                )}
-              </div>
-
               {/* Scrolling text */}
               <div className="flex-1 overflow-hidden relative flex items-center h-full">
                 <div

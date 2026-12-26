@@ -87,26 +87,69 @@ function scaleFilter(width, height, fps) {
 }
 
 /**
+ * OBS's VA-API rate-control preference (first supported mode wins).  OBS
+ * queries the driver for supported modes and picks CBR, then VBR, then CQP.
+ */
+const VAAPI_RATE_CONTROL_PREFERENCE = Object.freeze(['CBR', 'VBR', 'CQP']);
+const VAAPI_CQP = 20;
+
+function normalizeVaapiRateControl(mode) {
+  const normalized = String(mode || 'CBR').toUpperCase();
+  return VAAPI_RATE_CONTROL_PREFERENCE.includes(normalized) ? normalized : 'CBR';
+}
+
+/**
+ * VA-API rate-control flags, shared by the runtime capability probe and the
+ * actual encode.  Profiles/B-frames/presets mirror OBS's h264_vaapi defaults:
+ * high profile, 0 B-frames, CQP quality 20, maxrate pinned to bitrate for CBR,
+ * and the HRD buffer pre-filled to its configured size.
+ */
+function vaapiRateControlArgs(mode, bitrate) {
+  const rate = `${bitrate}k`;
+  switch (normalizeVaapiRateControl(mode)) {
+    case 'VBR':
+      return ['-rc_mode', 'VBR', '-b:v', rate, '-bufsize', rate,
+        '-rc_init_occupancy', rate, '-bf', '0'];
+    case 'CQP':
+      return ['-rc_mode', 'CQP', '-qp', String(VAAPI_CQP), '-bf', '0'];
+    default:
+      return ['-rc_mode', 'CBR', '-b:v', rate, '-maxrate', rate, '-bufsize', rate,
+        '-rc_init_occupancy', rate, '-bf', '0'];
+  }
+}
+
+/**
  * Encoder-specific FFmpeg arguments.  The tables are the same ones the native
  * engine builds in C; keeping them in sync matters because the UI reports the
  * encoder that was actually used.
+ *
+ * NVENC, QSV and AMF follow OBS's defaults: NVENC p5/hq/qres with spatial AQ
+ * (temporal AQ and lookahead are capability-gated in OBS and omitted here
+ * because FFmpeg fails hard with ENOSYS when unsupported), QSV TU4/medium with
+ * 3 B-frames and the default async depth 4, AMF quality/quality with 2
+ * B-frames.  VA-API takes the detected rate-control mode via `options`.
  */
-function videoCodecArgs(encoder, bitrate, fps) {
+function videoCodecArgs(encoder, bitrate, fps, options = {}) {
   const rate = `${bitrate}k`;
   const gop = String(fps * 2);
   switch (String(encoder || '').toLowerCase()) {
     case 'h264_nvenc':
-      return ['-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'll', '-rc', 'cbr', '-profile:v', 'high',
-        '-b:v', rate, '-maxrate', rate, '-bufsize', rate, '-pix_fmt', 'yuv420p', '-g', gop, '-r', String(fps)];
+      return ['-c:v', 'h264_nvenc', '-preset', 'p5', '-tune', 'hq', '-multipass', 'qres',
+        '-rc', 'cbr', '-profile:v', 'high', '-bf', '2', '-spatial-aq', '1', '-aq-strength', '8',
+        '-b:v', rate, '-maxrate', rate, '-bufsize', rate, '-pix_fmt', 'yuv420p',
+        '-g', gop, '-r', String(fps)];
     case 'h264_qsv':
-      return ['-c:v', 'h264_qsv', '-preset', 'veryfast', '-profile:v', 'high', '-b:v', rate,
-        '-maxrate', rate, '-bufsize', rate, '-pix_fmt', 'nv12', '-g', gop, '-r', String(fps)];
+      return ['-c:v', 'h264_qsv', '-preset', 'medium', '-profile:v', 'high', '-bf', '3',
+        '-async_depth', '4', '-b:v', rate, '-maxrate', rate, '-bufsize', rate,
+        '-pix_fmt', 'nv12', '-g', gop, '-r', String(fps)];
     case 'h264_amf':
-      return ['-c:v', 'h264_amf', '-quality', 'speed', '-rc', 'cbr', '-profile:v', 'high', '-b:v', rate,
-        '-maxrate', rate, '-bufsize', rate, '-pix_fmt', 'yuv420p', '-g', gop, '-r', String(fps)];
+      return ['-c:v', 'h264_amf', '-quality', 'quality', '-rc', 'cbr', '-profile:v', 'high',
+        '-bf', '2', '-b:v', rate, '-maxrate', rate, '-bufsize', rate, '-pix_fmt', 'yuv420p',
+        '-g', gop, '-r', String(fps)];
     case 'h264_vaapi':
-      return ['-c:v', 'h264_vaapi', '-profile:v', 'high', '-b:v', rate, '-maxrate', rate,
-        '-bufsize', rate, '-g', gop, '-r', String(fps)];
+      return ['-c:v', 'h264_vaapi', '-profile:v', 'high',
+        ...vaapiRateControlArgs(options && options.vaapiRateControl, bitrate),
+        '-g', gop, '-r', String(fps)];
     case 'libx264':
     default:
       return ['-c:v', 'libx264', '-preset', 'veryfast', '-threads', '0', '-profile:v', 'high',
@@ -208,6 +251,8 @@ module.exports = {
   MAX_BITRATE_KBPS,
   AUDIO_RETIME_FILTER,
   INTERLEAVE_HEADROOM_US,
+  VAAPI_RATE_CONTROL_PREFERENCE,
+  VAAPI_CQP,
   parseResolution,
   normalizeStreamSettings,
   scaleFilter,
@@ -215,5 +260,6 @@ module.exports = {
   audioFilterArgs,
   muxerArgs,
   webcodecsFfmpegArgs,
+  vaapiRateControlArgs,
   videoCodecArgs
 };

@@ -191,7 +191,7 @@ export const PlaylistPanel: React.FC<PlaylistPanelProps> = ({
   });
 
   return (
-    <aside className="panel w-[292px] shrink-0 border-l border-border">
+    <aside className="panel h-full w-full min-w-0">
       <div className="panel-header">
         <div className="flex min-w-0 items-baseline gap-2">
           <h2 className="panel-title">Service</h2>

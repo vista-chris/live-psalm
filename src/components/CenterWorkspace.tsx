@@ -1,13 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { PlaylistItem, Slide, SectionTag, Theme, QuickPinnedItem, AudienceAlert, MediaAsset, ProjectorLayout } from '../types/presentation';
+import { PlaylistItem, Slide, SectionTag, Theme, AudienceAlert, MediaAsset, ProjectorLayout } from '../types/presentation';
 import { BroadcastService } from '../services/broadcast';
 import {
   Eye,
   Tv,
-  Megaphone,
   Zap,
   X,
-  Pin,
   MonitorPlay,
   Circle,
   LayoutGrid,
@@ -78,7 +76,6 @@ interface CenterWorkspaceProps {
   /** Theme for what is on air right now. */
   liveTheme: Theme;
   audienceViewMode?: 'near' | 'far';
-  quickPinnedItems?: QuickPinnedItem[];
   lastViewedSlideMap?: Record<string, string>;
   activeTranslationId?: string;
   parallelTranslationId?: string | null;
@@ -103,8 +100,6 @@ interface CenterWorkspaceProps {
   showProgramTicker?: boolean;
   /** Show the live ticker on the Broadcast monitor (stream/OBS target). */
   showBroadcastTicker?: boolean;
-  onUnpinFromQuickSection?: (pinIdOrTitle: string) => void;
-  onLoadQuickPinnedSlides?: (slides: Slide[], title: string, itemId?: string) => void;
   onUpdateItemSlides?: (itemId: string, updatedSlides: Slide[]) => void;
   onClearLiveSlide?: () => void;
   onApplyBackground?: (media: MediaAsset, scope: 'global' | 'item' | 'slide', targetSlide?: Slide) => void;
@@ -474,8 +469,8 @@ const BroadcastMonitor: React.FC<{
   return (
     <section className="flex min-w-0 flex-1 flex-col">
       <header className="mb-1.5 flex items-baseline justify-between gap-2">
-        <span className={cn('state-label', status.live ? 'text-emerald-400' : 'text-muted-foreground')}>Broadcast</span>
-        <span className={cn('min-w-0 truncate text-2xs', status.live ? 'text-emerald-400' : 'text-muted-foreground')}>
+        <span className="state-label text-foreground">Broadcast</span>
+        <span className="min-w-0 truncate text-2xs text-muted-foreground">
           {status.live ? `Live${status.platform ? ` · ${status.platform}` : ''}` : 'Idle'}
         </span>
       </header>
@@ -483,10 +478,7 @@ const BroadcastMonitor: React.FC<{
       <div
         onDragOver={e => e.preventDefault()}
         onDrop={handleBroadcastMediaDrop}
-        className={cn(
-          'relative mx-auto w-full max-w-[calc(26vh*16/9)] overflow-hidden rounded border bg-black',
-          status.live ? 'border-emerald-500/60' : 'border-border'
-        )}
+        className="relative mx-auto w-full max-w-[calc(26vh*16/9)] overflow-hidden rounded border border-border bg-black"
         style={{ aspectRatio: '16/9', containerType: 'size' }}
         title="What the live stream is sending (drop a background here to set the broadcast scene background)"
       >
@@ -527,7 +519,6 @@ const BroadcastMonitor: React.FC<{
               }}
             >
               {lowerThird.content}
-              {lowerThird.title ? ` - (${lowerThird.title})` : ''}
             </div>
           </div>
         )}
@@ -606,7 +597,6 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
   previewTheme,
   liveTheme,
   audienceViewMode = 'near',
-  quickPinnedItems = [],
   lastViewedSlideMap = {},
   activeTranslationId = 'bible-eng-nkjv',
   parallelTranslationId = null,
@@ -627,8 +617,6 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
   activeLowerThirdText,
   showProgramTicker = true,
   showBroadcastTicker = true,
-  onUnpinFromQuickSection,
-  onLoadQuickPinnedSlides,
   onUpdateItemSlides,
   onClearLiveSlide,
   onApplyBackground,
@@ -642,7 +630,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
 }) => {
   const slideGridContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Auto-scroll active preview/live slide card into view when stepping or switching pinned chapters
+  // Auto-scroll active preview/live slide card into view when stepping or switching Bible chapters
   useEffect(() => {
     const targetId = previewSlide?.id || liveSlide?.id;
     if (!targetId || !slideGridContainerRef.current) return;
@@ -1010,7 +998,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
         {/* Preview */}
         <section className="flex min-w-0 flex-1 flex-col">
           <header className="mb-1.5 flex items-baseline justify-between gap-2">
-            <span className="state-label text-preview">Preview</span>
+            <span className="state-label text-foreground">Preview</span>
             <span className="min-w-0 truncate text-2xs text-muted-foreground">
               {previewKind === 'scene'
                 ? previewScene?.name || 'No scene'
@@ -1172,12 +1160,12 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
         {/* Program */}
         <section className="flex min-w-0 flex-1 flex-col">
           <header className="mb-1.5 flex items-baseline justify-between gap-2">
-            <span className={cn('state-label', liveSlide || audienceShowBroadcast ? 'text-live' : 'text-muted-foreground')}>Program</span>
-            <span className={cn('min-w-0 truncate text-2xs', liveSlide || audienceShowBroadcast ? 'text-live' : 'text-muted-foreground')}>
+            <span className="state-label text-foreground">Program</span>
+            <span className="min-w-0 truncate text-2xs text-muted-foreground">
               {audienceShowBroadcast
                 ? 'Livestream → Audience'
                 : liveSlide
-                ? 'On air'
+                ? null
                 : 'Clear'}
             </span>
           </header>
@@ -1185,10 +1173,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
           <div
             onDragOver={e => e.preventDefault()}
             onDrop={e => handleMediaDrop(e, 'global')}
-            className={cn(
-              'relative mx-auto w-full max-w-[calc(26vh*16/9)] overflow-hidden rounded border bg-black',
-              liveSlide || audienceShowBroadcast ? 'border-live/60' : 'border-border'
-            )}
+            className="relative mx-auto w-full max-w-[calc(26vh*16/9)] overflow-hidden rounded border border-border bg-black"
             style={{ aspectRatio: '16/9', containerType: 'size' }}
             title="Drop a background here to set the live layer background for every slide"
           >
@@ -1257,7 +1242,6 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
                   }}
                 >
                   {activeLowerThirdText.content}{' '}
-                  {activeLowerThirdText.title ? ` - (${activeLowerThirdText.title})` : ''} 
                 </div>
                 <button
                   onClick={onClearLowerThirdAnnouncement}
@@ -1291,7 +1275,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
                   )}
                   aria-hidden
                 />
-                {audienceShowBroadcast ? 'Livestream on Audience' : 'Show Livestream on Audience'}
+                Livestream on Audience
               </button>
               {liveSlide && onClearLiveSlide && (
                 <LayerChip onClick={onClearLiveSlide} label="Clear slide" />
@@ -1303,7 +1287,6 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
               {activeAlert && <LayerChip onClick={handleClearAudienceAlert} label={`Dismiss ${activeAlert.code}`} />}
               {activePadKey && <LayerChip onClick={stopWorshipPad} label={`Stop pad ${activePadKey}`} />}
             </div>
-            <span className="shrink-0 truncate text-2xs text-muted-foreground">{liveTheme.name}</span>
           </footer>
         </section>
 
@@ -1631,65 +1614,6 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
               </Button>
             )}
           </div>
-        </div>
-      )}
-
-      {/* Pinned shortcuts */}
-      {quickPinnedItems && quickPinnedItems.length > 0 && (
-        <div className="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-border px-4 py-1.5">
-          <span className="field-label shrink-0">Pinned</span>
-          {quickPinnedItems.map(item => {
-            const isActivePin =
-              activeItem &&
-              (activeItem.id === item.id || activeItem.title.toLowerCase() === item.title.toLowerCase());
-            const rememberedId =
-              item.lastViewedSlideId || lastViewedSlideMap[item.id] || lastViewedSlideMap[item.title.toLowerCase()];
-            const rememberedSlide = rememberedId ? item.slides.find(s => s.id === rememberedId) : undefined;
-            const rememberedVerseNum =
-              rememberedSlide?.bibleMeta?.verse ??
-              (rememberedSlide?.title?.includes(':') ? rememberedSlide.title.split(':')[1] : null);
-
-            return (
-              <span
-                key={item.id}
-                className={cn(
-                  'flex shrink-0 items-center gap-1 rounded-sm border px-1.5 py-0.5 text-2xs',
-                  isActivePin ? 'border-border bg-accent text-accent-foreground' : 'border-transparent text-muted-foreground'
-                )}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onLoadQuickPinnedSlides) onLoadQuickPinnedSlides(item.slides, item.title, item.id);
-                    else if (item.slides.length > 0) selectSlidePreview(rememberedSlide || item.slides[0]);
-                  }}
-                  className="flex items-center gap-1.5"
-                  title={
-                    rememberedVerseNum ? `Resume ${item.title} at verse ${rememberedVerseNum}` : `Open ${item.title}`
-                  }
-                >
-                  <span className="max-w-[140px] truncate">{item.title}</span>
-                  {item.type === 'bible' && rememberedVerseNum && (
-                    <span className="tabular text-[10px] text-muted-foreground">v{rememberedVerseNum}</span>
-                  )}
-                  <span className="tabular text-[10px] text-muted-foreground/70">{item.slides.length}</span>
-                </button>
-                {onUnpinFromQuickSection && (
-                  <button
-                    type="button"
-                    onClick={e => {
-                      e.stopPropagation();
-                      onUnpinFromQuickSection(item.id);
-                    }}
-                    className="text-muted-foreground/60 transition-colors hover:text-destructive"
-                    aria-label={`Unpin ${item.title}`}
-                  >
-                    ×
-                  </button>
-                )}
-              </span>
-            );
-          })}
         </div>
       )}
 

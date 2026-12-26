@@ -9,7 +9,6 @@ import {
   TransitionSettings, 
   SectionTag,
   ItemType,
-  QuickPinnedItem,
   ChurchProfile,
   ProjectorLayout,
   TickerTarget,
@@ -55,6 +54,7 @@ import type { LibraryTab } from './components/LibraryTabs';
 import { CenterWorkspace } from './components/CenterWorkspace';
 import { InspectorPanel } from './components/InspectorPanel';
 import { BottomControlBar } from './components/BottomControlBar';
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './components/ui/resizable';
 
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { SermonModeModal } from './components/SermonModeModal';
@@ -615,9 +615,6 @@ export const App: React.FC = () => {
               slides: item.slides.map(resolveSlide)
             };
           })
-        );
-        setQuickPinnedItems(prev =>
-          prev.map(pin => ({ ...pin, slides: pin.slides.map(resolveSlide) }))
         );
         setPreviewSlide(prev => (prev ? resolveSlide(prev) : prev));
         setLiveSlide(prev => (prev ? resolveSlide(prev) : prev));
@@ -1259,15 +1256,7 @@ export const App: React.FC = () => {
     });
   };
 
-  // Quick Section Pinned Items State & Remembered Last Viewed Slide Map
-  const [quickPinnedItems, setQuickPinnedItems] = useState<QuickPinnedItem[]>(() => {
-    try {
-      const saved = localStorage.getItem('live_psalms_quick_pins_v1');
-      if (saved) return JSON.parse(saved);
-    } catch (e) {}
-    return [];
-  });
-
+  // Remembered last viewed slide map
   const [lastViewedSlideMap, setLastViewedSlideMap] = useState<Record<string, string>>(() => {
     try {
       const saved = localStorage.getItem('live_psalms_last_slide_map_v1');
@@ -1316,22 +1305,13 @@ export const App: React.FC = () => {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
-        localStorage.setItem('live_psalms_quick_pins_v1', JSON.stringify(quickPinnedItems));
-      } catch (e) {}
-    }, 50);
-    return () => window.clearTimeout(timer);
-  }, [quickPinnedItems]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
         localStorage.setItem('live_psalms_last_slide_map_v1', JSON.stringify(lastViewedSlideMap));
       } catch (e) {}
     }, 50);
     return () => window.clearTimeout(timer);
   }, [lastViewedSlideMap]);
 
-  /** Helper to normalize book/chapter key so remembered verse works across pinned items and playlist items */
+  /** Helper to normalize book/chapter key so remembered verse works across playlist items */
   const getBookChapterKey = (title?: string, bibleMeta?: { book: string; chapter: number }): string | null => {
     if (bibleMeta?.book && bibleMeta?.chapter) {
       return `bc_${bibleMeta.book.toLowerCase()}_${bibleMeta.chapter}`;
@@ -1371,21 +1351,6 @@ export const App: React.FC = () => {
         prev.map(i => (i.id === itemId ? { ...i, lastViewedSlideId: slide.id } : i))
       );
     }
-
-    setQuickPinnedItems(prev =>
-      prev.map(p => {
-        const pTitleClean = p.title.replace(/^Scripture:\s*/i, '').trim().toLowerCase();
-        const pBcKey = getBookChapterKey(p.title, p.bibleMeta);
-        if (
-          (itemId && p.id === itemId) ||
-          (titleKey && pTitleClean === titleKey) ||
-          (bcKey && pBcKey === bcKey)
-        ) {
-          return { ...p, lastViewedSlideId: slide.id };
-        }
-        return p;
-      })
-    );
   };
 
   /** Find a slide in `slides` matching a target slide or remembered slide ID (by ID, exact book/chapter/verse, or title) */
@@ -1442,7 +1407,7 @@ export const App: React.FC = () => {
     }
   };
 
-  /** Resolve which slide to select when opening a pinned item or playlist item */
+  /** Resolve which slide to select when opening a playlist item */
   const resolveRememberedSlide = (
     slides: Slide[],
     itemId?: string,
@@ -1472,19 +1437,17 @@ export const App: React.FC = () => {
     return slides[0];
   };
 
-  const handlePinToQuickSection = (
-    title: string,
+  const handleAddBibleSlidesToService = (
+    passageRef: string,
     slides: Slide[],
-    type: 'bible' | 'song' | 'announcement' = 'bible',
-    sourceRef?: string,
     targetSlide?: Slide,
     bibleMeta?: PlaylistItem['bibleMeta']
   ) => {
     if (!slides || slides.length === 0) return;
 
-    const processedSlides = type === 'bible' ? applyBibleBgToSlides(slides) : slides;
-    const cleanTitle = title.replace(/^Scripture:\s*/i, '').trim();
-    const targetBcKey = type === 'bible' ? getBookChapterKey(cleanTitle, bibleMeta || processedSlides[0]?.bibleMeta) : null;
+    const processedSlides = applyBibleBgToSlides(slides);
+    const cleanTitle = passageRef.replace(/^Scripture:\s*/i, '').trim();
+    const targetBcKey = getBookChapterKey(cleanTitle, bibleMeta || processedSlides[0]?.bibleMeta);
     const sameBibleScope = (
       aMeta?: PlaylistItem['bibleMeta'],
       aSlides?: Slide[],
@@ -1507,7 +1470,7 @@ export const App: React.FC = () => {
       ) {
         return true;
       }
-      if (type === 'bible' && targetBcKey && i.type === 'bible') {
+      if (targetBcKey && i.type === 'bible') {
         const iBcKey = getBookChapterKey(i.title, i.bibleMeta || i.slides[0]?.bibleMeta);
         return iBcKey === targetBcKey && sameBibleScope(bibleMeta, processedSlides, i.bibleMeta, i.slides);
       }
@@ -1526,11 +1489,12 @@ export const App: React.FC = () => {
 
     if (!existingItem) {
       const newItem: PlaylistItem = {
-        id: `item-qp-${Math.random().toString(36).substring(2, 9)}`,
+        id: `item-bible-${Math.random().toString(36).substring(2, 9)}`,
         title: cleanTitle,
-        type: type === 'song' ? 'song' : type === 'announcement' ? 'announcement' : 'bible',
-        passageRef: type === 'bible' ? cleanTitle : undefined,
-        category: type === 'song' ? 'Worship' : type === 'announcement' ? 'Announcements' : 'Scripture',
+        type: 'bible',
+        passageRef: cleanTitle,
+        sourceRef: cleanTitle,
+        category: 'Scripture',
         slides: processedSlides,
         lastViewedSlideId: selectedSlide?.id,
         bibleMeta
@@ -1544,8 +1508,8 @@ export const App: React.FC = () => {
             ? {
                 ...i,
                 title: cleanTitle,
-                passageRef: type === 'bible' ? cleanTitle : i.passageRef,
-                sourceRef: type === 'bible' ? sourceRef || cleanTitle : i.sourceRef,
+                passageRef: cleanTitle,
+                sourceRef: cleanTitle,
                 slides: processedSlides,
                 lastViewedSlideId: selectedSlide?.id,
                 bibleMeta: bibleMeta || i.bibleMeta
@@ -1555,137 +1519,11 @@ export const App: React.FC = () => {
       );
     }
 
-    const newPin: QuickPinnedItem = {
-      id: itemId!,
-      title: cleanTitle,
-      type,
-      slides: processedSlides,
-      sourceRef: sourceRef || cleanTitle,
-      lastViewedSlideId: selectedSlide?.id,
-      bibleMeta
-    };
-
-    setQuickPinnedItems(prev => {
-      const exists = prev.some(p => {
-        if (p.title.toLowerCase() === cleanTitle.toLowerCase() || p.id === itemId) return true;
-        if (type === 'bible' && targetBcKey && p.type === 'bible') {
-          const pBcKey = getBookChapterKey(p.title, p.bibleMeta || p.slides[0]?.bibleMeta);
-          return pBcKey === targetBcKey && sameBibleScope(bibleMeta, processedSlides, p.bibleMeta, p.slides);
-        }
-        return false;
-      });
-      if (exists) {
-        return prev.map(p => {
-          const isMatch =
-            p.title.toLowerCase() === cleanTitle.toLowerCase() ||
-            p.id === itemId ||
-            (type === 'bible' &&
-              targetBcKey &&
-              p.type === 'bible' &&
-              getBookChapterKey(p.title, p.bibleMeta || p.slides[0]?.bibleMeta) === targetBcKey &&
-              sameBibleScope(bibleMeta, processedSlides, p.bibleMeta, p.slides));
-          return isMatch
-            ? {
-                ...p,
-                id: itemId!,
-                title: cleanTitle,
-                sourceRef: sourceRef || cleanTitle,
-                slides: processedSlides,
-                lastViewedSlideId: selectedSlide?.id || p.lastViewedSlideId,
-                bibleMeta: bibleMeta || p.bibleMeta
-              }
-            : p;
-        });
-      }
-      return [...prev, newPin];
-    });
-
-    // Activate this item in Center Workspace at the target/remembered slide!
+    // Activate this item in Center Workspace at the target/remembered slide
     setActiveItemId(itemId!);
     if (selectedSlide) {
       setPreviewSlide(selectedSlide);
       recordLastViewedSlide(itemId!, selectedSlide, cleanTitle);
-    }
-  };
-
-  const handleUnpinFromQuickSection = (pinIdOrTitle: string) => {
-    setQuickPinnedItems(prev => prev.filter(p => p.id !== pinIdOrTitle && p.title !== pinIdOrTitle));
-  };
-
-  const handleLoadQuickPinnedSlides = (slides: Slide[], title: string, pinId?: string) => {
-    if (!slides || slides.length === 0) return;
-
-    const processedSlides = applyBibleBgToSlides(slides);
-    const cleanTitle = title.replace(/^Scripture:\s*/i, '').trim();
-    const pinObj = quickPinnedItems.find(
-      p => (pinId && p.id === pinId) || p.title.toLowerCase() === cleanTitle.toLowerCase()
-    );
-    const targetBcKey = getBookChapterKey(cleanTitle, pinObj?.bibleMeta || processedSlides[0]?.bibleMeta);
-    const targetItem = playlist.find(
-      i =>
-        (pinId && i.id === pinId) ||
-        i.title.toLowerCase() === cleanTitle.toLowerCase() ||
-        i.title.toLowerCase() === `scripture: ${cleanTitle.toLowerCase()}` ||
-        (i.passageRef && i.passageRef.toLowerCase() === cleanTitle.toLowerCase()) ||
-        (targetBcKey &&
-          i.type === 'bible' &&
-          getBookChapterKey(i.title, i.bibleMeta || i.slides[0]?.bibleMeta) === targetBcKey)
-    );
-
-    if (targetItem) {
-      // Prefer processedSlides from pinObj if its translation matches activeBibleTranslation
-      const pinTrans = pinObj?.bibleMeta?.translationId || processedSlides[0]?.bibleMeta?.translationId;
-      const itemTrans = targetItem.bibleMeta?.translationId || targetItem.slides[0]?.bibleMeta?.translationId;
-      const slidesToUse =
-        pinTrans === activeBibleTranslation && itemTrans !== activeBibleTranslation
-          ? processedSlides
-          : targetItem.slides.length >= processedSlides.length
-          ? targetItem.slides
-          : processedSlides;
-      if (slidesToUse !== targetItem.slides) {
-        setPlaylist(prev =>
-          prev.map(i =>
-            i.id === targetItem.id
-              ? { ...i, slides: slidesToUse, bibleMeta: pinObj?.bibleMeta || i.bibleMeta }
-              : i
-          )
-        );
-      }
-      const remembered = resolveRememberedSlide(
-        slidesToUse,
-        targetItem.id,
-        cleanTitle,
-        undefined,
-        pinObj?.lastViewedSlideId || targetItem.lastViewedSlideId,
-        pinObj?.bibleMeta || targetItem.bibleMeta
-      );
-      setActiveItemId(targetItem.id);
-      setPreviewSlide(remembered);
-      recordLastViewedSlide(targetItem.id, remembered, cleanTitle);
-    } else {
-      const newId = pinId || `item-qp-${Math.random().toString(36).substring(2, 9)}`;
-      const remembered = resolveRememberedSlide(
-        processedSlides,
-        newId,
-        cleanTitle,
-        undefined,
-        pinObj?.lastViewedSlideId,
-        pinObj?.bibleMeta
-      );
-      const newItem: PlaylistItem = {
-        id: newId,
-        title: cleanTitle,
-        type: 'bible',
-        passageRef: cleanTitle,
-        category: 'Scripture',
-        slides: processedSlides,
-        lastViewedSlideId: remembered?.id,
-        bibleMeta: pinObj?.bibleMeta
-      };
-      setPlaylist(prev => [...prev, newItem]);
-      setActiveItemId(newItem.id);
-      setPreviewSlide(remembered);
-      recordLastViewedSlide(newItem.id, remembered, cleanTitle);
     }
   };
 
@@ -1696,10 +1534,10 @@ export const App: React.FC = () => {
     targetSlide?: Slide,
     bibleMeta?: PlaylistItem['bibleMeta']
   ) => {
-    handlePinToQuickSection(passageRef, allChapterSlides, 'bible', passageRef, targetSlide, bibleMeta);
+    handleAddBibleSlidesToService(passageRef, allChapterSlides, targetSlide, bibleMeta);
   };
 
-  // Accumulative Slide Appending Handler for Quick Section Jump
+  // Accumulative Slide Appending Handler
   const handleAppendSlidesToActiveItem = (newSlides: Slide[], passageRef?: string) => {
     if (!newSlides || newSlides.length === 0) return;
 
@@ -2227,7 +2065,7 @@ export const App: React.FC = () => {
     slides: Slide[],
     bibleMeta?: PlaylistItem['bibleMeta']
   ) => {
-    handlePinToQuickSection(passageRef, slides, 'bible', passageRef, undefined, bibleMeta);
+    handleAddBibleSlidesToService(passageRef, slides, undefined, bibleMeta);
   };
 
   const handleAddBiblePassageAndGoLive = (
@@ -2245,7 +2083,7 @@ export const App: React.FC = () => {
     const cleanRef = passageRef.replace(/^Scripture:\s*/i, '').trim();
     const targetBcKey = getBookChapterKey(cleanRef, bibleMeta || processedSlides[0]?.bibleMeta);
 
-    // Reuse existing playlist item for this chapter if already appended/pinned, ensuring full chapter slides remain intact!
+    // Reuse existing playlist item for this chapter if already added, ensuring full chapter slides remain intact!
     const existingItem = playlist.find(
       i =>
         i.title.toLowerCase() === cleanRef.toLowerCase() ||
@@ -2290,49 +2128,6 @@ export const App: React.FC = () => {
       setPlaylist(prev => [...prev, newItem]);
       itemId = newItem.id;
     }
-
-    // Also keep Quick Pinned Section updated with full chapter & remembered verse
-    setQuickPinnedItems(prev => {
-      const exists = prev.some(
-        p =>
-          p.title.toLowerCase() === cleanRef.toLowerCase() ||
-          p.id === itemId ||
-          (targetBcKey &&
-            p.type === 'bible' &&
-            getBookChapterKey(p.title, p.bibleMeta || p.slides[0]?.bibleMeta) === targetBcKey)
-      );
-      if (exists) {
-        return prev.map(p =>
-          p.title.toLowerCase() === cleanRef.toLowerCase() ||
-          p.id === itemId ||
-          (targetBcKey &&
-            p.type === 'bible' &&
-            getBookChapterKey(p.title, p.bibleMeta || p.slides[0]?.bibleMeta) === targetBcKey)
-            ? {
-                ...p,
-                id: itemId!,
-                title: cleanRef,
-                sourceRef: cleanRef,
-                slides: processedSlides,
-                lastViewedSlideId: matchedTarget.id,
-                bibleMeta: bibleMeta || p.bibleMeta
-              }
-            : p
-        );
-      }
-      return [
-        ...prev,
-        {
-          id: itemId!,
-          title: cleanRef,
-          type: 'bible',
-          slides: processedSlides,
-          sourceRef: cleanRef,
-          lastViewedSlideId: matchedTarget.id,
-          bibleMeta
-        }
-      ];
-    });
 
     setActiveItemId(itemId!);
     setPreviewSlide(matchedTarget);
@@ -2384,40 +2179,7 @@ export const App: React.FC = () => {
       }
     }
 
-    // 2. Translate all Bible items in Quick Pinned Section
-    const translatedPinMap = new Map<
-      string,
-      { slides: Slide[]; bibleMeta?: PlaylistItem['bibleMeta']; title?: string; lastViewedSlideId?: string }
-    >();
-
-    for (const pin of quickPinnedItems) {
-      if (pin.type !== 'bible') continue;
-      const fromPlaylist = translatedPlaylistMap.get(pin.id);
-      if (fromPlaylist) {
-        translatedPinMap.set(pin.id, fromPlaylist);
-        continue;
-      }
-      const tr = await StorageService.translateBibleItemSlidesAsync(pin, resolvedId, parallelId);
-      if (tr && tr.slides.length > 0) {
-        const processed = applyBibleBgToSlides(tr.slides);
-        const remSlide = resolveRememberedSlide(
-          processed,
-          pin.id,
-          pin.title,
-          undefined,
-          pin.lastViewedSlideId,
-          tr.bibleMeta || pin.bibleMeta
-        );
-        translatedPinMap.set(pin.id, {
-          slides: processed,
-          bibleMeta: tr.bibleMeta || pin.bibleMeta,
-          title: tr.title,
-          lastViewedSlideId: remSlide?.id || pin.lastViewedSlideId
-        });
-      }
-    }
-
-    // 3. Resolve exact Verse -> Verse mapping for Preview Slide
+    // 2. Resolve exact Verse -> Verse mapping for Preview Slide
     const activeTranslated = activeItem ? translatedPlaylistMap.get(activeItem.id) : undefined;
     let nextPreview: Slide | null = null;
 
@@ -2480,7 +2242,7 @@ export const App: React.FC = () => {
       }
     }
 
-    // 5. Commit updated Playlist, QuickPinnedItems, PreviewSlide, and LiveSlide
+    // 3. Commit updated Playlist, PreviewSlide, and LiveSlide
     if (translatedPlaylistMap.size > 0) {
       setPlaylist(prev =>
         prev.map(i => {
@@ -2494,27 +2256,6 @@ export const App: React.FC = () => {
             bibleMeta: tr.bibleMeta,
             lastViewedSlideId:
               isCurrentActive && nextPreview ? nextPreview.id : tr.lastViewedSlideId || i.lastViewedSlideId
-          };
-        })
-      );
-    }
-
-    if (translatedPinMap.size > 0) {
-      setQuickPinnedItems(prev =>
-        prev.map(p => {
-          const tr = translatedPinMap.get(p.id);
-          if (!tr) return p;
-          const isCurrentActive =
-            activeItem &&
-            (p.id === activeItem.id ||
-              getBookChapterKey(p.title, p.bibleMeta) === getBookChapterKey(activeItem.title, tr.bibleMeta));
-          return {
-            ...p,
-            title: tr.title || p.title,
-            slides: tr.slides,
-            bibleMeta: tr.bibleMeta,
-            lastViewedSlideId:
-              isCurrentActive && nextPreview ? nextPreview.id : tr.lastViewedSlideId || p.lastViewedSlideId
           };
         })
       );
@@ -2545,13 +2286,6 @@ export const App: React.FC = () => {
         item.slides.some(s => s.id === entry.slideId)
           ? { ...item, slides: item.slides.map(s => (s.id === entry.slideId ? orig : s)) }
           : item
-      )
-    );
-    setQuickPinnedItems(prev =>
-      prev.map(pin =>
-        pin.slides.some(s => s.id === entry.slideId)
-          ? { ...pin, slides: pin.slides.map(s => (s.id === entry.slideId ? orig : s)) }
-          : pin
       )
     );
   };
@@ -2614,13 +2348,6 @@ export const App: React.FC = () => {
               : item
           )
         );
-        setQuickPinnedItems(prev =>
-          prev.map(pin =>
-            pin.slides.some(s => s.id === targetSlide.id)
-              ? { ...pin, slides: pin.slides.map(s => (s.id === targetSlide.id ? orig : s)) }
-              : pin
-          )
-        );
         if (previewSlide?.id === targetSlide.id) setPreviewSlide(orig);
         if (liveSlide?.id === targetSlide.id) setLiveSlide(orig);
         return;
@@ -2646,13 +2373,6 @@ export const App: React.FC = () => {
         item.slides.some(s => s.id === targetSlide.id)
           ? { ...item, slides: item.slides.map(s => (s.id === targetSlide.id ? translatedSlide : s)) }
           : item
-      )
-    );
-    setQuickPinnedItems(prev =>
-      prev.map(pin =>
-        pin.slides.some(s => s.id === targetSlide.id)
-          ? { ...pin, slides: pin.slides.map(s => (s.id === targetSlide.id ? translatedSlide : s)) }
-          : pin
       )
     );
     if (previewSlide?.id === targetSlide.id) setPreviewSlide(translatedSlide);
@@ -2769,7 +2489,6 @@ export const App: React.FC = () => {
     if (!targetSlide) return;
     const apply = (s: Slide) => (s.id === targetSlide.id ? { ...s, ...bgUpdate } : s);
     setPlaylist(prev => prev.map(item => ({ ...item, slides: item.slides.map(apply) })));
-    setQuickPinnedItems(prev => prev.map(pin => ({ ...pin, slides: pin.slides.map(apply) })));
     if (previewSlide?.id === targetSlide.id) {
       setPreviewSlide(prev => (prev ? { ...prev, ...bgUpdate } : prev));
     }
@@ -2825,9 +2544,6 @@ export const App: React.FC = () => {
         videoBackgroundAssetId: undefined,
         slides: item.slides.map(withoutServiceSlideBackground)
       }))
-    );
-    setQuickPinnedItems(prev =>
-      prev.map(pin => ({ ...pin, slides: pin.slides.map(withoutServiceSlideBackground) }))
     );
     setPreviewSlide(prev => (prev ? withoutServiceSlideBackground(prev) : prev));
     setLiveSlide(prev => (prev ? withoutServiceSlideBackground(prev) : prev));
@@ -3010,14 +2726,19 @@ export const App: React.FC = () => {
       />
 
       {/* Main Studio Body Workspace Layout */}
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden select-none">
-        {/* Left Panel: Library Browser (Songs, Bible, Announcements, Media, Themes) */}
-        <LibraryTabs
+      <div className="min-h-0 min-w-0 flex-1 overflow-hidden select-none">
+        <ResizablePanelGroup
+          direction="horizontal"
+          autoSaveId="live-psalms-workspace-layout"
+          className="h-full w-full"
+        >
+          {/* Left Panel: Library Browser (Songs, Bible, Announcements, Media, Themes) */}
+          <ResizablePanel defaultSize={21} minSize={14} maxSize={45} className="flex min-h-0 flex-col">
+            <LibraryTabs
           songs={songs}
           media={media}
           themes={themes}
           activeThemeId={activeThemeId}
-          quickPinnedItems={quickPinnedItems}
           primaryTranslationId={primaryBibleTranslation}
           activeTranslationId={activeBibleTranslation}
           parallelTranslationId={parallelBibleTranslation}
@@ -3032,8 +2753,6 @@ export const App: React.FC = () => {
           onAddBibleToPlaylist={handleAddBibleToPlaylist}
           onAddBiblePassageAndGoLive={handleAddBiblePassageAndGoLive}
           onAppendSlidesToActiveItem={handleAppendSlidesToActiveItem}
-          onPinToQuickSection={handlePinToQuickSection}
-          onUnpinFromQuickSection={handleUnpinFromQuickSection}
           onAddMediaToPlaylist={handleAddMediaToPlaylist}
           onAddMediaToCatalogOnly={handleAddMediaToCatalogOnly}
           onDeleteMediaAsset={handleDeleteMediaAsset}
@@ -3074,8 +2793,12 @@ export const App: React.FC = () => {
           onNewPresentation={handleNewPresentation}
           onDeletePresentation={handleDeletePresentation}
         />
+          </ResizablePanel>
 
-        {/* Center Workspace (Preview/Live Dual Cards & Slide Grid) */}
+          <ResizableHandle withHandle aria-label="Resize library panel" />
+
+          {/* Center Workspace (Preview/Live Dual Cards & Slide Grid) */}
+          <ResizablePanel defaultSize={59} minSize={30} className="flex min-h-0 flex-col">
         <CenterWorkspace
           activeItem={activeItem}
           previewSlide={previewSlide}
@@ -3086,7 +2809,6 @@ export const App: React.FC = () => {
           onPresentPreviewMedia={asset => handlePlayVideoNow(asset)}
           onClearPreviewMedia={() => setPreviewMediaAsset(null)}
           audienceViewMode={audienceViewMode}
-          quickPinnedItems={quickPinnedItems}
           lastViewedSlideMap={lastViewedSlideMap}
           activeTranslationId={primaryBibleTranslation}
           parallelTranslationId={parallelBibleTranslation}
@@ -3123,8 +2845,6 @@ export const App: React.FC = () => {
           showBroadcastTicker={tickerTargets.includes('stream')}
           onClearLowerThirdAnnouncement={handleClearLowerThirdAnnouncement}
           onTriggerLowerThirdAnnouncement={handleTriggerLowerThirdAnnouncement}
-          onUnpinFromQuickSection={handleUnpinFromQuickSection}
-          onLoadQuickPinnedSlides={handleLoadQuickPinnedSlides}
           onUpdateItemSlides={(itemId, updatedSlides) => {
             setPlaylist(prev => prev.map(i => i.id === itemId ? { ...i, slides: updatedSlides } : i));
             if (previewSlide) {
@@ -3153,8 +2873,12 @@ export const App: React.FC = () => {
           countdownSeconds={countdownSeconds}
           countdownText={formatCountdownText(countdownSeconds)}
         />
+          </ResizablePanel>
 
-        {/* Right rail: service order */}
+          <ResizableHandle withHandle aria-label="Resize service panel" />
+
+          {/* Right rail: service order */}
+          <ResizablePanel defaultSize={20} minSize={14} maxSize={45} className="flex min-h-0 flex-col">
         <PlaylistPanel
           playlist={playlist}
           activeItemId={activeItemId}
@@ -3173,6 +2897,8 @@ export const App: React.FC = () => {
           liveItemId={liveItemId}
           liveSlideId={liveSlide?.id || null}
         />
+          </ResizablePanel>
+        </ResizablePanelGroup>
 
         <InspectorPanel
           open={isInspectorOpen}

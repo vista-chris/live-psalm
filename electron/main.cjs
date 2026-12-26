@@ -33,6 +33,7 @@ const {
   audioFilterArgs,
   muxerArgs,
   webcodecsFfmpegArgs,
+  VAAPI_RATE_CONTROL_PREFERENCE,
   videoCodecArgs
 } = require('./encoder-config.cjs');
 
@@ -1555,6 +1556,22 @@ function getStreamCaptureRegion() {
 // The probe is asynchronous: running it synchronously blocked the main process
 // (and therefore every window) for up to 15 seconds per candidate.
 const encoderProbeCache = new Map();
+const vaapiRateControlCache = new Map();
+
+function findVaapiRenderNode() {
+  if (process.platform !== 'linux') return null;
+  const nodes = ['/dev/dri/renderD128', '/dev/dri/renderD129', '/dev/dri/renderD130',
+    '/dev/dri/renderD131', '/dev/dri/card0'];
+  for (const node of nodes) {
+    try {
+      fs.accessSync(node, fs.constants.R_OK | fs.constants.W_OK);
+      return node;
+    } catch {
+      /* try the next render node */
+    }
+  }
+  return null;
+}
 
 function encoderUsable(ffmpegPath, encoder) {
   if (!encoder || encoder === 'libx264') return Promise.resolve(true);
@@ -1571,10 +1588,23 @@ function encoderUsable(ffmpegPath, encoder) {
       resolve(usable);
     };
     try {
+      let args;
+      if (encoder === 'h264_vaapi') {
+        const node = findVaapiRenderNode();
+        if (!node) {
+          finish(false);
+          return;
+        }
+        args = ['-hide_banner', '-loglevel', 'error', '-vaapi_device', node,
+          '-f', 'lavfi', '-i', 'color=c=black:s=320x240:r=10', '-t', '0.3',
+          '-vf', 'format=nv12,hwupload', '-c:v', 'h264_vaapi', '-f', 'null', '-'];
+      } else {
+        args = ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=320x240:r=10',
+          '-t', '0.3', '-c:v', encoder, '-f', 'null', '-'];
+      }
       const child = execFile(
         ffmpegPath,
-        ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=320x240:r=10',
-          '-t', '0.3', '-c:v', encoder, '-f', 'null', '-'],
+        args,
         { timeout: 8000, windowsHide: true },
         (error) => finish(!error)
       );
@@ -1582,6 +1612,51 @@ function encoderUsable(ffmpegPath, encoder) {
     } catch {
       finish(false);
     }
+  });
+}
+
+/**
+ * OBS picks the VA-API rate-control mode from the driver's capabilities:
+ * CBR first, then VBR, then CQP.  Requesting an unsupported -rc_mode makes
+ * FFmpeg fail, so probe each mode with the real argument table in that order.
+ */
+function detectVaapiRateControl(ffmpegPath) {
+  const node = findVaapiRenderNode();
+  if (!node) return Promise.resolve('CQP');
+  const cached = vaapiRateControlCache.get(ffmpegPath);
+  if (cached && Date.now() - cached.at < 5 * 60_000) return Promise.resolve(cached.mode);
+
+  return new Promise((resolve) => {
+    const tryMode = (index) => {
+      if (index >= VAAPI_RATE_CONTROL_PREFERENCE.length) {
+        vaapiRateControlCache.set(ffmpegPath, { mode: 'CQP', at: Date.now() });
+        resolve('CQP');
+        return;
+      }
+      const mode = VAAPI_RATE_CONTROL_PREFERENCE[index];
+      try {
+        execFile(
+          ffmpegPath,
+          ['-hide_banner', '-loglevel', 'error', '-vaapi_device', node,
+            '-f', 'lavfi', '-i', 'color=c=black:s=320x240:r=10', '-t', '0.3',
+            '-vf', 'format=nv12,hwupload',
+            ...videoCodecArgs('h264_vaapi', 1000, 10, { vaapiRateControl: mode }),
+            '-f', 'null', '-'],
+          { timeout: 8000, windowsHide: true },
+          (error) => {
+            if (!error) {
+              vaapiRateControlCache.set(ffmpegPath, { mode, at: Date.now() });
+              resolve(mode);
+            } else {
+              tryMode(index + 1);
+            }
+          }
+        );
+      } catch {
+        tryMode(index + 1);
+      }
+    };
+    tryMode(0);
   });
 }
 
@@ -1987,6 +2062,13 @@ async function initializeStream(session, {
 
       // A LUT needs a filter pass, so it cannot ride on a copied stream.
       const copyVideo = String(codec).toLowerCase() === 'h264' && lutArgs.length === 0 && !reencode;
+      let vaapiRateControl = 'CBR';
+      if (!copyVideo && effectiveEncoder === 'h264_vaapi') {
+        vaapiRateControl = await raceWithCancellation(
+          detectVaapiRateControl(ffmpegPath),
+          session.initToken
+        );
+      }
       broadcastDiagnostics.observeConfig(session, {
         codec: copyVideo ? 'h264' : effectiveEncoder,
         audioCodec: 'aac',
@@ -1998,7 +2080,7 @@ async function initializeStream(session, {
         '-i', 'pipe:0',
         ...(copyVideo ? [] : ['-fps_mode', 'cfr', '-avoid_negative_ts', 'make_zero']),
         ...lutArgs,
-        ...(copyVideo ? ['-c:v', 'copy'] : videoCodecArgs(encoderName, bitrate, fps)),
+        ...(copyVideo ? ['-c:v', 'copy'] : videoCodecArgs(encoderName, bitrate, fps, { vaapiRateControl })),
         ...audioArgs,
         '-c:a', 'aac',
         '-b:a', '160k',
@@ -2014,7 +2096,12 @@ async function initializeStream(session, {
 
       // A retry would start ffmpeg mid-stream, after the WebM header has already
       // gone to the failed process, so the encoder must be right before launch.
-      session.emit('stream-log', 'Video encoder: ' + effectiveEncoder + (copyVideo ? ' (copy)' : ' (CBR)'));
+      const rateControlLabel = copyVideo
+        ? ' (copy)'
+        : effectiveEncoder === 'h264_vaapi'
+          ? ` (VA-API ${vaapiRateControl})`
+          : ' (CBR)';
+      session.emit('stream-log', 'Video encoder: ' + effectiveEncoder + rateControlLabel);
       session.initToken.throwIfCancelled();
       const proc = spawn(ffmpegPath, buildSceneArgs(effectiveEncoder), { windowsHide: true });
       if (!adoptEncoderProcess(session, proc, attachStreamLogging)) {

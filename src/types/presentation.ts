@@ -109,27 +109,6 @@ export interface PlaylistItem {
   };
 }
 
-export interface QuickPinnedItem {
-  id: string;
-  title: string;
-  type: 'bible' | 'song' | 'announcement';
-  slides: Slide[];
-  sourceRef?: string;
-  /** Remembered last viewed slide ID inside this pinned item */
-  lastViewedSlideId?: string;
-  /** Bible metadata if this pinned item is a Scripture chapter/passage */
-  bibleMeta?: {
-    book: string;
-    /** Localised book name for display (book stays canonical for lookups). */
-    displayBook?: string;
-    chapter: number;
-    startVerse: number;
-    endVerse: number;
-    translationId: string;
-    parallelTranslationId?: string | null;
-  };
-}
-
 export interface SongSection {
   id: string;
   label: SectionTag;

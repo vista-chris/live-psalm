@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Song, MediaAsset, Theme, AnnouncementItem, QuickPinnedItem, Slide, PlaylistItem } from '../types/presentation';
+import { Song, MediaAsset, Theme, AnnouncementItem, Slide, PlaylistItem } from '../types/presentation';
 import { StorageService, CustomBibleTranslation } from '../services/storage';
 import { OnlineBibleApiService, OnlineBibleVersion } from '../services/onlineBibleApi';
 import { ImporterService } from '../services/importer';
@@ -65,7 +65,6 @@ interface LibraryTabsProps {
   media: MediaAsset[];
   themes: Theme[];
   activeThemeId: string;
-  quickPinnedItems?: QuickPinnedItem[];
   primaryTranslationId?: string;
   activeTranslationId?: string;
   parallelTranslationId?: string | null;
@@ -90,15 +89,6 @@ interface LibraryTabsProps {
     bibleMeta?: PlaylistItem['bibleMeta']
   ) => void;
   onAppendSlidesToActiveItem?: (slides: any[], titleRef?: string) => void;
-  onPinToQuickSection?: (
-    title: string,
-    slides: any[],
-    type?: 'bible' | 'song' | 'announcement',
-    sourceRef?: string,
-    targetSlide?: Slide,
-    bibleMeta?: PlaylistItem['bibleMeta']
-  ) => void;
-  onUnpinFromQuickSection?: (pinIdOrTitle: string) => void;
   onAddMediaToPlaylist: (media: MediaAsset) => void;
   onAddMediaToCatalogOnly?: (media: MediaAsset) => void;
   onDeleteMediaAsset?: (id: string) => void;
@@ -147,7 +137,6 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
   media,
   themes,
   activeThemeId,
-  quickPinnedItems = [],
   primaryTranslationId,
   activeTranslationId,
   parallelTranslationId,
@@ -162,8 +151,6 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
   onAddBibleToPlaylist,
   onAddBiblePassageAndGoLive,
   onAppendSlidesToActiveItem,
-  onPinToQuickSection,
-  onUnpinFromQuickSection,
   onAddMediaToPlaylist,
   onAddMediaToCatalogOnly,
   onDeleteMediaAsset,
@@ -374,7 +361,7 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
     }
   }, [targetParallelVersionId]);
 
-  // Keep Bible Sidebar book & chapter in sync when user switches active Bible item / pin in CenterWorkspace
+  // Keep Bible Sidebar book & chapter in sync when user switches active Bible item
   useEffect(() => {
     if (activeBibleBook && activeBibleChapter) {
       if (activeBibleBook !== bibleBook || activeBibleChapter !== bibleChapter) {
@@ -1032,13 +1019,7 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
         };
         const refLabel = passageToUse.displayRef || passageToUse.formattedRef;
 
-        if (onPinToQuickSection) {
-          onPinToQuickSection(refLabel, slidesToUse, 'bible', refLabel, undefined, meta);
-        } else if (onAppendSlidesToActiveItem) {
-          onAppendSlidesToActiveItem(slidesToUse, refLabel);
-        } else {
-          onAddBibleToPlaylist(refLabel, slidesToUse, meta);
-        }
+        onAddBibleToPlaylist(refLabel, slidesToUse, meta);
       } else {
         alert(`Passage ${bibleBook} ${bibleChapter} not found in translation ${selectedTranslation}.`);
       }
@@ -1095,7 +1076,7 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
   };
 
   return (
-    <aside className="panel w-[300px] shrink-0 border-r border-border">
+    <aside className="panel h-full w-full min-w-0">
       <Tabs
         value={activeTab}
         onValueChange={(value) => setActiveTab(value as LibraryTab)}
@@ -1165,7 +1146,6 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
           ) : (
             <div className="divide-y divide-border/70 border-t border-border/70">
               {filteredSongs.map(song => {
-                const isSongPinned = quickPinnedItems.some(p => p.title === song.title);
                 return (
                   <div
                     key={song.id}
@@ -1216,22 +1196,6 @@ export const LibraryTabs: React.FC<LibraryTabsProps> = ({
                           </DropdownMenuItem>
                           <DropdownMenuItem onSelect={() => onAddSongToPlaylist(song)}>
                             Add to service
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onSelect={() => {
-                              if (isSongPinned) {
-                                if (onUnpinFromQuickSection) onUnpinFromQuickSection(song.title);
-                              } else {
-                                const songSlides = ImporterService.songToSlides(song);
-                                if (onPinToQuickSection) {
-                                  onPinToQuickSection(song.title, songSlides, 'song');
-                                } else if (onAppendSlidesToActiveItem) {
-                                  onAppendSlidesToActiveItem(songSlides, song.title);
-                                }
-                              }
-                            }}
-                          >
-                            {isSongPinned ? 'Unpin from quick section' : 'Pin to quick section'}
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem

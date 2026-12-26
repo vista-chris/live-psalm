@@ -104,6 +104,16 @@ The engine validates the geometry, probes the requested encoder (hardware
 first when `auto`), falls back to libx264 with a reason, and publishes an
 `event:"config"` document describing what it actually started.
 
+Hardware encoder arguments are duplicated in `electron/encoder-config.cjs` and
+`native/live_psalms_engine.c` and follow OBS defaults: NVENC p5/hq/qres/CBR
+with high profile, 2 B-frames and spatial AQ (strength 8); QSV TU4/medium with
+high profile, 3 B-frames and async depth 4; AMF quality preset with CBR, high
+profile and 2 B-frames. VA-API probes the driver in OBS preference order
+(CBR, then VBR, then CQP) and uses high profile, 0 B-frames, CBR maxrate equal
+to bitrate, and CQP quality 20, avoiding an unsupported `-rc_mode` request.
+Capability-gated OBS options that FFmpeg treats as fatal when unavailable
+(NVENC temporal AQ and lookahead, QSV lookahead depth) stay disabled.
+
 ### 4.2 Scene → RTMP (WebCodecs path)
 
 ```

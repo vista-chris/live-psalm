@@ -269,7 +269,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               >
                 <Field
                   label="Section placement"
-                  hint="The skeleton preview shows where the small top/bottom bands sit relative to the main text."
                 >
                   <div
                     role="group"

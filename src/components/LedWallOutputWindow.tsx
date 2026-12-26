@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Megaphone } from 'lucide-react';
 import { Slide, Theme, EmergencyState, TickerTarget } from '../types/presentation';
 import { BroadcastService, BroadcastPayload } from '../services/broadcast';
 import { StorageService } from '../services/storage';
@@ -433,10 +432,6 @@ export const LedWallOutputWindow: React.FC = () => {
           {/* LIVE TICKER CRAWL — only when the LED wall is a selected target */}
           {showTicker && lowerThirdAnnouncement && (
             <div className="absolute bottom-0 left-0 right-0 z-30 flex h-16 items-center overflow-hidden border-t border-white/15 bg-[#070b15]/95 animate-slide-fade">
-              <div className="flex h-full shrink-0 items-center gap-2 border-r border-white/10 bg-black/70 px-6 text-xs font-black uppercase tracking-wider text-white">
-                <Megaphone className="h-4 w-4 text-amber-300" aria-hidden />
-                <span>Announcement</span>
-              </div>
               <div className="relative flex h-full flex-1 items-center overflow-hidden">
                 <div
                   className="animate-crawl-line flex items-center gap-10 whitespace-nowrap text-xl font-extrabold tracking-wide text-white"

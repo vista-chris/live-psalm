@@ -472,7 +472,7 @@ export function renderBroadcastScene(
 
   // Persistent Announcement Ticker Crawler (matches Audience Screen)
   const lt = shared.lowerThird;
-  if (lt && (lt.content || lt.title)) {
+  if (lt && lt.content) {
     const barH = Math.round(canvasH * 0.095);
     const barY = canvasH - barH;
     ctx.save();
@@ -482,26 +482,10 @@ export function renderBroadcastScene(
     ctx.fillStyle = 'rgba(168, 85, 247, 0.85)';
     ctx.fillRect(0, barY, canvasW, Math.max(3, Math.round(3 * scaleFactor)));
 
-    // Left ANNOUNCEMENT badge
-    const badgeLabel = lt.title ? `ANNOUNCEMENT • ${lt.title.toUpperCase()}` : 'ANNOUNCEMENT';
-    ctx.font = `900 ${Math.round(22 * scaleFactor)}px Inter, sans-serif`;
-    const badgeTextW = ctx.measureText(badgeLabel).width;
-    const badgeW = Math.min(canvasW * 0.36, badgeTextW + 56 * scaleFactor);
-    const grad = ctx.createLinearGradient(0, barY, badgeW, barY);
-    grad.addColorStop(0, '#6d28d9');
-    grad.addColorStop(1, '#3730a3');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, barY + Math.max(3, Math.round(3 * scaleFactor)), badgeW, barH);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(badgeLabel, badgeW / 2, barY + barH / 2, badgeW - 24 * scaleFactor);
-
-    // Right scrolling crawler text
-    const crawlText = lt.subtitle ? `${lt.content || ''}   —   ${lt.subtitle}` : (lt.content || '');
+    // Scrolling crawler text across the full ticker width
+    const crawlText = lt.subtitle ? `${lt.content}   —   ${lt.subtitle}` : lt.content;
     ctx.beginPath();
-    ctx.rect(badgeW, barY, canvasW - badgeW, barH);
+    ctx.rect(0, barY, canvasW, barH);
     ctx.clip();
 
     ctx.font = `800 ${Math.round(34 * scaleFactor)}px Inter, sans-serif`;
@@ -509,7 +493,7 @@ export function renderBroadcastScene(
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     const textW = ctx.measureText(crawlText).width;
-    const areaW = canvasW - badgeW;
+    const areaW = canvasW;
     const speedPxPerSec = (lt.speed === 'slow' ? 110 : lt.speed === 'fast' ? 270 : 175) * scaleFactor;
     const totalTravel = areaW + textW;
     const offset = ((performance.now() / 1000) * speedPxPerSec) % Math.max(1, totalTravel);

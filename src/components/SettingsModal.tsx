@@ -1383,7 +1383,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {
                         id: 'entire_chapter',
                         label: 'Entire chapter',
-                        desc: 'Translate the whole chapter and pinned Bible items.'
+                        desc: 'Translate the whole chapter and Bible items in the service.'
                       }
                     ].map(opt => {
                       const active = (settings.slideTranslationBehavior || 'single_slide_revert') === opt.id;

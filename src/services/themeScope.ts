@@ -87,7 +87,7 @@ export function scopeForSlide(
   slide?: Slide | null,
   itemType?: ItemType | null
 ): ContentScope {
-  // The slide's own metadata wins: a pinned or previewed slide can belong to an
+  // The slide's own metadata wins: a scripture or previewed slide can belong to an
   // item other than the selected one.
   if (slide?.bibleMeta || slide?.sectionLabel === 'Scripture') return 'bible';
   if (itemType === 'song' || (slide?.sectionLabel && SONG_SECTION_TAGS.has(slide.sectionLabel))) {

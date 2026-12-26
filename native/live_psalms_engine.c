@@ -490,6 +490,46 @@ static const char *find_vaapi_render_node(void) {
   return NULL;
 }
 
+/*
+ * VA-API rate control must match OBS: CBR if the driver supports it, else VBR,
+ * else CQP.  Requesting an unsupported -rc_mode makes FFmpeg fail, so the
+ * probe below tries each mode in order and caches the first that encodes.
+ * These flags are mirrored in electron/encoder-config.cjs.
+ */
+static int append_vaapi_rate_control_args(const char **args, int a, const char *mode,
+                                          const char *br_arg) {
+  if (strcmp(mode, "CQP") == 0) {
+    args[a++] = "-rc_mode"; args[a++] = "CQP";
+    args[a++] = "-qp"; args[a++] = "20";
+    args[a++] = "-bf"; args[a++] = "0";
+  } else if (strcmp(mode, "VBR") == 0) {
+    args[a++] = "-rc_mode"; args[a++] = "VBR";
+    args[a++] = "-b:v"; args[a++] = br_arg;
+    args[a++] = "-bufsize"; args[a++] = br_arg;
+    args[a++] = "-rc_init_occupancy"; args[a++] = br_arg;
+    args[a++] = "-bf"; args[a++] = "0";
+  } else {
+    args[a++] = "-rc_mode"; args[a++] = "CBR";
+    args[a++] = "-b:v"; args[a++] = br_arg;
+    args[a++] = "-maxrate"; args[a++] = br_arg;
+    args[a++] = "-bufsize"; args[a++] = br_arg;
+    args[a++] = "-rc_init_occupancy"; args[a++] = br_arg;
+    args[a++] = "-bf"; args[a++] = "0";
+  }
+  return a;
+}
+
+static char g_vaapi_rc_mode[8] = {0};
+static char g_vaapi_rc_ffmpeg[1024] = {0};
+
+static const char *vaapi_rate_control_for(const char *ffmpeg_bin) {
+  if (g_vaapi_rc_mode[0] && ffmpeg_bin &&
+      strcmp(g_vaapi_rc_ffmpeg, ffmpeg_bin) == 0) {
+    return g_vaapi_rc_mode;
+  }
+  return NULL;
+}
+
 static int encoder_is_hardware(const char *encoder) {
   if (!encoder) return 0;
   return strcmp(encoder, "libx264") != 0 && strcmp(encoder, "libx265") != 0 &&
@@ -527,16 +567,50 @@ static int probe_encoder(const char *ffmpeg_bin, const char *encoder, int timeou
       }
       return 0;
     }
-    char dev_arg[64];
-    snprintf(dev_arg, sizeof(dev_arg), "%s", node);
-    const char *argv[] = {
-      ffmpeg_bin, "-hide_banner", "-loglevel", "error",
-      "-vaapi_device", dev_arg,
-      "-f", "lavfi", "-i", "color=c=black:s=320x240:r=10",
-      "-t", "0.3", "-vf", "format=nv12,hwupload",
-      "-c:v", "h264_vaapi", "-f", "null", "-", NULL
-    };
-    rc = run_child_capture(argv, timeout_ms, log, sizeof(log), &exit_code);
+    static const char *modes[] = { "CBR", "VBR", "CQP" };
+    int vaapi_ok = 0;
+    for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) {
+      const char *argv[48];
+      int n = 0;
+      argv[n++] = ffmpeg_bin;
+      argv[n++] = "-hide_banner";
+      argv[n++] = "-loglevel";
+      argv[n++] = "error";
+      argv[n++] = "-vaapi_device";
+      argv[n++] = node;
+      argv[n++] = "-f";
+      argv[n++] = "lavfi";
+      argv[n++] = "-i";
+      argv[n++] = "color=c=black:s=320x240:r=10";
+      argv[n++] = "-t";
+      argv[n++] = "0.3";
+      argv[n++] = "-vf";
+      argv[n++] = "format=nv12,hwupload";
+      argv[n++] = "-c:v";
+      argv[n++] = "h264_vaapi";
+      argv[n++] = "-profile:v";
+      argv[n++] = "high";
+      n = append_vaapi_rate_control_args(argv, n, modes[i], "1000k");
+      argv[n++] = "-g";
+      argv[n++] = "20";
+      argv[n++] = "-r";
+      argv[n++] = "10";
+      argv[n++] = "-f";
+      argv[n++] = "null";
+      argv[n++] = "-";
+      argv[n] = NULL;
+      rc = run_child_capture(argv, timeout_ms, log, sizeof(log), &exit_code);
+      if (rc == 0) {
+        snprintf(g_vaapi_rc_mode, sizeof(g_vaapi_rc_mode), "%s", modes[i]);
+        snprintf(g_vaapi_rc_ffmpeg, sizeof(g_vaapi_rc_ffmpeg), "%s", ffmpeg_bin);
+        vaapi_ok = 1;
+        break;
+      }
+    }
+    if (!vaapi_ok) {
+      g_vaapi_rc_mode[0] = '\0';
+      g_vaapi_rc_ffmpeg[0] = '\0';
+    }
   } else {
     const char *argv[] = {
       ffmpeg_bin, "-hide_banner", "-loglevel", "error",
@@ -1747,6 +1821,18 @@ static int cmd_stream_scene(int argc, char **argv) {
     }
   }
 
+  char vaapi_rc_mode[8] = "CBR";
+  if (!copy_video && strcmp(effective_enc, "h264_vaapi") == 0) {
+    const char *rc = vaapi_rate_control_for(ff);
+    if (!rc) {
+      char rc_reason[512];
+      if (probe_encoder(ff, "h264_vaapi", 4000, rc_reason, sizeof(rc_reason))) {
+        rc = vaapi_rate_control_for(ff);
+      }
+    }
+    if (rc) snprintf(vaapi_rc_mode, sizeof(vaapi_rc_mode), "%s", rc);
+  }
+
   char filter[2048];
   build_video_filter(filter, sizeof(filter), width, height, fps, lut_path);
   if (!copy_video && strcmp(effective_enc, "h264_vaapi") == 0) {
@@ -1841,10 +1927,14 @@ static int cmd_stream_scene(int argc, char **argv) {
       args[a++] = "copy";
     } else if (strcmp(effective_enc, "h264_nvenc") == 0) {
       args[a++] = "-c:v"; args[a++] = "h264_nvenc";
-      args[a++] = "-preset"; args[a++] = "p4";
-      args[a++] = "-tune"; args[a++] = "ll";
+      args[a++] = "-preset"; args[a++] = "p5";
+      args[a++] = "-tune"; args[a++] = "hq";
+      args[a++] = "-multipass"; args[a++] = "qres";
       args[a++] = "-rc"; args[a++] = "cbr";
       args[a++] = "-profile:v"; args[a++] = "high";
+      args[a++] = "-bf"; args[a++] = "2";
+      args[a++] = "-spatial-aq"; args[a++] = "1";
+      args[a++] = "-aq-strength"; args[a++] = "8";
       args[a++] = "-b:v"; args[a++] = br_arg;
       args[a++] = "-maxrate"; args[a++] = br_arg;
       args[a++] = "-bufsize"; args[a++] = br_arg;
@@ -1853,8 +1943,10 @@ static int cmd_stream_scene(int argc, char **argv) {
       args[a++] = "-r"; args[a++] = fps_arg;
     } else if (strcmp(effective_enc, "h264_qsv") == 0) {
       args[a++] = "-c:v"; args[a++] = "h264_qsv";
-      args[a++] = "-preset"; args[a++] = "veryfast";
+      args[a++] = "-preset"; args[a++] = "medium";
       args[a++] = "-profile:v"; args[a++] = "high";
+      args[a++] = "-bf"; args[a++] = "3";
+      args[a++] = "-async_depth"; args[a++] = "4";
       args[a++] = "-b:v"; args[a++] = br_arg;
       args[a++] = "-maxrate"; args[a++] = br_arg;
       args[a++] = "-bufsize"; args[a++] = br_arg;
@@ -1869,16 +1961,15 @@ static int cmd_stream_scene(int argc, char **argv) {
       /* The filter chain uploads and formats for VA-API before h264_vaapi. */
       args[a++] = "-c:v"; args[a++] = "h264_vaapi";
       args[a++] = "-profile:v"; args[a++] = "high";
-      args[a++] = "-b:v"; args[a++] = br_arg;
-      args[a++] = "-maxrate"; args[a++] = br_arg;
-      args[a++] = "-bufsize"; args[a++] = br_arg;
+      a = append_vaapi_rate_control_args(args, a, vaapi_rc_mode, br_arg);
       args[a++] = "-g"; args[a++] = gop_arg;
       args[a++] = "-r"; args[a++] = fps_arg;
     } else if (strcmp(effective_enc, "h264_amf") == 0) {
       args[a++] = "-c:v"; args[a++] = "h264_amf";
-      args[a++] = "-quality"; args[a++] = "speed";
+      args[a++] = "-quality"; args[a++] = "quality";
       args[a++] = "-rc"; args[a++] = "cbr";
       args[a++] = "-profile:v"; args[a++] = "high";
+      args[a++] = "-bf"; args[a++] = "2";
       args[a++] = "-b:v"; args[a++] = br_arg;
       args[a++] = "-maxrate"; args[a++] = br_arg;
       args[a++] = "-bufsize"; args[a++] = br_arg;

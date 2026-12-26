@@ -5,6 +5,7 @@ import {
   INTERLEAVE_HEADROOM_US,
   MAX_BITRATE_KBPS,
   RESOLUTION_PRESETS,
+  VAAPI_RATE_CONTROL_PREFERENCE,
   audioFilter,
   audioFilterArgs,
   muxerArgs,
@@ -110,6 +111,76 @@ describe('videoCodecArgs', () => {
     expect(args).toContain('-minrate');
     expect(args).toContain('-maxrate');
   });
+
+  const valueAfter = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
+
+  it('matches OBS NVENC defaults', () => {
+    const args = videoCodecArgs('h264_nvenc', 6000, 30);
+    expect(valueAfter(args, '-preset')).toBe('p5');
+    expect(valueAfter(args, '-tune')).toBe('hq');
+    expect(valueAfter(args, '-multipass')).toBe('qres');
+    expect(valueAfter(args, '-rc')).toBe('cbr');
+    expect(valueAfter(args, '-profile:v')).toBe('high');
+    expect(valueAfter(args, '-bf')).toBe('2');
+    expect(valueAfter(args, '-spatial-aq')).toBe('1');
+    expect(valueAfter(args, '-aq-strength')).toBe('8');
+    // Capability-gated OBS options would return ENOSYS in FFmpeg when absent.
+    expect(args).not.toContain('-temporal-aq');
+    expect(args).not.toContain('-rc-lookahead');
+    expect(args).not.toContain('p4');
+    expect(args).not.toContain('ll');
+  });
+
+  it('matches OBS QSV defaults', () => {
+    const args = videoCodecArgs('h264_qsv', 6000, 30);
+    expect(valueAfter(args, '-preset')).toBe('medium');
+    expect(valueAfter(args, '-profile:v')).toBe('high');
+    expect(valueAfter(args, '-bf')).toBe('3');
+    expect(valueAfter(args, '-async_depth')).toBe('4');
+    expect(valueAfter(args, '-b:v')).toBe('6000k');
+    expect(valueAfter(args, '-maxrate')).toBe('6000k');
+    expect(valueAfter(args, '-bufsize')).toBe('6000k');
+    expect(valueAfter(args, '-pix_fmt')).toBe('nv12');
+    expect(args).not.toContain('veryfast');
+  });
+
+  it('matches OBS AMF defaults', () => {
+    const args = videoCodecArgs('h264_amf', 6000, 30);
+    expect(valueAfter(args, '-quality')).toBe('quality');
+    expect(valueAfter(args, '-rc')).toBe('cbr');
+    expect(valueAfter(args, '-profile:v')).toBe('high');
+    expect(valueAfter(args, '-bf')).toBe('2');
+    expect(valueAfter(args, '-b:v')).toBe('6000k');
+    expect(args).not.toContain('speed');
+  });
+
+  it('prefers OBS VA-API rate-control order and mirrors its CBR/VBR/CQP settings', () => {
+    expect(VAAPI_RATE_CONTROL_PREFERENCE).toEqual(['CBR', 'VBR', 'CQP']);
+
+    const cbr = videoCodecArgs('h264_vaapi', 6000, 30);
+    expect(valueAfter(cbr, '-profile:v')).toBe('high');
+    expect(valueAfter(cbr, '-rc_mode')).toBe('CBR');
+    expect(valueAfter(cbr, '-b:v')).toBe('6000k');
+    expect(valueAfter(cbr, '-maxrate')).toBe('6000k');
+    expect(valueAfter(cbr, '-bufsize')).toBe('6000k');
+    expect(valueAfter(cbr, '-rc_init_occupancy')).toBe('6000k');
+    expect(valueAfter(cbr, '-bf')).toBe('0');
+
+    const vbr = videoCodecArgs('h264_vaapi', 6000, 30, { vaapiRateControl: 'VBR' });
+    expect(valueAfter(vbr, '-rc_mode')).toBe('VBR');
+    expect(valueAfter(vbr, '-b:v')).toBe('6000k');
+    expect(valueAfter(vbr, '-bufsize')).toBe('6000k');
+    expect(valueAfter(vbr, '-rc_init_occupancy')).toBe('6000k');
+    expect(valueAfter(vbr, '-bf')).toBe('0');
+    expect(vbr).not.toContain('-maxrate');
+
+    const cqp = videoCodecArgs('h264_vaapi', 6000, 30, { vaapiRateControl: 'cqp' });
+    expect(valueAfter(cqp, '-rc_mode')).toBe('CQP');
+    expect(valueAfter(cqp, '-qp')).toBe('20');
+    expect(valueAfter(cqp, '-bf')).toBe('0');
+    expect(cqp).not.toContain('-b:v');
+    expect(cqp).not.toContain('-maxrate');
+  });
 });
 
 describe('resolution presets', () => {
@@ -177,9 +248,32 @@ describe('encoder parity across engines', () => {
     expect(source).toContain('-max_interleave_delta');
   });
 
+  it('keeps the hardware encoder defaults aligned with the native engine', () => {
+    const source = readFileSync(new URL('../native/live_psalms_engine.c', import.meta.url), 'utf8')
+      .replace(/\s+/g, ' ');
+    for (const snippet of [
+      'args[a++] = "-preset"; args[a++] = "p5";',
+      'args[a++] = "-tune"; args[a++] = "hq";',
+      'args[a++] = "-multipass"; args[a++] = "qres";',
+      'args[a++] = "-spatial-aq"; args[a++] = "1";',
+      'args[a++] = "-aq-strength"; args[a++] = "8";',
+      'args[a++] = "-preset"; args[a++] = "medium";',
+      'args[a++] = "-async_depth"; args[a++] = "4";',
+      'args[a++] = "-bf"; args[a++] = "3";',
+      'args[a++] = "-quality"; args[a++] = "quality";',
+      'args[a++] = "-bf"; args[a++] = "2";',
+      'args[a++] = "-rc_mode"; args[a++] = "CBR";',
+      'args[a++] = "-rc_init_occupancy"; args[a++] = br_arg;'
+    ]) {
+      expect(source).toContain(snippet);
+    }
+  });
+
   it('routes the Electron scene encoder through the shared helpers', () => {
     const source = readFileSync(new URL('../electron/main.cjs', import.meta.url), 'utf8');
     expect(source).toContain('audioFilterArgs(delayMs)');
     expect(source).toContain('...muxerArgs(delayMs)');
+    expect(source).toContain('detectVaapiRateControl(ffmpegPath)');
+    expect(source).toContain('videoCodecArgs(encoderName, bitrate, fps, { vaapiRateControl })');
   });
 });

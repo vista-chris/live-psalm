@@ -1,4 +1,4 @@
-import { Song, Theme, MediaAsset, PlaylistItem, Slide, BiblePassage, AnnouncementItem, ChurchProfile, AppSettings, SavedData, ThemeScopeOverrides, QuickPinnedItem } from '../types/presentation';
+import { Song, Theme, MediaAsset, PlaylistItem, Slide, BiblePassage, AnnouncementItem, ChurchProfile, AppSettings, SavedData, ThemeScopeOverrides } from '../types/presentation';
 import { ImporterService } from './importer';
 import { hasThemeOverrides, themeOverrides } from './themeScope';
 import { getCanonicalBookName, getLocalizedBookName } from '../lib/bibleLanguages';
@@ -1073,34 +1073,6 @@ export class StorageService {
                 backgroundAssetId: fallback.backgroundAssetId
               };
             });
-            try {
-              const rawQuickPins = localStorage.getItem('live_psalms_quick_pins_v1');
-              if (rawQuickPins) {
-                const quickPins = JSON.parse(rawQuickPins) as QuickPinnedItem[];
-                if (Array.isArray(quickPins)) {
-                  localStorage.setItem(
-                    'live_psalms_quick_pins_v1',
-                    JSON.stringify(
-                      quickPins.map(pin => ({
-                        ...pin,
-                        slides: Array.isArray(pin.slides)
-                          ? pin.slides.map(slide =>
-                              isLegacyBibleStamped(slide)
-                                ? {
-                                    ...slide,
-                                    backgroundUrl: undefined,
-                                    backgroundType: undefined,
-                                    backgroundAssetId: undefined
-                                  }
-                                : slide
-                            )
-                          : pin.slides
-                      }))
-                    )
-                  );
-                }
-              }
-            } catch (e) {}
             localStorage.removeItem('live_psalms_bible_bg_v1');
             localStorage.setItem('live_psalms_visual_scope_v5', '1');
           }
@@ -1580,7 +1552,7 @@ export class StorageService {
   }
 
   /**
-   * Translate a Bible PlaylistItem or QuickPinnedItem to targetTranslationId while preserving
+   * Translate a Bible PlaylistItem to targetTranslationId while preserving
    * exact Book -> Book, Chapter -> Chapter, and Verse -> Verse mapping.
    */
   public static async translateBibleItemSlidesAsync(
