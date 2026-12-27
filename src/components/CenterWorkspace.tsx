@@ -203,6 +203,8 @@ export const SlideCanvas: React.FC<{
   globalVideoBgUrl?: string | null;
   globalVideoBgType?: 'image' | 'video' | null;
   transitionName?: string;
+  /** Change to replay the lyric entrance on this preview surface. */
+  motionReplayKey?: string | number;
 }> = ({
   slide,
   theme,
@@ -212,7 +214,8 @@ export const SlideCanvas: React.FC<{
   itemVideoBgType,
   globalVideoBgUrl,
   globalVideoBgType,
-  transitionName
+  transitionName,
+  motionReplayKey
 }) => {
   const isFarPreview = isLive && audienceViewMode === 'far';
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -362,6 +365,7 @@ export const SlideCanvas: React.FC<{
           farMode={isFarPreview}
           emptyLabel={isLive ? 'Output clear' : 'No slide selected'}
           viewTransitionName={transitionName}
+          motionReplayKey={motionReplayKey}
         />
       )}
     </div>

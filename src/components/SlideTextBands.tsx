@@ -3,6 +3,8 @@ import { Slide, Theme } from '../types/presentation';
 import { useAutoFitFontSize } from '../utils/useAutoFitFontSize';
 import { getOutputFontSize } from '../utils/fontSize';
 import { StorageService } from '../services/storage';
+import { isLyricMotionEnabled, lyricMotionTimingKey } from '../services/lyricMotion';
+import { AnimatedLyricText } from './AnimatedLyricText';
 
 /**
  * The slide text itself, laid out in a fixed 1920×1080 design space and scaled
@@ -25,7 +27,16 @@ export const SlideTextBands: React.FC<{
   emptyLabel?: string;
   /** Scopes View Transitions to the text content rather than the background. */
   viewTransitionName?: string;
-}> = ({ slide, theme, farMode = false, emptyLabel = 'No slide selected', viewTransitionName }) => {
+  /** Change to replay the lyric entrance on the current slide (preview button). */
+  motionReplayKey?: string | number;
+}> = ({
+  slide,
+  theme,
+  farMode = false,
+  emptyLabel = 'No slide selected',
+  viewTransitionName,
+  motionReplayKey
+}) => {
   const rootRef = useRef<HTMLDivElement>(null);
   const mainContainerRef = useRef<HTMLDivElement>(null);
   const mainTextRef = useRef<HTMLDivElement>(null);
@@ -116,6 +127,10 @@ export const SlideTextBands: React.FC<{
   );
 
   const accent = theme.accentColor || '#ffffff';
+  const lyricMotionEnabled = isLyricMotionEnabled(theme.lyricMotion);
+  const motionTimingKey = lyricMotionEnabled
+    ? lyricMotionTimingKey(theme.lyricMotion, slide?.content || '')
+    : 'off';
 
   // Scripture slides carry the reference in the top band, so the bottom band
   // shows only the translation (e.g. "New King James Version (NKJV)") instead
@@ -236,7 +251,17 @@ export const SlideTextBands: React.FC<{
                   WebkitTextStroke: farMode ? '0.018em rgba(0,0,0,0.75)' : undefined
                 }}
               >
-                {slide.content}
+                {lyricMotionEnabled && slide.content ? (
+                  <AnimatedLyricText
+                    key={`${slide.id}|${slide.content}|${motionTimingKey}|${motionReplayKey ?? ''}`}
+                    content={slide.content}
+                    settings={theme.lyricMotion}
+                    fontSize={fittedPx ?? mainZonePx}
+                    replayKey={motionReplayKey}
+                  />
+                ) : (
+                  slide.content
+                )}
               </div>
             </div>
 

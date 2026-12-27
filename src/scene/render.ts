@@ -4,6 +4,8 @@ import { drawPresentationSlideIntoFrame } from '../presentation/raster';
 import { resolveEffectiveBackground, themeBackgroundBlur } from '../services/slideBackground';
 import type { BackgroundLayer } from '../services/slideBackground';
 import { evaluateElementAnimation, resolveElementAnimation } from './animation';
+import { lyricMotionReducedMotion } from '../services/lyricMotion';
+import { drawCanvasLyricMotion } from '../services/lyricMotionCanvas';
 import {
   BrowserElement,
   CaptureElement,
@@ -71,6 +73,13 @@ export interface SceneRenderContext {
   /** Service backgrounds independent of the theme/slide settings. */
   itemBackground?: BackgroundLayer | null;
   globalBackground?: BackgroundLayer | null;
+  /** Milliseconds since the current lyric slide's entrance started. */
+  lyricMotionElapsedMs?: number;
+  /** Overrides the system reduced-motion preference for deterministic paints. */
+  lyricMotionReducedMotion?: boolean;
+  /** Design-space dimensions used for motion distances and drift stops. */
+  stageWidth?: number;
+  stageHeight?: number;
 }
 
 export function resolveText(element: TextElement, context: SceneRenderContext): string {
@@ -164,16 +173,6 @@ function drawTextElement(ctx: CanvasRenderingContext2D, element: TextElement, co
     ctx.restore();
   }
 
-  ctx.font = fontFor(fontSize);
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = element.align;
-  if (element.shadow) {
-    ctx.shadowColor = 'rgba(0,0,0,0.55)';
-    ctx.shadowBlur = 12;
-    ctx.shadowOffsetY = 4;
-  }
-  ctx.fillStyle = element.color;
-
   const lineHeight = fontSize * element.lineHeight;
   const blockHeight = lines.length * lineHeight;
   const startY =
@@ -188,6 +187,44 @@ function drawTextElement(ctx: CanvasRenderingContext2D, element: TextElement, co
       : element.align === 'right'
       ? frame.x + frame.width - element.padding
       : frame.x + frame.width / 2;
+
+  if (
+    element.binding === 'slide.content' &&
+    typeof context.lyricMotionElapsedMs === 'number'
+  ) {
+    const reduced =
+      context.lyricMotionReducedMotion ?? lyricMotionReducedMotion();
+    const animated = drawCanvasLyricMotion(ctx, {
+      lines,
+      settings: context.theme.lyricMotion,
+      elapsedMs: context.lyricMotionElapsedMs,
+      x,
+      startY,
+      lineHeight,
+      fontSize,
+      font: fontFor(fontSize),
+      color: element.color,
+      align: element.align,
+      stageHeight: context.stageHeight ?? 1080,
+      driftCenterX: frame.x + frame.width / 2,
+      driftCenterY: startY + ((lines.length - 1) * lineHeight) / 2,
+      shadowColor: element.shadow ? 'rgba(0,0,0,0.55)' : undefined,
+      shadowBlur: element.shadow ? 12 : undefined,
+      shadowOffsetY: element.shadow ? 4 : undefined,
+      reducedMotion: reduced
+    });
+    if (animated) return;
+  }
+
+  ctx.font = fontFor(fontSize);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = element.align;
+  if (element.shadow) {
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 4;
+  }
+  ctx.fillStyle = element.color;
 
   lines.forEach((line, index) => {
     ctx.fillText(line, x, startY + index * lineHeight, innerWidth);
@@ -603,6 +640,11 @@ export function drawScene(
   if (clear) ctx.clearRect(0, 0, width, height);
   ctx.save();
   ctx.scale(width / scene.canvas.width, height / scene.canvas.height);
+  const renderContext: SceneRenderContext = {
+    ...context,
+    stageWidth: scene.canvas.width,
+    stageHeight: scene.canvas.height
+  };
 
   drawBackground(ctx, scene, scene.canvas.width, scene.canvas.height);
 
@@ -611,7 +653,7 @@ export function drawScene(
   // slide is live and the scene has no explicit presentation element, paint the
   // design full-frame and suppress the duplicate bound text, so the stream
   // exactly matches the editor (and the Audience output).
-  const presentation = context.slide?.presentation;
+  const presentation = renderContext.slide?.presentation;
   const hasPresentationElement = scene.elements.some(element => element.type === 'presentation');
   const paintPresentationFallback = Boolean(presentation && !hasPresentationElement);
   if (paintPresentationFallback && presentation) {
@@ -620,12 +662,12 @@ export function drawScene(
       presentation,
       { x: 0, y: 0, width: scene.canvas.width, height: scene.canvas.height },
       'contain',
-      context.assets
+      renderContext.assets
     );
   }
 
   const ordered = [...scene.elements].filter(element => element.visible).sort((a, b) => a.zIndex - b.zIndex);
-  const now = context.timeMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  const now = renderContext.timeMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
   for (const element of ordered) {
     if (
       paintPresentationFallback &&
@@ -648,22 +690,21 @@ export function drawScene(
       -(element.frame.x + element.frame.width / 2),
       -(element.frame.y + element.frame.height / 2)
     );
-    if (element.type === 'text') drawTextElement(ctx, element, context);
-    else if (element.type === 'image') drawImageElement(ctx, element, context);
+    if (element.type === 'text') drawTextElement(ctx, element, renderContext);
+    else if (element.type === 'image') drawImageElement(ctx, element, renderContext);
     else if (element.type === 'shape') drawShapeElement(ctx, element);
-    else if (element.type === 'camera') drawCameraElement(ctx, element, context);
-    else if (element.type === 'display' || element.type === 'window') drawCaptureElement(ctx, element, context);
-    else if (element.type === 'videoDevice') drawVideoDeviceElement(ctx, element, context);
-    else if (element.type === 'media') drawMediaElement(ctx, element, context);
-    else if (element.type === 'scene') drawSceneSourceElement(ctx, element, context);
-    else if (element.type === 'presentation') drawPresentationElement(ctx, element, context);
-    else if (element.type === 'browser') drawBrowserElement(ctx, element, context);
+    else if (element.type === 'camera') drawCameraElement(ctx, element, renderContext);
+    else if (element.type === 'display' || element.type === 'window') drawCaptureElement(ctx, element, renderContext);
+    else if (element.type === 'videoDevice') drawVideoDeviceElement(ctx, element, renderContext);
+    else if (element.type === 'media') drawMediaElement(ctx, element, renderContext);
+    else if (element.type === 'scene') drawSceneSourceElement(ctx, element, renderContext);
+    else if (element.type === 'presentation') drawPresentationElement(ctx, element, renderContext);
+    else if (element.type === 'browser') drawBrowserElement(ctx, element, renderContext);
     ctx.restore();
   }
 
   ctx.restore();
 }
-
 const thumbnailCache = new Map<string, string>();
 
 export function sceneThumbnail(scene: SceneDocument, width = 320, height = 180): string {

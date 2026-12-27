@@ -11,7 +11,8 @@ export function scenePaintTargetFps(
   scene: SceneDocument,
   maxFps = 60,
   ndiFps = 30,
-  targetFps?: number
+  targetFps?: number,
+  lyricMotionActive = false
 ): number {
   const requestedFps = scene.elements.reduce(
     (max, element) => {
@@ -26,21 +27,23 @@ export function scenePaintTargetFps(
     },
     30
   );
-  const hasDynamicContent = scene.elements.some(element => {
-    if (!element.visible) return false;
-    if (
-      element.type === 'camera' ||
-      element.type === 'videoDevice' ||
-      element.type === 'display' ||
-      element.type === 'window' ||
-      element.type === 'media' ||
-      element.type === 'browser' ||
-      element.type === 'scene'
-    ) {
-      return true;
-    }
-    return Boolean(resolveElementAnimation(element, scene.groups));
-  });
+  const hasDynamicContent =
+    lyricMotionActive ||
+    scene.elements.some(element => {
+      if (!element.visible) return false;
+      if (
+        element.type === 'camera' ||
+        element.type === 'videoDevice' ||
+        element.type === 'display' ||
+        element.type === 'window' ||
+        element.type === 'media' ||
+        element.type === 'browser' ||
+        element.type === 'scene'
+      ) {
+        return true;
+      }
+      return Boolean(resolveElementAnimation(element, scene.groups));
+    });
   const cap = Math.min(60, Math.max(1, maxFps));
   // The broadcast surface must paint every frame the selected stream quality
   // asks for (e.g. 1080p60), even if a source's own cadence would be 30 fps.

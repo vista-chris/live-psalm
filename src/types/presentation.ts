@@ -163,6 +163,54 @@ export type ProjectorLayout =
   | 'boxed_card'
   | 'minimal';
 
+/** Entrance animation for lyric and scripture text. */
+export type LyricMotionEffect =
+  | 'none'
+  | 'off'
+  | 'fade'
+  | 'rise'
+  | 'lines'
+  | 'words'
+  | 'characters'
+  | 'focus-characters'
+  | 'focus-words'
+  | 'pop-words'
+  | 'wave-characters'
+  | 'slide-lines'
+  | 'zoom-lines'
+  | 'light-sweep'
+  | 'unveil-lines'
+  | 'curtain-lines'
+  | 'gather-lines'
+  | 'cascade-letters'
+  | 'swing-words'
+  | 'bounce-words'
+  | 'fold-words'
+  | 'scatter-letters'
+  | 'elastic-lines'
+  | 'carousel';
+
+export type LyricRevealDirection = 'start' | 'center' | 'end';
+
+export type LyricAfterMotion = 'none' | 'grow' | 'shrink' | 'up' | 'down';
+
+export type LyricMotionAmount = 'subtle' | 'standard' | 'dramatic';
+
+/** Persisted lyric-motion settings. Missing fields use the reference defaults. */
+export interface LyricMotionSettings {
+  effect: LyricMotionEffect;
+  /** Entrance length in milliseconds (100–10000). Undefined uses the effect preset. */
+  durationMs?: number;
+  direction?: LyricRevealDirection;
+  /** Slow movement after the entrance settles. Ignored for Carousel. */
+  afterMotion?: LyricAfterMotion;
+  amount?: LyricMotionAmount;
+  /** Shorten long entrances on dense text, keeping durationMs as the upper bound. */
+  adaptive?: boolean;
+  /** Dimmed surrounding-line opacity for Carousel, 0–100. */
+  aroundOpacity?: number;
+}
+
 export interface Theme {
   id: string;
   name: string;
@@ -224,6 +272,11 @@ export interface Theme {
    * `middle` is the historical behaviour and the default.
    */
   mainVerticalAlign?: MainVerticalAlign;
+  /**
+   * Song/lyric entrance motion. Absent or `none` keeps the historical static
+   * text. Persisted with the theme and inherited through section overrides.
+   */
+  lyricMotion?: LyricMotionSettings;
 }
 
 export interface MediaAsset {

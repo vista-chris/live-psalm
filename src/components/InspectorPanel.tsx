@@ -1,6 +1,13 @@
 import React from 'react';
-import { Check } from 'lucide-react';
-import { Theme, Slide, MediaAsset, PlaylistItem, ProjectorLayout } from '../types/presentation';
+import { Check, Play } from 'lucide-react';
+import {
+  Theme,
+  Slide,
+  MediaAsset,
+  PlaylistItem,
+  ProjectorLayout,
+  LyricMotionSettings
+} from '../types/presentation';
 import { StorageService } from '../services/storage';
 import { CustomFont } from '../services/fontVault';
 import { cn } from '../lib/utils';
@@ -17,6 +24,20 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { SlideCanvas } from './CenterWorkspace';
 import { CONTENT_SCOPE_OPTIONS, SECTION_DEFAULT_MAIN_SIZE } from '../services/themeScope';
 import type { ContentScope } from '../services/themeScope';
+import {
+  LYRIC_MOTION_AFTER,
+  LYRIC_MOTION_AMOUNTS,
+  LYRIC_MOTION_DIRECTIONS,
+  LYRIC_MOTION_EFFECTS,
+  LYRIC_MOTION_MOODS,
+  isLyricMotionEnabled,
+  lyricMotionDefaultDuration,
+  lyricMotionDurationMs,
+  lyricMotionMoodMatches,
+  lyricMotionSplits,
+  lyricMotionSupportsAfterMotion,
+  normaliseLyricMotionSettings
+} from '../services/lyricMotion';
 
 interface InspectorPanelProps {
   theme: Theme;
@@ -101,6 +122,23 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const images = mediaList.filter(m => m.type !== 'video');
   const videos = mediaList.filter(m => m.type === 'video');
   const isScripture = activeSlide?.sectionLabel === 'Scripture';
+  const [motionPreviewToken, setMotionPreviewToken] = React.useState(0);
+  const motionSettings = normaliseLyricMotionSettings(theme.lyricMotion);
+  const motionEnabled = isLyricMotionEnabled(motionSettings);
+  const motionDuration =
+    motionSettings.durationMs ?? lyricMotionDefaultDuration(motionSettings.effect);
+  const motionEffectiveDuration = lyricMotionDurationMs(
+    motionSettings,
+    activeSlide?.content || ''
+  );
+  const motionSplit = lyricMotionSplits(motionSettings.effect);
+  const motionCanDrift = lyricMotionSupportsAfterMotion(motionSettings.effect);
+  const matchedMood = LYRIC_MOTION_MOODS.find(mood =>
+    lyricMotionMoodMatches(motionSettings, mood)
+  );
+  const updateMotion = (updated: Partial<LyricMotionSettings>) => {
+    onUpdateTheme({ lyricMotion: { ...motionSettings, ...updated } });
+  };
   const scopedFonts = customFonts.filter(font => !FONT_STACK.includes(font.family));
   const mainSize = Math.min(200, Math.max(24, Math.round(theme.fontSize || 120)));
   const lineHeight =
@@ -204,6 +242,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               itemVideoBgType={activeItem?.videoBackgroundType}
               globalVideoBgUrl={globalVideoBgUrl}
               globalVideoBgType={globalVideoBgType}
+              motionReplayKey={motionPreviewToken}
             />
           </div>
 
@@ -371,6 +410,232 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   onToggle={value => onUpdateTheme({ showBottomZone: value })}
                   onChange={value => onUpdateTheme({ bottomFontSize: value })}
                 />
+              </FieldGroup>
+
+              <Separator />
+
+              {/* Lyric motion */}
+              <FieldGroup
+                title="Lyric motion"
+                description="Entrance animation when a lyric or scripture slide goes live. Settles to the static slide, with optional slow after-motion."
+              >
+                <Field label="Effect">
+                  <Select
+                    value={motionSettings.effect}
+                    onValueChange={value => {
+                      const nextEffect = value as LyricMotionSettings['effect'];
+                      const leavesCarousel = motionSettings.effect === 'carousel';
+                      const entersCarousel = nextEffect === 'carousel';
+                      if (entersCarousel || leavesCarousel) {
+                        // Reference scrolls clear order, timing and after-motion.
+                        updateMotion({
+                          effect: nextEffect,
+                          durationMs: undefined,
+                          direction: 'start',
+                          afterMotion: 'none',
+                          amount: 'subtle',
+                          aroundOpacity: 35
+                        });
+                        return;
+                      }
+                      updateMotion({
+                        effect: nextEffect,
+                        ...(nextEffect === 'none' ? { afterMotion: 'none' as const } : {})
+                      });
+                    }}
+                  >
+                    <SelectTrigger aria-label="Lyric motion effect" data-testid="motion-effect-select">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {LYRIC_MOTION_EFFECTS.map(effect => (
+                        <SelectItem key={effect.id} value={effect.id}>
+                          {effect.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+
+                <Field label="Mood preset" hint="Quick timing and direction from the motion library.">
+                  <Select
+                    value={matchedMood?.id ?? ''}
+                    onValueChange={value => {
+                      const mood = LYRIC_MOTION_MOODS.find(entry => entry.id === value);
+                      if (!mood) return;
+                      updateMotion({
+                        effect: mood.effect,
+                        durationMs: mood.durationMs,
+                        direction: mood.direction,
+                        afterMotion: 'none',
+                        amount: 'subtle'
+                      });
+                    }}
+                  >
+                    <SelectTrigger aria-label="Lyric motion mood preset" data-testid="motion-mood-select">
+                      <SelectValue placeholder="Choose a mood…" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {LYRIC_MOTION_MOODS.map(mood => (
+                        <SelectItem key={mood.id} value={mood.id}>
+                          {mood.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+
+                {motionEnabled && (
+                  <>
+                    <Field
+                      label="Duration"
+                      action={
+                        <span className="tabular text-2xs text-muted-foreground">
+                          {(motionDuration / 1000).toFixed(2)}s
+                          {motionSettings.adaptive &&
+                          motionEffectiveDuration !== motionDuration
+                            ? ` → ${(motionEffectiveDuration / 1000).toFixed(2)}s`
+                            : ''}
+                        </span>
+                      }
+                      hint="Keep under a second for quick lyric changes; longer reads soften the entrance."
+                    >
+                      <Slider
+                        value={[Math.min(10000, Math.max(100, motionDuration))]}
+                        min={100}
+                        max={10000}
+                        step={50}
+                        onValueChange={([value]) => updateMotion({ durationMs: value })}
+                        aria-label="Lyric motion duration"
+                      />
+                    </Field>
+
+                    {motionSplit && (
+                      <Field label="Reveal direction">
+                        <div className="grid grid-cols-3 gap-1 rounded-md border border-border bg-background/60 p-0.5">
+                          {LYRIC_MOTION_DIRECTIONS.map(direction => (
+                            <button
+                              key={direction.id}
+                              type="button"
+                              onClick={() => updateMotion({ direction: direction.id })}
+                              aria-pressed={motionSettings.direction === direction.id}
+                              className={cn(
+                                'h-6 rounded-sm text-2xs font-medium transition-colors',
+                                motionSettings.direction === direction.id
+                                  ? 'bg-accent text-accent-foreground'
+                                  : 'text-muted-foreground hover:text-foreground'
+                              )}
+                            >
+                              {direction.label}
+                            </button>
+                          ))}
+                        </div>
+                      </Field>
+                    )}
+
+                    {motionCanDrift && (
+                      <Field label="After motion" hint="Slow 8-second drift once the entrance settles.">
+                        <Select
+                          value={motionSettings.afterMotion}
+                          onValueChange={value =>
+                            updateMotion({
+                              afterMotion: value as LyricMotionSettings['afterMotion']
+                            })
+                          }
+                        >
+                          <SelectTrigger aria-label="After motion">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {LYRIC_MOTION_AFTER.map(option => (
+                              <SelectItem key={option.id} value={option.id}>
+                                {option.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </Field>
+                    )}
+
+                    {motionCanDrift && motionSettings.afterMotion !== 'none' && (
+                      <Field label="Amount">
+                        <div className="grid grid-cols-3 gap-1 rounded-md border border-border bg-background/60 p-0.5">
+                          {LYRIC_MOTION_AMOUNTS.map(amount => (
+                            <button
+                              key={amount.id}
+                              type="button"
+                              onClick={() => updateMotion({ amount: amount.id })}
+                              aria-pressed={motionSettings.amount === amount.id}
+                              className={cn(
+                                'h-6 rounded-sm text-2xs font-medium transition-colors',
+                                motionSettings.amount === amount.id
+                                  ? 'bg-accent text-accent-foreground'
+                                  : 'text-muted-foreground hover:text-foreground'
+                              )}
+                            >
+                              {amount.label}
+                            </button>
+                          ))}
+                        </div>
+                      </Field>
+                    )}
+
+                    {motionSettings.effect === 'carousel' ? (
+                      <Field
+                        label="Around opacity"
+                        action={
+                          <span className="tabular text-2xs text-muted-foreground">
+                            {Math.round(motionSettings.aroundOpacity)}%
+                          </span>
+                        }
+                        hint="How strongly the verses above and below show around the live lyric. Carousel rolls the lyric in as one piece and skips after-motion."
+                      >
+                        <Slider
+                          value={[Math.round(motionSettings.aroundOpacity)]}
+                          min={0}
+                          max={100}
+                          step={1}
+                          onValueChange={([value]) =>
+                            updateMotion({ aroundOpacity: value })
+                          }
+                          aria-label="Carousel surrounding verse opacity"
+                        />
+                      </Field>
+                    ) : (
+                      <div className="flex items-center justify-between gap-3 pt-1">
+                        <div>
+                          <Label htmlFor="inspector-motion-adaptive">Shorten dense text</Label>
+                          <p className="text-2xs text-muted-foreground">
+                            Keeps longer lyrics legible by fitting the entrance to the text length.
+                          </p>
+                        </div>
+                        <Switch
+                          id="inspector-motion-adaptive"
+                          checked={motionSettings.adaptive}
+                          onCheckedChange={checked => updateMotion({ adaptive: checked })}
+                          aria-label="Shorten motion on dense text"
+                        />
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <p className="text-2xs leading-snug text-muted-foreground">
+                        Preview replays above. Motion follows the system reduced-motion setting.
+                      </p>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="xs"
+                        className="shrink-0 gap-1"
+                        onClick={() => setMotionPreviewToken(value => value + 1)}
+                        data-testid="motion-preview-button"
+                      >
+                        <Play className="h-3 w-3" aria-hidden="true" />
+                        Replay
+                      </Button>
+                    </div>
+                  </>
+                )}
               </FieldGroup>
 
               <Separator />

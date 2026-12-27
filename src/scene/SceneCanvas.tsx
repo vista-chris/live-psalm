@@ -3,6 +3,38 @@ import { Slide, Theme } from '../types/presentation';
 import { drawScene } from './render';
 import { sceneAnimationSignature } from './animation';
 import { scenePaintTargetFps } from './scenePaintCadence';
+import {
+  isLyricMotionEnabled,
+  lyricMotionTimingKey,
+  lyricMotionTotalMs
+} from '../services/lyricMotion';
+import { usePrefersReducedMotion } from '../utils/usePrefersReducedMotion';
+
+/**
+ * The slide identity and motion timing restart the lyric entrance, while
+ * font/colour edits and unrelated scene changes do not.
+ */
+function sceneLyricMotionSignature(
+  sceneId: string,
+  slide: Slide | null,
+  theme: Theme,
+  reducedMotion: boolean
+): string {
+  if (
+    reducedMotion ||
+    !slide?.content ||
+    slide.presentation ||
+    !isLyricMotionEnabled(theme.lyricMotion)
+  ) {
+    return '';
+  }
+  return [
+    sceneId,
+    slide.id,
+    slide.content,
+    lyricMotionTimingKey(theme.lyricMotion, slide.content)
+  ].join('|');
+}
 
 /**
  * Capture cards and cameras default to a small 640×480 stream in Chromium,
@@ -98,6 +130,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
   countdownText
 }) => {
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
+  const reducedMotion = usePrefersReducedMotion();
   const videosRef = React.useRef<Record<string, HTMLVideoElement>>({});
   const mediaRef = React.useRef<Record<string, HTMLVideoElement>>({});
   const streamsRef = React.useRef<Record<string, MediaStream>>({});
@@ -572,11 +605,15 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     globalVideoBgType,
     countdownText,
     targetFps,
-    ndiFps: 30
+    ndiFps: 30,
+    reducedMotion
   });
   const dirtyRef = React.useRef(true);
   const animationSignatureRef = React.useRef('');
   const animationStartedAtRef = React.useRef(0);
+  const lyricMotionSignatureRef = React.useRef('');
+  const lyricMotionStartedAtRef = React.useRef(0);
+  const lyricMotionActiveRef = React.useRef(false);
   renderPropsRef.current = {
     scene,
     slide,
@@ -589,6 +626,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
     globalVideoBgType,
     countdownText,
     targetFps,
+    reducedMotion,
     ndiFps: (() => {
       try {
         return StorageService.getSettings().ndiFps ?? 30;
@@ -611,7 +649,36 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
       // Paint immediately when content changes; otherwise pace at the highest
       // browser frame rate (30–60), capped for editor previews. Static scenes
       // only need an occasional refresh to pick up async image loads.
-      const paintFps = scenePaintTargetFps(current.scene, maxFps, current.ndiFps, current.targetFps);
+      const lyricSignature = sceneLyricMotionSignature(
+        current.scene.id,
+        current.slide,
+        current.theme,
+        current.reducedMotion
+      );
+      if (lyricSignature !== lyricMotionSignatureRef.current) {
+        lyricMotionSignatureRef.current = lyricSignature;
+        lyricMotionStartedAtRef.current = now;
+      }
+      const lyricElapsedMs = lyricSignature
+        ? Math.max(0, now - lyricMotionStartedAtRef.current)
+        : undefined;
+      const lyricTotalMs = lyricSignature
+        ? lyricMotionTotalMs(current.theme.lyricMotion, current.slide?.content || '')
+        : 0;
+      const lyricMotionActive =
+        Boolean(lyricSignature) && (lyricElapsedMs ?? 0) < lyricTotalMs;
+      // Ensure the settled frame is drawn even when the entrance ends between
+      // slow static-scene ticks.
+      if (lyricMotionActiveRef.current && !lyricMotionActive) dirtyRef.current = true;
+      lyricMotionActiveRef.current = lyricMotionActive;
+
+      const paintFps = scenePaintTargetFps(
+        current.scene,
+        maxFps,
+        current.ndiFps,
+        current.targetFps,
+        lyricMotionActive
+      );
       if (!dirtyRef.current && now - lastPaint < 1000 / paintFps) return;
       dirtyRef.current = false;
       lastPaint = now;
@@ -638,6 +705,8 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = React.memo(({
             theme: current.theme,
             countdownText: current.countdownText,
             timeMs: animationTimeMs,
+            lyricMotionElapsedMs: lyricElapsedMs,
+            lyricMotionReducedMotion: current.reducedMotion,
             videos: videosRef.current,
             media: mediaRef.current,
             browsers,

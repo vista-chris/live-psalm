@@ -8,6 +8,8 @@ import { resolveThemeForSlide } from '../services/themeScope';
 import { resolveEffectiveBackground, themeBackgroundBlur } from '../services/slideBackground';
 import { Flame, Bell } from 'lucide-react';
 import { SlideTextBands } from './SlideTextBands';
+import { AnimatedLyricText } from './AnimatedLyricText';
+import { isLyricMotionEnabled, lyricMotionTimingKey } from '../services/lyricMotion';
 import { useAutoFitFontSize } from '../utils/useAutoFitFontSize';
 import { FullscreenVideoPlayer } from './FullscreenVideoPlayer';
 import { ProgramFeedView } from './ProgramFeedView';
@@ -784,7 +786,19 @@ export const AudienceOutputWindow: React.FC = () => {
                         WebkitTextStroke: isFarMode ? '0.016em rgba(0,0,0,0.75)' : undefined
                       }}
                     >
-                      {liveSlide.content}
+                      {isLyricMotionEnabled(theme.lyricMotion) && liveSlide.content ? (
+                        <AnimatedLyricText
+                          key={`${liveSlide.id}|${liveSlide.content}|${lyricMotionTimingKey(theme.lyricMotion, liveSlide.content)}`}
+                          content={liveSlide.content}
+                          settings={theme.lyricMotion}
+                          fontSize={
+                            bannerFittedPx ||
+                            (isFarMode ? 64 : 48)
+                          }
+                        />
+                      ) : (
+                        liveSlide.content
+                      )}
                     </div>
                   </div>
                   {liveSlide.subtitle && (

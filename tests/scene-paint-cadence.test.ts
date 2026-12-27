@@ -44,6 +44,17 @@ describe('scene paint cadence', () => {
     expect(scenePaintTargetFps(scene, 20, 60)).toBe(20);
   });
 
+  it('keeps a static lyric scene at full cadence only while lyric motion is active', () => {
+    const lyricScene = createScene('Lyrics', {
+      elements: [createTextElement({ binding: 'slide.content' })]
+    });
+    expect(scenePaintTargetFps(lyricScene, 60, 30, 30, false)).toBe(2);
+    expect(scenePaintTargetFps(lyricScene, 60, 30, 30, true)).toBe(30);
+    expect(scenePaintTargetFps(lyricScene, 60, 30, 60, true)).toBe(60);
+    expect(scenePaintTargetFps(lyricScene, 20, 30, 60, true)).toBe(20);
+    expect(scenePaintTargetFps(lyricScene, 60, 30, undefined, true)).toBe(30);
+  });
+
   it('paints every frame requested by the selected broadcast stream quality', () => {
     const cameraScene = createScene('Camera', { elements: [createCameraElement()] });
     expect(scenePaintTargetFps(cameraScene, 60, 30, 60)).toBe(60);
