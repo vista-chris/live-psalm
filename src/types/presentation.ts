@@ -211,6 +211,14 @@ export interface LyricMotionSettings {
   aroundOpacity?: number;
 }
 
+/** Broadcast-safe margins as percentages (0–45) of each frame edge. */
+export interface SafeAreaMargins {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
 export interface Theme {
   id: string;
   name: string;
@@ -277,6 +285,11 @@ export interface Theme {
    * text. Persisted with the theme and inherited through section overrides.
    */
   lyricMotion?: LyricMotionSettings;
+  /**
+   * Safe-area margins as percentages of the frame (0–45). Missing values use
+   * the standard 5% margin, matching myPresenter's safe area model.
+   */
+  safeMargins?: Partial<SafeAreaMargins>;
 }
 
 export interface MediaAsset {

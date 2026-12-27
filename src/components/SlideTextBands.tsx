@@ -4,6 +4,7 @@ import { useAutoFitFontSize } from '../utils/useAutoFitFontSize';
 import { getOutputFontSize } from '../utils/fontSize';
 import { StorageService } from '../services/storage';
 import { isLyricMotionEnabled, lyricMotionTimingKey } from '../services/lyricMotion';
+import { normaliseSafeMargins, safeAreaDesignPadding } from '../services/safeArea';
 import { AnimatedLyricText } from './AnimatedLyricText';
 
 /**
@@ -16,8 +17,8 @@ import { AnimatedLyricText } from './AnimatedLyricText';
  * keeping two implementations in sync.
  *
  * Layout: a top band, a main band that takes all remaining height and a bottom
- * band. The bands sit ~2% from the top/bottom edges and the text may run to 94%
- * of the width, so long lines use nearly the whole frame.
+ * band, all inset by the theme's safe-area margins (5% by default, editable in
+ * Slide settings).
  */
 export const SlideTextBands: React.FC<{
   slide: Slide | null;
@@ -77,6 +78,8 @@ export const SlideTextBands: React.FC<{
   const showTopZone = theme.showTopZone !== false;
   const showBottomZone = theme.showBottomZone !== false;
   const mainVerticalAlign = theme.mainVerticalAlign || 'middle';
+  const safeMargins = normaliseSafeMargins(theme.safeMargins);
+  const safePadding = safeAreaDesignPadding(safeMargins);
   const groupedBands = theme.bandPlacement === 'grouped';
   const groupedJustify =
     mainVerticalAlign === 'top' ? 'flex-start' : mainVerticalAlign === 'bottom' ? 'flex-end' : 'center';
@@ -105,7 +108,11 @@ export const SlideTextBands: React.FC<{
       theme.italic,
       theme.bandPlacement,
       farMode,
-      frame.width
+      frame.width,
+      safeMargins.top,
+      safeMargins.right,
+      safeMargins.bottom,
+      safeMargins.left
     ],
     {
       minPx: 16,
@@ -186,10 +193,10 @@ export const SlideTextBands: React.FC<{
           <div
             className="flex h-full w-full flex-col items-center"
             style={{
-              paddingTop: '1.5%',
-              paddingBottom: '1.5%',
-              paddingLeft: '2%',
-              paddingRight: '2%',
+              paddingTop: safePadding.top,
+              paddingBottom: safePadding.bottom,
+              paddingLeft: safePadding.left,
+              paddingRight: safePadding.right,
               justifyContent: groupedBands ? groupedJustify : undefined,
               rowGap: groupedBands ? '18px' : undefined
             }}

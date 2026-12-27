@@ -45,6 +45,7 @@ const INVOKE_CHANNELS = new Set([
   'get-pairing-info',
   'regenerate-pairing-tokens',
   'get-window-status',
+  'check-for-update',
   'check-ffmpeg',
   'browse-ffmpeg',
   'browse-lut',

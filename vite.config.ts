@@ -7,6 +7,9 @@ import { execFile } from 'child_process';
 
 const sseClients = new Set<any>();
 const cachedPayloads = new Map<string, any>();
+const appVersion = JSON.parse(
+  fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')
+).version as string;
 
 // Keep the build's temporary files inside the repository on Windows.
 //
@@ -35,6 +38,9 @@ function getMediaOutputDir() {
 
 export default defineConfig({
   base: './',
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion)
+  },
   plugins: [
     react(),
     {

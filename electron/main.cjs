@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, Menu, dialog, session, shell, powerSaveBlocker, webContents } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Menu, dialog, session, shell, powerSaveBlocker, webContents, net: electronNet } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -18,6 +18,7 @@ const { BroadcastDiagnostics } = require('./broadcast-diagnostics.cjs');
 const { attachRendererLifecycle } = require('./renderer-lifecycle.cjs');
 const { SseHub } = require('./sse-hub.cjs');
 const { programMirrorEnabledForOutput, programMirrorFeedQuery } = require('./output-display-mode.cjs');
+const { checkForUpdate } = require('./update-check.cjs');
 const { NativeRendererHost } = require('./native-renderer-host.cjs');
 const { NativeBrowserSourceServer } = require('./native-browser-source-server.cjs');
 const {
@@ -1051,6 +1052,14 @@ registerHandle('get-window-status', () => ({
   led: !!(ledWindow && !ledWindow.isDestroyed()),
   multiview: !!(multiviewWindow && !multiviewWindow.isDestroyed())
 }));
+
+registerHandle('check-for-update', () =>
+  checkForUpdate({
+    currentVersion: app.getVersion(),
+    platform: process.platform,
+    fetchImpl: (url, options) => electronNet.fetch(url, options)
+  })
+);
 
 /**
  * Keep the display awake while a stream is on air.  When the display sleeps,

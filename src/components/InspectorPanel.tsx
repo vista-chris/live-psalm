@@ -25,6 +25,14 @@ import { SlideCanvas } from './CenterWorkspace';
 import { CONTENT_SCOPE_OPTIONS, SECTION_DEFAULT_MAIN_SIZE } from '../services/themeScope';
 import type { ContentScope } from '../services/themeScope';
 import {
+  SAFE_AREA_MAX_PERCENT,
+  SAFE_AREA_MIN_PERCENT,
+  formatSafeMargin,
+  isDefaultSafeArea,
+  normaliseSafeMargins
+} from '../services/safeArea';
+import type { SafeAreaMargins } from '../types/presentation';
+import {
   LYRIC_MOTION_AFTER,
   LYRIC_MOTION_AMOUNTS,
   LYRIC_MOTION_DIRECTIONS,
@@ -123,6 +131,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const videos = mediaList.filter(m => m.type === 'video');
   const isScripture = activeSlide?.sectionLabel === 'Scripture';
   const [motionPreviewToken, setMotionPreviewToken] = React.useState(0);
+  const [showSafeAreaGuide, setShowSafeAreaGuide] = React.useState(true);
+  const safeMargins = normaliseSafeMargins(theme.safeMargins);
   const motionSettings = normaliseLyricMotionSettings(theme.lyricMotion);
   const motionEnabled = isLyricMotionEnabled(motionSettings);
   const motionDuration =
@@ -243,6 +253,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               globalVideoBgUrl={globalVideoBgUrl}
               globalVideoBgType={globalVideoBgType}
               motionReplayKey={motionPreviewToken}
+              showSafeAreaGuide={showSafeAreaGuide}
             />
           </div>
 
@@ -410,6 +421,65 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   onToggle={value => onUpdateTheme({ showBottomZone: value })}
                   onChange={value => onUpdateTheme({ bottomFontSize: value })}
                 />
+              </FieldGroup>
+
+              <Separator />
+
+              {/* Safe area — margins modeled on myPresenter's screen safe area */}
+              <FieldGroup
+                title="Safe area"
+                description="Keep lyrics and scripture inside the broadcast-safe area. Each margin is a percentage of the frame edge (0–45%)."
+              >
+                <div className="grid grid-cols-2 gap-2">
+                  {(['left', 'right', 'top', 'bottom'] as const).map(side => (
+                    <SafeMarginField
+                      key={side}
+                      side={side}
+                      value={safeMargins[side]}
+                      onChange={value =>
+                        onUpdateTheme({
+                          safeMargins: { ...safeMargins, [side]: value }
+                        })
+                      }
+                    />
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="h-6 px-1.5 text-muted-foreground"
+                    disabled={isDefaultSafeArea(safeMargins)}
+                    onClick={() => onUpdateTheme({ safeMargins: undefined })}
+                    title={
+                      isDefaultSafeArea(safeMargins)
+                        ? 'Margins already use the standard 5% safe area.'
+                        : 'Return margins to the standard 5% safe area (or the theme default for a section override).'
+                    }
+                    data-testid="safe-area-reset"
+                  >
+                    Reset margins
+                  </Button>
+                  <span className="text-2xs text-muted-foreground">
+                    Default 5% · vertical/horizontal scale
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-muted/25 px-2.5 py-2">
+                  <div className="min-w-0">
+                    <Label htmlFor="inspector-safe-area-guide">Show safe area guide</Label>
+                    <p className="text-2xs leading-snug text-muted-foreground">
+                      Preview only. The guide is never drawn on audience outputs.
+                    </p>
+                  </div>
+                  <Switch
+                    id="inspector-safe-area-guide"
+                    checked={showSafeAreaGuide}
+                    onCheckedChange={setShowSafeAreaGuide}
+                    aria-label="Show safe area guide"
+                    data-testid="safe-area-guide-toggle"
+                  />
+                </div>
               </FieldGroup>
 
               <Separator />
@@ -950,6 +1020,46 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     </Sheet>
   );
 };
+
+/** One safe-area edge percentage input (0–45%). */
+function SafeMarginField({
+  side,
+  value,
+  onChange
+}: {
+  side: keyof SafeAreaMargins;
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  const label = side.charAt(0).toUpperCase() + side.slice(1);
+  return (
+    <label className="block">
+      <span className="mb-1 block text-2xs font-medium text-muted-foreground">{label}</span>
+      <span className="relative flex items-center">
+        <Input
+          type="number"
+          min={SAFE_AREA_MIN_PERCENT}
+          max={SAFE_AREA_MAX_PERCENT}
+          step={1}
+          value={formatSafeMargin(value)}
+          onChange={e => {
+            const parsed = parseFloat(e.target.value);
+            if (!Number.isFinite(parsed)) return;
+            const clamped = Math.min(
+              SAFE_AREA_MAX_PERCENT,
+              Math.max(SAFE_AREA_MIN_PERCENT, Math.round(parsed * 10) / 10)
+            );
+            onChange(clamped);
+          }}
+          className="tabular h-7 pr-6 text-xs"
+          aria-label={`Safe area ${side} margin`}
+          data-testid={`safe-margin-${side}`}
+        />
+        <span className="pointer-events-none absolute right-2 text-2xs text-muted-foreground">%</span>
+      </span>
+    </label>
+  );
+}
 
 /** One VideoPsalm-style band: label, visibility toggle and its own size cap. */
 function ZoneSizeRow({

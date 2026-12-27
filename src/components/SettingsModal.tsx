@@ -1,5 +1,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { MoreHorizontal } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  Loader2,
+  MoreHorizontal,
+  RefreshCw
+} from 'lucide-react';
 import { StorageService, CustomBibleTranslation, DEFAULT_NDI_SETTINGS } from '../services/storage';
 import { BroadcastService } from '../services/broadcast';
 import {
@@ -46,14 +53,21 @@ import {
   DropdownMenuTrigger
 } from './ui/dropdown-menu';
 import { getElectronIpc } from '../services/electronBridge';
+import type { UpdateCheckResult } from '../services/appUpdate';
+import { APP_RELEASES_URL, APP_VERSION } from '../version';
 
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   onResetDefaults: () => void;
+  /** Open directly on a specific settings section (e.g. update badge). */
+  requestedTab?: SettingsTab | null;
+  updateChecking?: boolean;
+  updateResult?: UpdateCheckResult | null;
+  onCheckForUpdate?: () => Promise<UpdateCheckResult | null> | void;
 }
 
-type SettingsTab = 'profile' | 'projection' | 'io' | 'api' | 'network' | 'shortcuts' | 'backup';
+export type SettingsTab = 'profile' | 'projection' | 'io' | 'api' | 'network' | 'shortcuts' | 'backup';
 
 const OUTPUT_ROWS = [
   { key: 'audience' as const, label: 'Audience output' },
@@ -101,7 +115,11 @@ const LiveAudioInputLevel: React.FC = React.memo(function LiveAudioInputLevel() 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
-  onResetDefaults
+  onResetDefaults,
+  requestedTab = null,
+  updateChecking = false,
+  updateResult = null,
+  onCheckForUpdate
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
   const [settings, setSettings] = useState<AppSettings>(() => StorageService.getSettings());
@@ -120,6 +138,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [backupNotice, setBackupNotice] = useState<string>('');
   const [profileNotice, setProfileNotice] = useState<string>('');
   const [audio, updateAudio] = useAudioSettings();
+
+  useEffect(() => {
+    if (isOpen && requestedTab) setActiveTab(requestedTab);
+  }, [isOpen, requestedTab]);
 
   useEffect(
     () => subscribeNativeProjectorState(() => setNativeProjectorOpen(isNativeProjectorOpen())),
@@ -536,6 +558,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const logoSize = settings.churchProfile?.logoSize ?? 35;
   const transitionMs = settings.transitionDurationMs ?? 300;
   const networkBase = `http://${hostIp}:${port}`;
+  const updateCurrentVersion = updateResult?.currentVersion || APP_VERSION;
+  const updateCheckedLabel = updateResult?.checkedAt
+    ? new Date(updateResult.checkedAt).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit'
+      })
+    : '';
 
   return (
     <Dialog
@@ -1797,6 +1826,128 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {activeTab === 'backup' && (
               <div className="space-y-5">
+                <FieldGroup
+                  title="Updates"
+                  description="Checks GitHub Releases for a newer installer at startup and when you ask. You choose when to download and install."
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-xs font-medium text-foreground">
+                        Live Psalms v{updateCurrentVersion}
+                      </p>
+                      <p className="text-2xs leading-relaxed text-muted-foreground">
+                        {updateChecking
+                          ? 'Checking for updates…'
+                          : updateCheckedLabel
+                          ? `Last checked at ${updateCheckedLabel}`
+                          : 'No update check has run in this session yet.'}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      className="gap-1.5"
+                      disabled={updateChecking || !onCheckForUpdate}
+                      onClick={() => void onCheckForUpdate?.()}
+                      data-testid="check-updates-button"
+                    >
+                      {updateChecking ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {updateChecking ? 'Checking…' : 'Check for updates'}
+                    </Button>
+                  </div>
+
+                  {updateResult?.status === 'available' && (
+                    <div
+                      className="space-y-2 rounded-md border border-live/40 bg-live/10 px-2.5 py-2.5"
+                      data-testid="update-available"
+                    >
+                      <div className="flex items-start gap-2">
+                        <Download className="mt-0.5 h-4 w-4 shrink-0 text-live" aria-hidden="true" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-foreground">
+                            Version {updateResult.latestVersion} is available
+                          </p>
+                          <p className="mt-0.5 text-2xs leading-relaxed text-muted-foreground">
+                            {updateResult.assetName
+                              ? `Recommended installer: ${updateResult.assetName}`
+                              : 'Open the release page to choose the installer for this computer.'}
+                          </p>
+                        </div>
+                      </div>
+                      {updateResult.notes && (
+                        <details className="rounded-sm border border-border/70 bg-background/40 px-2 py-1.5">
+                          <summary className="cursor-pointer text-2xs font-medium text-foreground">
+                            Release notes
+                          </summary>
+                          <pre className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap font-sans text-2xs leading-relaxed text-muted-foreground">
+                            {updateResult.notes}
+                          </pre>
+                        </details>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button asChild variant="live" size="sm" className="gap-1.5">
+                          <a
+                            href={updateResult.downloadUrl || updateResult.releaseUrl || APP_RELEASES_URL}
+                            target="_blank"
+                            rel="noreferrer"
+                            data-testid="update-download-link"
+                          >
+                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                            Download update
+                          </a>
+                        </Button>
+                        {updateResult.releaseUrl && (
+                          <Button asChild variant="secondary" size="sm">
+                            <a href={updateResult.releaseUrl} target="_blank" rel="noreferrer">
+                              Release page
+                            </a>
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {updateResult?.status === 'up-to-date' && (
+                    <div
+                      className="flex items-center gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-2 text-2xs text-foreground"
+                      data-testid="update-up-to-date"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden="true" />
+                      Live Psalms is up to date.
+                    </div>
+                  )}
+
+                  {updateResult?.status === 'error' && (
+                    <div
+                      className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 px-2.5 py-2 text-2xs leading-relaxed text-foreground"
+                      data-testid="update-error"
+                    >
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+                      <span>
+                        Could not check for updates: {updateResult.error || 'Unknown error'}
+                      </span>
+                    </div>
+                  )}
+
+                  <p className="text-2xs leading-relaxed text-muted-foreground">
+                    <a
+                      href={APP_RELEASES_URL}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline decoration-border underline-offset-2 hover:text-foreground"
+                    >
+                      Browse releases on GitHub
+                    </a>
+                  </p>
+                </FieldGroup>
+
+                <Separator />
+
                 <FieldGroup title="Storage" description="Local data on this machine.">
                   <div className="grid grid-cols-3 gap-4">
                     {[

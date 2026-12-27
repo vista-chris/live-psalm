@@ -6,6 +6,7 @@ import type { BackgroundLayer } from '../services/slideBackground';
 import { evaluateElementAnimation, resolveElementAnimation } from './animation';
 import { lyricMotionReducedMotion } from '../services/lyricMotion';
 import { drawCanvasLyricMotion } from '../services/lyricMotionCanvas';
+import { normaliseSafeMargins } from '../services/safeArea';
 import {
   BrowserElement,
   CaptureElement,
@@ -509,8 +510,14 @@ function drawPresentationElement(
   }
 
   // Reuse the text painter with bindings, so the scene shows the live slide.
-  const padding = Math.round(frame.height * 0.06);
-  const referenceHeight = slide.bibleMeta ? Math.round(frame.height * 0.12) : 0;
+  // Keep the live text inside the same safe area as the DOM slide renderer.
+  const safe = normaliseSafeMargins(context.theme.safeMargins);
+  const innerX = frame.x + (frame.width * safe.left) / 100;
+  const innerY = frame.y + (frame.height * safe.top) / 100;
+  const innerWidth = frame.width * (1 - (safe.left + safe.right) / 100);
+  const innerHeight = frame.height * (1 - (safe.top + safe.bottom) / 100);
+  const padding = 0;
+  const referenceHeight = slide.bibleMeta ? Math.round(innerHeight * 0.12) : 0;
   const content: TextElement = {
     type: 'text',
     id: `${element.id}-content`,
@@ -519,15 +526,15 @@ function drawPresentationElement(
     locked: true,
     zIndex: 0,
     frame: {
-      x: frame.x,
-      y: frame.y,
-      width: frame.width,
-      height: frame.height - referenceHeight
+      x: innerX,
+      y: innerY,
+      width: innerWidth,
+      height: innerHeight - referenceHeight
     },
     content: slide.content || '',
     binding: 'slide.content',
     fontFamily: context.theme.fontFamily || 'Inter',
-    fontSize: Math.max(24, Math.round(frame.height * 0.11)),
+    fontSize: Math.max(24, Math.round(innerHeight * 0.11)),
     fontWeight: context.theme.fontWeight || '600',
     italic: context.theme.italic === true,
     color: context.theme.textColor || '#ffffff',
@@ -549,14 +556,14 @@ function drawPresentationElement(
       name: 'Reference',
       zIndex: 0,
       frame: {
-        x: frame.x,
-        y: frame.y + frame.height - referenceHeight,
-        width: frame.width,
+        x: innerX,
+        y: innerY + innerHeight - referenceHeight,
+        width: innerWidth,
         height: referenceHeight
       },
       content: '',
       binding: 'slide.reference',
-      fontSize: Math.max(16, Math.round(frame.height * 0.055)),
+      fontSize: Math.max(16, Math.round(innerHeight * 0.055)),
       color: 'rgba(255,255,255,0.75)',
       shadow: true,
       verticalAlign: 'middle',

@@ -32,6 +32,7 @@ import { getFlexibleFontSize } from '../utils/fontSize';
 import { StorageService } from '../services/storage';
 import { cn } from '../lib/utils';
 import { SlideTextBands } from './SlideTextBands';
+import { SafeAreaGuide } from './SafeAreaGuide';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Badge } from './ui/badge';
@@ -205,6 +206,8 @@ export const SlideCanvas: React.FC<{
   transitionName?: string;
   /** Change to replay the lyric entrance on this preview surface. */
   motionReplayKey?: string | number;
+  /** Preview-only safe-area guide; never drawn on live outputs. */
+  showSafeAreaGuide?: boolean;
 }> = ({
   slide,
   theme,
@@ -215,7 +218,8 @@ export const SlideCanvas: React.FC<{
   globalVideoBgUrl,
   globalVideoBgType,
   transitionName,
-  motionReplayKey
+  motionReplayKey,
+  showSafeAreaGuide = false
 }) => {
   const isFarPreview = isLive && audienceViewMode === 'far';
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -368,6 +372,7 @@ export const SlideCanvas: React.FC<{
           motionReplayKey={motionReplayKey}
         />
       )}
+      {showSafeAreaGuide && <SafeAreaGuide margins={theme.safeMargins} />}
     </div>
   );
 };

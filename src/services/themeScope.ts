@@ -5,6 +5,7 @@ import type {
   Theme,
   ThemeScopeOverrides
 } from '../types/presentation';
+import { safeMarginsEqual } from './safeArea';
 
 /**
  * Slide settings are independent per content kind.
@@ -193,6 +194,12 @@ export function themeOverrides(copy: Theme, base: Theme): Partial<Theme> {
   const overrides: Record<string, unknown> = {};
   (Object.keys(copy) as (keyof Theme)[]).forEach(key => {
     if (key === 'id' || key === 'name') return;
+    if (key === 'safeMargins') {
+      if (!safeMarginsEqual(copy.safeMargins, base.safeMargins)) {
+        overrides[key] = copy[key];
+      }
+      return;
+    }
     if (copy[key] !== base[key]) overrides[key] = copy[key];
   });
   return overrides as Partial<Theme>;

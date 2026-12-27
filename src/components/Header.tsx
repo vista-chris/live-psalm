@@ -1,7 +1,9 @@
 import React from 'react';
+import { Download } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { Button } from './ui/button';
 import { Kbd } from './ui/primitives';
+import { HeaderClock } from './HeaderClock';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -19,6 +21,10 @@ interface HeaderProps {
   onOpenSearch: () => void;
   onOpenSermonMode: () => void;
   onOpenSettings: () => void;
+  /** Opens Settings directly on the update section. */
+  onOpenUpdate?: () => void;
+  updateAvailable?: boolean;
+  updateVersion?: string;
   onOpenStreaming?: () => void;
   isBroadcastOpen?: boolean;
   onOpenAudienceOutput: () => void;
@@ -38,6 +44,9 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenSearch,
   onOpenSermonMode,
   onOpenSettings,
+  onOpenUpdate,
+  updateAvailable = false,
+  updateVersion,
   onOpenStreaming,
   isBroadcastOpen = false,
   onOpenAudienceOutput,
@@ -152,13 +161,13 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Command field */}
-      <div className="flex min-w-0 flex-1 justify-center px-2">
+      {/* Command field + local clock */}
+      <div className="flex min-w-0 flex-1 items-center justify-center gap-2 px-2">
         <button
           type="button"
           onClick={onOpenSearch}
           className={cn(
-            'group flex h-8 w-full max-w-[420px] items-center gap-2 rounded-md border border-border bg-background/70 px-2.5 text-left',
+            'group flex h-8 min-w-0 max-w-[420px] flex-1 items-center gap-2 rounded-md border border-border bg-background/70 px-2.5 text-left',
             'text-xs text-muted-foreground transition-colors hover:border-ring/60 hover:text-foreground'
           )}
         >
@@ -168,10 +177,28 @@ export const Header: React.FC<HeaderProps> = ({
             <Kbd>K</Kbd>
           </span>
         </button>
+        <HeaderClock />
       </div>
 
       {/* Actions */}
       <div className="flex shrink-0 items-center gap-1.5">
+        {updateAvailable && (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="gap-1.5 border-live/40 text-live hover:text-live"
+            onClick={onOpenUpdate ?? onOpenSettings}
+            title={
+              updateVersion
+                ? `Live Psalms ${updateVersion} is available — open Settings to download`
+                : 'A Live Psalms update is available'
+            }
+            data-testid="update-available-button"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            Update{updateVersion ? ` ${updateVersion}` : ''}
+          </Button>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="secondary" size="sm" className="gap-2">

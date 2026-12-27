@@ -59,6 +59,8 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './componen
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { SermonModeModal } from './components/SermonModeModal';
 import { SettingsModal } from './components/SettingsModal';
+import type { SettingsTab } from './components/SettingsModal';
+import { useAppUpdate } from './hooks/useAppUpdate';
 import { StreamingModal } from './components/StreamingModal';
 import type { StreamingModalHandle } from './components/StreamingModal';
 import { MediaPlayerBar } from './components/MediaPlayerBar';
@@ -652,6 +654,16 @@ export const App: React.FC = () => {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isSermonModeOpen, setIsSermonModeOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsRequestedTab, setSettingsRequestedTab] = useState<SettingsTab | null>(null);
+  const appUpdate = useAppUpdate();
+  const openSettings = (tab: SettingsTab | null = null) => {
+    setSettingsRequestedTab(tab);
+    setIsSettingsOpen(true);
+  };
+  const closeSettings = () => {
+    setIsSettingsOpen(false);
+    setSettingsRequestedTab(null);
+  };
   const [isStreamingOpen, setIsStreamingOpen] = useState(false);
   const [isBroadcastOpen, setIsBroadcastOpen] = useState(false);
   const [isInspectorOpen, setIsInspectorOpen] = useState(false);
@@ -2702,7 +2714,10 @@ export const App: React.FC = () => {
         serviceTitle={serviceTitle}
         onOpenSearch={() => setIsSearchOpen(true)}
         onOpenSermonMode={() => setIsSermonModeOpen(true)}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenSettings={() => openSettings()}
+        onOpenUpdate={() => openSettings('backup')}
+        updateAvailable={appUpdate.updateAvailable}
+        updateVersion={appUpdate.result?.latestVersion}
         onOpenAudienceOutput={() => {
           const nextState = BroadcastService.toggleAudienceWindow();
           setIsAudienceActive(nextState);
@@ -3064,7 +3079,11 @@ export const App: React.FC = () => {
 
       <SettingsModal
         isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
+        onClose={closeSettings}
+        requestedTab={settingsRequestedTab}
+        updateChecking={appUpdate.checking}
+        updateResult={appUpdate.result}
+        onCheckForUpdate={appUpdate.check}
         onResetDefaults={() => {
           localStorage.clear();
           window.location.reload();
