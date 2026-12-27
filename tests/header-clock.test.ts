@@ -27,5 +27,7 @@ describe('header clock', () => {
     expect(html).toMatch(/<time[^>]*datetime="[^"]+"/i);
     expect(html).toMatch(/\d{2}:\d{2}:\d{2}/);
     expect(html).toContain('Local time');
+    // Text-only clock: no decorative icon.
+    expect(html).not.toContain('<svg');
   });
 });

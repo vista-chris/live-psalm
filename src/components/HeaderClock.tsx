@@ -1,5 +1,4 @@
 import React from 'react';
-import { Clock } from 'lucide-react';
 
 export function formatClockTime(date: Date): string {
   return [date.getHours(), date.getMinutes(), date.getSeconds()]
@@ -48,10 +47,9 @@ export const HeaderClock: React.FC = () => {
       dateTime={now.toISOString()}
       title={`${date} · Local time`}
       aria-label={`Local time ${time}, ${date}`}
-      className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background/50 px-2 text-2xs tabular-nums text-muted-foreground"
+      className="flex h-8 shrink-0 items-center rounded-md border border-border bg-background/50 px-2.5 text-2xs tabular-nums text-muted-foreground"
       data-testid="header-clock"
     >
-      <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       <span className="whitespace-nowrap">{time}</span>
     </time>
   );

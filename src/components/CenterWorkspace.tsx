@@ -47,6 +47,15 @@ import { useBroadcastResolution } from '../services/broadcastOutput';
 import { SceneCanvas } from '../scene/SceneCanvas';
 import { ScenePanel } from '../scene/ScenePanel';
 import { getActiveScene, getPreviewScene, sceneLibrary, useSceneLibrary } from '../scene/store';
+import {
+  SCENES_PANEL_BOTTOM_RESERVE,
+  SCENES_PANEL_DEFAULT_HEIGHT,
+  SCENES_PANEL_MAX_HEIGHT,
+  SCENES_PANEL_MIN_HEIGHT,
+  clampScenesPanelHeight,
+  readScenesPanelHeight,
+  saveScenesPanelHeight
+} from '../scene/scenesPanelLayout';
 import { setSceneCanvas } from '../services/sceneCanvas';
 import { PresentationLiveView } from '../presentation/PresentationSlideView';
 import { resolveEffectiveBackground, themeBackgroundBlur } from '../services/slideBackground';
@@ -638,6 +647,29 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
   onEditActivePresentation
 }) => {
   const slideGridContainerRef = useRef<HTMLDivElement | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
+  const scenesPanelRef = useRef<HTMLDivElement | null>(null);
+  const scenesResizeRef = useRef<{
+    startY: number;
+    startHeight: number;
+    maxHeight: number;
+  } | null>(null);
+  const [scenesPanelHeight, setScenesPanelHeight] = useState<number>(() => readScenesPanelHeight());
+  const [resizingScenesPanel, setResizingScenesPanel] = useState(false);
+
+  const scenesPanelMaxHeight = React.useCallback(() => {
+    const main = mainRef.current;
+    const panel = scenesPanelRef.current;
+    if (!main || !panel) return SCENES_PANEL_MAX_HEIGHT;
+    const mainRect = main.getBoundingClientRect();
+    const panelRect = panel.getBoundingClientRect();
+    if (mainRect.height <= 0 || panelRect.height <= 0) return SCENES_PANEL_MAX_HEIGHT;
+    const available = Math.floor(mainRect.bottom - panelRect.top - SCENES_PANEL_BOTTOM_RESERVE);
+    return Math.max(
+      SCENES_PANEL_MIN_HEIGHT,
+      Math.min(SCENES_PANEL_MAX_HEIGHT, available)
+    );
+  }, []);
 
   // Auto-scroll active preview/live slide card into view when stepping or switching Bible chapters
   useEffect(() => {
@@ -668,6 +700,85 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
   );
   const [activeDockTab, setActiveDockTab] = useState<'none' | 'scenes' | 'bgs' | 'stage-msg' | 'pager' | 'pads'>('none');
   const [quickBgScope, setQuickBgScope] = useState<'global' | 'item' | 'slide'>('global');
+
+  useEffect(() => {
+    if (!resizingScenesPanel) saveScenesPanelHeight(scenesPanelHeight);
+  }, [scenesPanelHeight, resizingScenesPanel]);
+
+  // Keep the Scenes drawer inside the available height when it opens or the
+  // window changes size, without discarding the operator's preferred height.
+  React.useLayoutEffect(() => {
+    if (activeDockTab !== 'scenes') return;
+    const clampToViewport = () => {
+      setScenesPanelHeight(previous =>
+        clampScenesPanelHeight(previous, scenesPanelMaxHeight())
+      );
+    };
+    clampToViewport();
+    window.addEventListener('resize', clampToViewport);
+    return () => window.removeEventListener('resize', clampToViewport);
+  }, [activeDockTab, scenesPanelMaxHeight]);
+
+  useEffect(() => {
+    if (!resizingScenesPanel) return;
+    const onPointerMove = (event: PointerEvent) => {
+      const resize = scenesResizeRef.current;
+      if (!resize) return;
+      const next = resize.startHeight + (event.clientY - resize.startY);
+      setScenesPanelHeight(clampScenesPanelHeight(next, resize.maxHeight));
+    };
+    const stopResizing = () => {
+      scenesResizeRef.current = null;
+      setResizingScenesPanel(false);
+    };
+    const previousCursor = document.body.style.cursor;
+    const previousUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'row-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', stopResizing);
+    window.addEventListener('pointercancel', stopResizing);
+    return () => {
+      document.body.style.cursor = previousCursor;
+      document.body.style.userSelect = previousUserSelect;
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', stopResizing);
+      window.removeEventListener('pointercancel', stopResizing);
+    };
+  }, [resizingScenesPanel]);
+
+  const beginScenesResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const panel = scenesPanelRef.current;
+    const startHeight = panel ? panel.getBoundingClientRect().height : scenesPanelHeight;
+    scenesResizeRef.current = {
+      startY: event.clientY,
+      startHeight,
+      maxHeight: scenesPanelMaxHeight()
+    };
+    setResizingScenesPanel(true);
+  };
+
+  const handleScenesResizeKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const maxHeight = scenesPanelMaxHeight();
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setScenesPanelHeight(SCENES_PANEL_MIN_HEIGHT);
+      return;
+    }
+    if (event.key === 'End') {
+      event.preventDefault();
+      setScenesPanelHeight(maxHeight);
+      return;
+    }
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    const step = (event.key === 'ArrowDown' ? 1 : -1) * (event.shiftKey ? 48 : 16);
+    setScenesPanelHeight(previous =>
+      clampScenesPanelHeight(previous + step, maxHeight)
+    );
+  };
 
   const handleMediaDrop = (e: React.DragEvent, scope: 'global' | 'item' | 'slide', targetSlide?: Slide) => {
     e.preventDefault();
@@ -1001,7 +1112,7 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
   );
 
   return (
-    <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+    <main ref={mainRef} className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       {/* Preview and program monitors */}
       <div className="flex shrink-0 items-stretch gap-4 border-b border-border px-4 py-3">
         {/* Preview */}
@@ -1393,15 +1504,54 @@ export const CenterWorkspace: React.FC<CenterWorkspaceProps> = ({
 
       {/* Operator drawers */}
       {activeDockTab === 'scenes' && (
-        <div className="max-h-[300px] shrink-0 overflow-hidden border-b border-border bg-card/60 px-3 py-2">
-          <ScenePanel
-            className="h-[268px]"
-            slide={liveSlide}
-            theme={liveTheme}
-            mediaList={mediaList}
-            countdownText={countdownText}
-            onPreviewScene={() => setPreviewKind('scene')}
-          />
+        <div
+          ref={scenesPanelRef}
+          id="scenes-operator-panel"
+          className="flex shrink-0 flex-col overflow-hidden bg-card/60"
+          style={{ height: scenesPanelHeight }}
+          data-testid="scenes-panel"
+        >
+          <div className="min-h-0 flex-1 overflow-hidden px-3 pb-1 pt-2">
+            <ScenePanel
+              className="h-full"
+              slide={liveSlide}
+              theme={liveTheme}
+              mediaList={mediaList}
+              countdownText={countdownText}
+              onPreviewScene={() => setPreviewKind('scene')}
+            />
+          </div>
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize scenes panel"
+            aria-controls="scenes-operator-panel"
+            aria-valuenow={Math.round(scenesPanelHeight)}
+            aria-valuemin={SCENES_PANEL_MIN_HEIGHT}
+            aria-valuemax={SCENES_PANEL_MAX_HEIGHT}
+            tabIndex={0}
+            title="Drag to resize the Scenes panel. Double-click to reset."
+            data-testid="scenes-panel-resize-handle"
+            onPointerDown={beginScenesResize}
+            onDoubleClick={() =>
+              setScenesPanelHeight(
+                clampScenesPanelHeight(SCENES_PANEL_DEFAULT_HEIGHT, scenesPanelMaxHeight())
+              )
+            }
+            onKeyDown={handleScenesResizeKeyDown}
+            className={cn(
+              'group relative flex h-3 shrink-0 touch-none select-none items-center justify-center border-y border-border bg-background/50 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+              resizingScenesPanel && 'bg-accent'
+            )}
+          >
+            <span
+              className={cn(
+                'h-0.5 w-10 rounded-full bg-border transition-colors group-hover:bg-foreground/50',
+                resizingScenesPanel && 'bg-foreground/60'
+              )}
+              aria-hidden
+            />
+          </div>
         </div>
       )}
 
