@@ -44,6 +44,13 @@
 #include <unordered_set>
 #include <vector>
 
+#if defined(_M_X64) || defined(__x86_64__) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#include <emmintrin.h>
+#define LP_RENDERER_HAVE_SSE2 1
+#else
+#define LP_RENDERER_HAVE_SSE2 0
+#endif
+
 #include "scene_model.h"
 
 using lp::Color;
@@ -126,11 +133,14 @@ struct CaptureState {
 struct NdiState {
   SOCKET socket = INVALID_SOCKET;
   std::vector<uint8_t> buffer;
+  size_t readOffset = 0;
+  std::vector<uint8_t> bgra;
   UINT width = 0;
   UINT height = 0;
   ID2D1Bitmap *bitmap = nullptr;
   bool failed = false;
   uint64_t nextAttemptAt = 0;
+  uint64_t lastPollMs = UINT64_MAX;
 };
 
 struct Target {
@@ -929,6 +939,9 @@ bool connectNdiRaw(NdiState &state, const std::wstring &url) {
     std::fprintf(stderr, "native ndi: socket connect failed for %s:%s\n", host.c_str(), port.c_str());
     return false;
   }
+  const int noDelay = 1;
+  setsockopt(socketHandle, IPPROTO_TCP, TCP_NODELAY,
+             reinterpret_cast<const char *>(&noDelay), sizeof(noDelay));
   const std::string request = "GET " + path + " HTTP/1.1\r\nHost: " + hostPort +
                               "\r\nConnection: keep-alive\r\n\r\n";
   send(socketHandle, request.c_str(), static_cast<int>(request.size()), 0);
@@ -946,6 +959,38 @@ void closeNdiSocket(NdiState &state) {
     state.socket = INVALID_SOCKET;
   }
   state.buffer.clear();
+  state.readOffset = 0;
+}
+
+/* RGBA8 -> BGRA8 with opaque alpha for the Direct2D bitmap.  Unaligned SSE2
+ * handles the common widths in 4-pixel chunks; scalar tail keeps odd widths. */
+void convertRgbaToBgra(uint8_t *dst, const uint8_t *src, size_t pixelCount) {
+#if LP_RENDERER_HAVE_SSE2
+  const __m128i rbMask = _mm_set1_epi32(0x00FF00FF);
+  const __m128i gMask = _mm_set1_epi32(0x0000FF00);
+  const __m128i alphaMask = _mm_set1_epi32(static_cast<int>(0xFF000000u));
+  size_t i = 0;
+  for (; i + 4 <= pixelCount; i += 4) {
+    const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i *>(src + i * 4));
+    __m128i rb = _mm_and_si128(v, rbMask);
+    rb = _mm_or_si128(_mm_slli_epi32(rb, 16), _mm_srli_epi32(rb, 16));
+    const __m128i out = _mm_or_si128(_mm_or_si128(rb, _mm_and_si128(v, gMask)), alphaMask);
+    _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + i * 4), out);
+  }
+  for (; i < pixelCount; ++i) {
+    dst[i * 4 + 0] = src[i * 4 + 2];
+    dst[i * 4 + 1] = src[i * 4 + 1];
+    dst[i * 4 + 2] = src[i * 4 + 0];
+    dst[i * 4 + 3] = 255;
+  }
+#else
+  for (size_t i = 0; i < pixelCount; ++i) {
+    dst[i * 4 + 0] = src[i * 4 + 2];
+    dst[i * 4 + 1] = src[i * 4 + 1];
+    dst[i * 4 + 2] = src[i * 4 + 0];
+    dst[i * 4 + 3] = 255;
+  }
+#endif
 }
 
 ID2D1Bitmap *ndiBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
@@ -960,6 +1005,10 @@ ID2D1Bitmap *ndiBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
   }
   if (!state || state->failed) return nullptr;
   const uint64_t now = static_cast<uint64_t>(std::max(0.0f, timeMs));
+  /* Multiple NDI layers can share one URL; only drain/upload the stream once
+   * per render tick. */
+  if (state->lastPollMs == now) return state->bitmap;
+  state->lastPollMs = now;
   if (state->socket == INVALID_SOCKET && now >= state->nextAttemptAt) {
     if (!connectNdiRaw(*state, url)) {
       state->nextAttemptAt = now + 1000;
@@ -993,25 +1042,63 @@ ID2D1Bitmap *ndiBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
     break;
   }
 
-  if (state->buffer.size() >= 5 && std::memcmp(state->buffer.data(), "HTTP/", 5) == 0) {
+  if (state->buffer.empty()) return state->bitmap;
+  size_t offset = state->readOffset;
+  if (offset > state->buffer.size()) {
+    state->buffer.clear();
+    state->readOffset = 0;
+    offset = 0;
+  }
+  auto failConnection = [&]() {
+    closeNdiSocket(*state);
+    state->nextAttemptAt = now + 1000;
+  };
+  auto compactBuffer = [&]() {
+    if (offset == 0) {
+      state->readOffset = 0;
+      return;
+    }
+    if (offset >= state->buffer.size()) {
+      state->buffer.clear();
+      offset = 0;
+      state->readOffset = 0;
+      return;
+    }
+    if (offset > 1024 * 1024 || offset * 2 >= state->buffer.size()) {
+      state->buffer.erase(state->buffer.begin(),
+                          state->buffer.begin() + static_cast<std::ptrdiff_t>(offset));
+      offset = 0;
+    }
+    state->readOffset = offset;
+  };
+
+  if (state->buffer.size() - offset >= 5 &&
+      std::memcmp(state->buffer.data() + offset, "HTTP/", 5) == 0) {
     const char delimiter[] = "\r\n\r\n";
-    auto headerEnd = std::search(state->buffer.begin(), state->buffer.end(), delimiter, delimiter + 4);
-    if (headerEnd == state->buffer.end()) return state->bitmap;
-    const std::string headers(state->buffer.begin(), headerEnd);
-    if (headers.find(" 200 ") == std::string::npos) {
-      std::fprintf(stderr, "native ndi: raw endpoint rejected request\n");
-      closeNdiSocket(*state);
-      state->nextAttemptAt = now + 1000;
+    auto begin = state->buffer.begin() + static_cast<std::ptrdiff_t>(offset);
+    auto headerEnd = std::search(begin, state->buffer.end(), delimiter, delimiter + 4);
+    if (headerEnd == state->buffer.end()) {
+      compactBuffer();
       return state->bitmap;
     }
-    state->buffer.erase(state->buffer.begin(), headerEnd + 4);
+    const std::string headers(begin, headerEnd);
+    if (headers.find(" 200 ") == std::string::npos) {
+      std::fprintf(stderr, "native ndi: raw endpoint rejected request\n");
+      failConnection();
+      return state->bitmap;
+    }
+    offset = static_cast<size_t>((headerEnd - state->buffer.begin()) + 4);
   }
-  while (state->buffer.size() >= 24) {
-    const uint8_t *header = state->buffer.data();
+
+  bool haveFrame = false;
+  size_t frameOffset = 0;
+  uint32_t frameWidth = 0;
+  uint32_t frameHeight = 0;
+  while (state->buffer.size() - offset >= 24) {
+    const uint8_t *header = state->buffer.data() + offset;
     if (std::memcmp(header, "LPR1", 4) != 0) {
       std::fprintf(stderr, "native ndi: raw frame magic mismatch\n");
-      closeNdiSocket(*state);
-      state->nextAttemptAt = now + 1000;
+      failConnection();
       return state->bitmap;
     }
     const uint32_t width = readLe32(header + 4);
@@ -1021,36 +1108,42 @@ ID2D1Bitmap *ndiBitmap(Gpu &gpu, const Layer &layer, float timeMs) {
     if (format != 1 || width == 0 || height == 0 || width > 16384 || height > 16384 ||
         payload != width * height * 4 || payload > 512u * 1024u * 1024u) {
       std::fprintf(stderr, "native ndi: invalid raw frame header\n");
-      closeNdiSocket(*state);
-      state->nextAttemptAt = now + 1000;
+      failConnection();
       return state->bitmap;
     }
-    if (state->buffer.size() < 24u + payload) break;
-    if (!state->bitmap || state->width != width || state->height != height) {
+    const size_t total = 24u + static_cast<size_t>(payload);
+    if (state->buffer.size() - offset < total) break;
+    frameOffset = offset;
+    frameWidth = width;
+    frameHeight = height;
+    haveFrame = true;
+    offset += total;
+  }
+
+  /* Drain the socket above may have queued several complete frames.  Only the
+   * newest one is converted and uploaded; older buffered frames are skipped. */
+  if (haveFrame) {
+    if (!state->bitmap || state->width != frameWidth || state->height != frameHeight) {
       release(state->bitmap);
-      state->width = width;
-      state->height = height;
+      state->width = frameWidth;
+      state->height = frameHeight;
       const D2D1_BITMAP_PROPERTIES properties = D2D1::BitmapProperties(
           D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96.0f, 96.0f);
-      if (FAILED(gpu.d2dContext->CreateBitmap(D2D1::SizeU(width, height), nullptr, 0, properties,
-                                              &state->bitmap))) {
-        closeNdiSocket(*state);
-        state->nextAttemptAt = now + 1000;
+      if (FAILED(gpu.d2dContext->CreateBitmap(D2D1::SizeU(frameWidth, frameHeight), nullptr, 0,
+                                              properties, &state->bitmap))) {
+        failConnection();
         return state->bitmap;
       }
     }
-    const uint8_t *rgba = header + 24;
-    std::vector<uint8_t> bgra(static_cast<size_t>(width) * height * 4);
-    for (size_t i = 0; i < static_cast<size_t>(width) * height; ++i) {
-      bgra[i * 4 + 0] = rgba[i * 4 + 2];
-      bgra[i * 4 + 1] = rgba[i * 4 + 1];
-      bgra[i * 4 + 2] = rgba[i * 4 + 0];
-      bgra[i * 4 + 3] = 255;
-    }
-    state->bitmap->CopyFromMemory(nullptr, bgra.data(), width * 4);
-    state->buffer.erase(state->buffer.begin(), state->buffer.begin() + 24 + payload);
+    const size_t bytes = static_cast<size_t>(frameWidth) * frameHeight * 4;
+    if (state->bgra.size() < bytes) state->bgra.resize(bytes);
+    const uint8_t *rgba = state->buffer.data() + frameOffset + 24;
+    convertRgbaToBgra(state->bgra.data(), rgba,
+                      static_cast<size_t>(frameWidth) * frameHeight);
+    state->bitmap->CopyFromMemory(nullptr, state->bgra.data(), frameWidth * 4);
     gpu.ndiFramesDecoded += 1;
   }
+  compactBuffer();
   return state->bitmap;
 }
 
@@ -1086,6 +1179,9 @@ void pollProgramFrameClients(SOCKET listener, std::vector<FrameClient> &clients)
   for (;;) {
     SOCKET accepted = accept(listener, nullptr, nullptr);
     if (accepted == INVALID_SOCKET) break;
+    const int noDelay = 1;
+    setsockopt(accepted, IPPROTO_TCP, TCP_NODELAY,
+               reinterpret_cast<const char *>(&noDelay), sizeof(noDelay));
     u_long nonBlocking = 1;
     ioctlsocket(accepted, FIONBIO, &nonBlocking);
     clients.push_back({accepted, {}, false});

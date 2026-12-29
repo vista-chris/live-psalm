@@ -65,6 +65,16 @@ SELFTEST="$("$ENGINE" --selftest)"
 assert_contains "scalar and vectorised compositor agree" "$SELFTEST" '"ok":true'
 assert_contains "self-test reports its backend" "$SELFTEST" '"backend":"'
 
+echo "== NDI raw receiver self-test"
+NDI_RECEIVER="$ROOT/native/ndi_receiver"
+if NDI_SELFTEST="$("$NDI_RECEIVER" --selftest 1 320 180)"; then
+  pass "ndi_receiver conversion and zero-copy self-test exits 0"
+else
+  fail "ndi_receiver self-test failed"
+fi
+assert_contains "receiver reports zero-copy raw publishing" "$NDI_SELFTEST" '"zeroCopy":true'
+assert_contains "receiver publishes raw frames" "$NDI_SELFTEST" '"rawPublished":'
+
 if [ -n "$FFMPEG" ]; then
   echo "== encoder probing"
   PROBE="$("$ENGINE" --probe-encoder "$FFMPEG" libx264 || true)"

@@ -268,11 +268,42 @@ function rawStreamUrl(streamUrl: string): string {
   }
 }
 
+const RAW_RETRY_BASE_MS = 250;
+const RAW_RETRY_MAX_MS = 5000;
+
+function rawRetryDelayMs(attempt: number): number {
+  const exponent = Math.max(0, Math.min(attempt, 5));
+  return Math.min(RAW_RETRY_MAX_MS, RAW_RETRY_BASE_MS * (1 << exponent));
+}
+
+function waitForRawRetry(signal: AbortSignal, ms: number): Promise<void> {
+  return new Promise(resolve => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    };
+    const onAbort = () => finish();
+    signal.addEventListener('abort', onAbort, { once: true });
+    timer = setTimeout(finish, ms);
+  });
+}
+
 /**
  * NDI display path (OBS-like): receive raw RGBA8 frames from the native
  * receiver over its loopback binary stream. This bypasses JPEG encoding and
  * decoding entirely. Frames are painted into one shared offscreen canvas;
  * SceneCanvas instances draw that canvas as their browser frame.
+ *
+ * The pump reuses its 24-byte header, payload/ImageData buffer and copies
+ * ReadableStream chunks directly into the destination. Transient fetch errors
+ * and clean EOF retry /raw with bounded backoff; only definitive failures
+ * (4xx or an invalid raw protocol header) fall back to legacy MJPEG.
  */
 function mountNativeRawStream(entry: SharedMjpegStream, streamUrl: string) {
   if (entry.disposed) return;
@@ -289,89 +320,143 @@ function mountNativeRawStream(entry: SharedMjpegStream, streamUrl: string) {
     return;
   }
 
+  const header = new Uint8Array(24);
+  let frameWidth = 0;
+  let frameHeight = 0;
+  let framePixels: Uint8ClampedArray<ArrayBuffer> | null = null;
+  let frameImageData: ImageData | null = null;
+  let retryAttempt = 0;
+
+  const isCurrent = () => !entry.disposed && entry.rawAbort === controller;
+
   const pump = async () => {
-    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-    let leftover: Uint8Array<ArrayBuffer> = new Uint8Array(0);
     try {
-      const response = await fetch(rawStreamUrl(streamUrl), {
-        signal: controller.signal,
-        cache: 'no-store'
-      });
-      if (!response.ok || !response.body) throw new Error(`NDI raw stream unavailable (${response.status})`);
-      reader = response.body.getReader();
+      while (isCurrent()) {
+        let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+        let pendingChunk: Uint8Array | null = null;
+        let pendingOffset = 0;
+        let fallbackToMjpeg = false;
 
-      const readExact = async (length: number): Promise<Uint8Array<ArrayBuffer> | null> => {
-        const output = new Uint8Array(length);
-        let offset = 0;
-        while (offset < length) {
-          if (leftover.byteLength > 0) {
-            const take = Math.min(leftover.byteLength, length - offset);
-            output.set(leftover.subarray(0, take), offset);
-            leftover = leftover.subarray(take);
+        const readInto = async (
+          destination: Uint8Array | Uint8ClampedArray,
+          length: number
+        ): Promise<boolean> => {
+          let offset = 0;
+          while (offset < length) {
+            if (pendingChunk && pendingOffset < pendingChunk.byteLength) {
+              const take = Math.min(pendingChunk.byteLength - pendingOffset, length - offset);
+              destination.set(pendingChunk.subarray(pendingOffset, pendingOffset + take), offset);
+              pendingOffset += take;
+              offset += take;
+              if (pendingOffset >= pendingChunk.byteLength) {
+                pendingChunk = null;
+                pendingOffset = 0;
+              }
+              continue;
+            }
+            const { done, value } = await reader!.read();
+            if (done) return false;
+            if (!value || value.byteLength === 0) continue;
+            const take = Math.min(value.byteLength, length - offset);
+            destination.set(value.subarray(0, take), offset);
             offset += take;
-            continue;
+            if (take < value.byteLength) {
+              pendingChunk = value;
+              pendingOffset = take;
+            }
           }
-          const { done, value } = await reader!.read();
-          if (done) return null;
-          if (!value || value.byteLength === 0) continue;
-          leftover = new Uint8Array(value);
-        }
-        return output;
-      };
+          return true;
+        };
 
-      while (!entry.disposed && entry.rawAbort === controller) {
-        const header = await readExact(24);
-        if (!header) break;
-        const data = new DataView(header.buffer, header.byteOffset, header.byteLength);
-        const magic = data.getUint32(0, true);
-        const width = data.getUint32(4, true);
-        const height = data.getUint32(8, true);
-        const format = data.getUint32(12, true);
-        const payloadLength = data.getUint32(16, true);
-        if (magic !== 0x3152504c || format !== 1 || width < 1 || height < 1) {
-          throw new Error('Invalid NDI raw frame header.');
-        }
-        if (width > 7680 || height > 4320 || payloadLength !== width * height * 4) {
-          throw new Error('Unsupported NDI raw frame size.');
-        }
-        const pixels = await readExact(payloadLength);
-        if (!pixels) break;
-        if (canvas.width !== width || canvas.height !== height) {
-          canvas.width = width;
-          canvas.height = height;
-        }
-        context.putImageData(
-          new ImageData(new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength), width, height),
-          0,
-          0
-        );
-        entry.frame = canvas;
-        entry.loaded = true;
-        entry.errored = false;
-        entry.errorMessage = undefined;
-        entry.nativeActive = true;
-        cancelNdiClearTimer(entry);
-        entry.subscribers.forEach(subscriber => {
-          try {
-            subscriber.onFrame(canvas);
-          } catch {
-            /* one canvas consumer must not stop the raw-frame pump */
+        try {
+          const response = await fetch(rawStreamUrl(streamUrl), {
+            signal: controller.signal,
+            cache: 'no-store'
+          });
+          if (!isCurrent()) return;
+          if (!response.ok) {
+            fallbackToMjpeg = response.status >= 400 && response.status < 500;
+            throw new Error(`NDI raw stream unavailable (${response.status})`);
           }
-        });
+          if (!response.body) {
+            fallbackToMjpeg = true;
+            throw new Error('NDI raw stream has no body.');
+          }
+          reader = response.body.getReader();
+
+          while (isCurrent()) {
+            if (!(await readInto(header, 24))) break;
+            if (!isCurrent()) return;
+            const data = new DataView(header.buffer, header.byteOffset, header.byteLength);
+            const magic = data.getUint32(0, true);
+            const width = data.getUint32(4, true);
+            const height = data.getUint32(8, true);
+            const format = data.getUint32(12, true);
+            const payloadLength = data.getUint32(16, true);
+            if (magic !== 0x3152504c || format !== 1 || width < 1 || height < 1) {
+              fallbackToMjpeg = true;
+              throw new Error('Invalid NDI raw frame header.');
+            }
+            if (width > 7680 || height > 4320 || payloadLength !== width * height * 4) {
+              fallbackToMjpeg = true;
+              throw new Error('Unsupported NDI raw frame size.');
+            }
+            if (
+              width !== frameWidth ||
+              height !== frameHeight ||
+              !framePixels ||
+              !frameImageData
+            ) {
+              frameWidth = width;
+              frameHeight = height;
+              canvas.width = width;
+              canvas.height = height;
+              framePixels = new Uint8ClampedArray(payloadLength);
+              frameImageData = new ImageData(framePixels, width, height);
+            }
+            if (!(await readInto(framePixels, payloadLength))) break;
+            if (!isCurrent()) return;
+            context.putImageData(frameImageData, 0, 0);
+            retryAttempt = 0;
+            entry.frame = canvas;
+            entry.loaded = true;
+            entry.errored = false;
+            entry.errorMessage = undefined;
+            entry.nativeActive = true;
+            cancelNdiClearTimer(entry);
+            entry.subscribers.forEach(subscriber => {
+              try {
+                subscriber.onFrame(canvas);
+              } catch {
+                /* one canvas consumer must not stop the raw-frame pump */
+              }
+            });
+          }
+        } catch {
+          if (controller.signal.aborted || !isCurrent()) return;
+          if (fallbackToMjpeg) {
+            // Only a definitive incompatibility falls back to legacy MJPEG.
+            // A transient disconnect keeps retrying /raw below.
+            entry.rawAbort = null;
+            controller.abort();
+            mountNativeMjpegImage(entry, [streamUrl]);
+            return;
+          }
+        } finally {
+          try {
+            await reader?.cancel();
+          } catch {
+            /* stream already closed */
+          }
+        }
+
+        if (!isCurrent()) return;
+        const delay = rawRetryDelayMs(retryAttempt);
+        retryAttempt = Math.min(retryAttempt + 1, 6);
+        await waitForRawRetry(controller.signal, delay);
       }
-    } catch (error) {
-      if (controller.signal.aborted || entry.disposed || entry.rawAbort !== controller) return;
-      // If the optimized path cannot start, keep the legacy MJPEG path working
-      // so the source is not lost. A later recovery notification retries raw.
-      entry.rawAbort = null;
-      mountNativeMjpegImage(entry, [streamUrl]);
     } finally {
       if (entry.rawAbort === controller) entry.rawAbort = null;
-      try {
-        await reader?.cancel();
-      } catch {
-        /* stream already closed */
-      }
     }
   };
 

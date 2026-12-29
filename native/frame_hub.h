@@ -29,6 +29,7 @@ extern "C" {
 #define FRAME_HUB_CLIENT_TIMEOUT_MS 4000
 
 typedef struct frame_hub frame_hub_t;
+typedef struct hub_frame frame_hub_raw_frame_t;
 
 typedef struct {
   const char *boundary;   /* multipart boundary, e.g. "lpframe" */
@@ -63,6 +64,29 @@ void frame_hub_publish(frame_hub_t *hub, const uint8_t *jpeg, size_t len);
  */
 void frame_hub_publish_raw(frame_hub_t *hub, const uint8_t *rgba,
                            uint32_t width, uint32_t height);
+
+/*
+ * Zero-copy raw path: acquire a pooled frame buffer sized for width*height*4
+ * RGBA8 bytes plus the 24-byte LPR1 wire header, write pixels directly through
+ * frame_hub_raw_pixels(), then hand ownership to frame_hub_raw_publish().
+ *
+ *   acquire  - does not wait for a free buffer; returns NULL if the dimensions
+ *              are invalid or no buffer is available.
+ *   pixels   - writable RGBA8 pixels at data+24, valid until publish/release.
+ *   publish  - fills in the sequence number and queues the frame.  On success
+ *              (0) the frame is consumed and the caller must not touch it.  On
+ *              failure (-1) the caller still owns it and must release it.
+ *   release  - returns an acquired frame that was not published (or a failed
+ *              publish) to the pool.
+ *
+ * Published frames stay alive by reference count until every client sender
+ * has finished with them, then return to the same pool.
+ */
+frame_hub_raw_frame_t *frame_hub_raw_acquire(frame_hub_t *hub, uint32_t width,
+                                             uint32_t height);
+uint8_t *frame_hub_raw_pixels(frame_hub_raw_frame_t *frame);
+int frame_hub_raw_publish(frame_hub_t *hub, frame_hub_raw_frame_t *frame);
+void frame_hub_raw_release(frame_hub_raw_frame_t *frame);
 
 /* Number of currently connected clients. */
 int frame_hub_client_count(frame_hub_t *hub);

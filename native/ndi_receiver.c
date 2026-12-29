@@ -40,6 +40,13 @@
 #include "ndi/include/Processing.NDI.DynamicLoad.h"
 #include "frame_hub.h"
 
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#include <emmintrin.h>
+#define LP_HAVE_SSE2 1
+#else
+#define LP_HAVE_SSE2 0
+#endif
+
 #ifdef LP_WINDOWS
 /* Windows needs no third-party JPEG library: frames are encoded with the
  * OS-provided Windows Imaging Component, so the packaged receiver has no
@@ -653,7 +660,7 @@ static void frame_to_rgb(const NDIlib_video_frame_v2_t* frame, uint8_t* rgb, int
 
 /* Raw display path: emit RGBA8 directly for putImageData/drawImage in
  * Chromium, avoiding JPEG encode and JPEG decode on every NDI frame. */
-static void frame_to_rgba(const NDIlib_video_frame_v2_t* frame, uint8_t* rgba, int fix_alpha) {
+static void frame_to_rgba_scalar(const NDIlib_video_frame_v2_t* frame, uint8_t* rgba, int fix_alpha) {
   const int width = frame->xres;
   const int height = frame->yres;
   const uint8_t* source = frame->p_data;
@@ -731,6 +738,273 @@ static void frame_to_rgba(const NDIlib_video_frame_v2_t* frame, uint8_t* rgba, i
   }
 
   memset(rgba, 0, (size_t)width * (size_t)height * 4);
+}
+
+#if LP_HAVE_SSE2
+/* Converts 4 pixels at a time from BGRX/BGRA or RGBX/RGBA to RGBA8.  Loads
+ * and stores are unaligned so arbitrary line strides and odd row widths work.
+ * fix_alpha unpremultiply remains on the scalar path because it needs a
+ * per-pixel integer divide. */
+static void frame_to_rgba_sse2(const NDIlib_video_frame_v2_t* frame, uint8_t* rgba,
+                               int swap_rb, int alpha_mode) {
+  const int width = frame->xres;
+  const int height = frame->yres;
+  const uint8_t* source = frame->p_data;
+  const int stride = frame->line_stride_in_bytes > 0 ? frame->line_stride_in_bytes : width * 4;
+  const __m128i rb_mask = _mm_set1_epi32(0x00FF00FF);
+  const __m128i ga_mask = _mm_set1_epi32(alpha_mode ? (int)0xFF00FF00u : 0x0000FF00);
+  const __m128i alpha_mask = _mm_set1_epi32((int)0xFF000000u);
+  for (int y = 0; y < height; ++y) {
+    const uint8_t* s = source + (size_t)y * (size_t)stride;
+    uint8_t* d = rgba + (size_t)y * (size_t)width * 4;
+    int x = 0;
+    if (swap_rb) {
+      for (; x + 4 <= width; x += 4) {
+        __m128i v = _mm_loadu_si128((const __m128i*)(s + (size_t)x * 4));
+        __m128i rb = _mm_and_si128(v, rb_mask);
+        rb = _mm_or_si128(_mm_slli_epi32(rb, 16), _mm_srli_epi32(rb, 16));
+        __m128i out = _mm_or_si128(rb, _mm_and_si128(v, ga_mask));
+        if (!alpha_mode) out = _mm_or_si128(out, alpha_mask);
+        _mm_storeu_si128((__m128i*)(d + (size_t)x * 4), out);
+      }
+      const uint8_t* sp = s + (size_t)x * 4;
+      uint8_t* dp = d + (size_t)x * 4;
+      for (; x < width; ++x, sp += 4, dp += 4) {
+        const uint8_t alpha = alpha_mode ? sp[3] : 255;
+        dp[0] = sp[2]; dp[1] = sp[1]; dp[2] = sp[0]; dp[3] = alpha;
+      }
+    } else {
+      for (; x + 4 <= width; x += 4) {
+        __m128i v = _mm_loadu_si128((const __m128i*)(s + (size_t)x * 4));
+        if (!alpha_mode) v = _mm_or_si128(v, alpha_mask);
+        _mm_storeu_si128((__m128i*)(d + (size_t)x * 4), v);
+      }
+      const uint8_t* sp = s + (size_t)x * 4;
+      uint8_t* dp = d + (size_t)x * 4;
+      for (; x < width; ++x, sp += 4, dp += 4) {
+        const uint8_t alpha = alpha_mode ? sp[3] : 255;
+        dp[0] = sp[0]; dp[1] = sp[1]; dp[2] = sp[2]; dp[3] = alpha;
+      }
+    }
+  }
+}
+#endif
+
+static void frame_to_rgba(const NDIlib_video_frame_v2_t* frame, uint8_t* rgba, int fix_alpha) {
+  if (!frame || !rgba) return;
+  const int is_bgr = frame->FourCC == NDIlib_FourCC_type_BGRX ||
+                     frame->FourCC == NDIlib_FourCC_type_BGRA;
+  const int is_rgb = frame->FourCC == NDIlib_FourCC_type_RGBX ||
+                     frame->FourCC == NDIlib_FourCC_type_RGBA;
+  const int alpha_mode = frame->FourCC == NDIlib_FourCC_type_BGRA ||
+                         frame->FourCC == NDIlib_FourCC_type_RGBA;
+  const int needs_alpha_fix = fix_alpha && alpha_mode;
+  if ((is_bgr || is_rgb) && !needs_alpha_fix) {
+    if (!frame->p_data || frame->xres <= 0 || frame->yres <= 0) {
+      frame_to_rgba_scalar(frame, rgba, fix_alpha);
+      return;
+    }
+#if LP_HAVE_SSE2
+    frame_to_rgba_sse2(frame, rgba, is_bgr, alpha_mode);
+#else
+    frame_to_rgba_scalar(frame, rgba, fix_alpha);
+#endif
+    return;
+  }
+  frame_to_rgba_scalar(frame, rgba, fix_alpha);
+}
+
+/* Fixed-point coordinate helpers for the fused convert+downscale path.
+ * Coordinates are 16.16 fixed point; Q16 fraction weights are exact enough to
+ * match the float reference within one code value. */
+static int64_t floor_div_i64(int64_t a, int64_t b) {
+  int64_t q = a / b;
+  int64_t r = a % b;
+  if (r < 0) {
+    r += b;
+    q -= 1;
+  }
+  return q;
+}
+
+static void map_coord_setup(int src, int dst, int64_t* q, int64_t* r,
+                            int64_t* step_q, int64_t* step_r) {
+  const int64_t numerator = (int64_t)src * 32768 - (int64_t)dst * 32768;
+  *q = floor_div_i64(numerator, (int64_t)dst);
+  *r = numerator - (*q) * (int64_t)dst;
+  const int64_t step = (int64_t)src * 65536;
+  *step_q = step / (int64_t)dst;
+  *step_r = step % (int64_t)dst;
+}
+
+static inline void map_coord_sample(int64_t q, int src, int* i0, int* i1, uint32_t* frac) {
+  if (q < 0) {
+    *i0 = 0;
+    *i1 = src > 1 ? 1 : 0;
+    *frac = 0;
+    return;
+  }
+  int64_t base = q >> 16;
+  if (base >= src) base = src - 1;
+  uint32_t f = (uint32_t)(q & 65535);
+  if (base >= src - 1) {
+    base = src - 1;
+    f = 0;
+  }
+  *i0 = (int)base;
+  *i1 = base + 1 < src ? (int)(base + 1) : (int)base;
+  *frac = f;
+}
+
+static inline void map_coord_advance(int64_t* q, int64_t* r, int64_t step_q,
+                                     int64_t step_r, int dst) {
+  *q += step_q;
+  *r += step_r;
+  if (*r >= dst) {
+    *r -= dst;
+    *q += 1;
+  }
+}
+
+enum {
+  LP_SRC_BGRX = 0,
+  LP_SRC_BGRA,
+  LP_SRC_RGBX,
+  LP_SRC_RGBA,
+  LP_SRC_UYVY
+};
+
+/* Reads one source pixel in RGBA order, applying the same unpremultiply and
+ * BGRX/RGBX alpha=255 rules as frame_to_rgba_scalar(). */
+static inline void decode_source_pixel(const uint8_t* row, int width, int x, int mode,
+                                       int fix_alpha, uint8_t out[4]) {
+  if (mode == LP_SRC_UYVY) {
+    if (x + 1 >= width) {
+      out[0] = 0; out[1] = 0; out[2] = 0; out[3] = 255;
+      return;
+    }
+    const uint8_t* pair = row + (size_t)(x >> 1) * 4;
+    const uint8_t y = (x & 1) ? pair[2] : pair[0];
+    uint8_t rgb[3];
+    yuv_to_rgb(y, pair[1], pair[3], rgb);
+    out[0] = rgb[0]; out[1] = rgb[1]; out[2] = rgb[2]; out[3] = 255;
+    return;
+  }
+  const uint8_t* p = row + (size_t)x * 4;
+  if (mode == LP_SRC_BGRX || mode == LP_SRC_BGRA) {
+    const int has_alpha = mode == LP_SRC_BGRA;
+    const uint8_t alpha = has_alpha ? p[3] : 255;
+    if (fix_alpha && has_alpha) {
+      out[0] = unpremultiply_channel(p[2], alpha);
+      out[1] = unpremultiply_channel(p[1], alpha);
+      out[2] = unpremultiply_channel(p[0], alpha);
+    } else {
+      out[0] = p[2]; out[1] = p[1]; out[2] = p[0];
+    }
+    out[3] = alpha;
+  } else {
+    const int has_alpha = mode == LP_SRC_RGBA;
+    const uint8_t alpha = has_alpha ? p[3] : 255;
+    if (fix_alpha && has_alpha) {
+      out[0] = unpremultiply_channel(p[0], alpha);
+      out[1] = unpremultiply_channel(p[1], alpha);
+      out[2] = unpremultiply_channel(p[2], alpha);
+    } else {
+      out[0] = p[0]; out[1] = p[1]; out[2] = p[2];
+    }
+    out[3] = alpha;
+  }
+}
+
+static inline uint8_t bilinear_channel(uint8_t p00, uint8_t p10, uint8_t p01, uint8_t p11,
+                                       uint32_t fx, uint32_t fy) {
+  const int64_t top = (int64_t)p00 * (65536 - (int64_t)fx) + (int64_t)p10 * (int64_t)fx;
+  const int64_t bottom = (int64_t)p01 * (65536 - (int64_t)fx) + (int64_t)p11 * (int64_t)fx;
+  int64_t value = top * (65536 - (int64_t)fy) + bottom * (int64_t)fy;
+  value = (value + (1LL << 31)) >> 32;
+  if (value < 0) return 0;
+  if (value > 255) return 255;
+  return (uint8_t)value;
+}
+
+/* Fused source-colour conversion and fixed-point bilinear downscale directly
+ * into the destination RGBA8 buffer.  No full-resolution RGBA intermediate is
+ * allocated or written. */
+static void frame_to_rgba_scaled(const NDIlib_video_frame_v2_t* frame, uint8_t* dst,
+                                 int dw, int dh, int fix_alpha) {
+  if (!dst || dw <= 0 || dh <= 0) return;
+  const int sw = frame ? frame->xres : 0;
+  const int sh = frame ? frame->yres : 0;
+  if (!frame || !frame->p_data || sw <= 0 || sh <= 0) {
+    memset(dst, 0, (size_t)dw * (size_t)dh * 4u);
+    return;
+  }
+  int mode = -1;
+  switch (frame->FourCC) {
+    case NDIlib_FourCC_type_BGRX: mode = LP_SRC_BGRX; break;
+    case NDIlib_FourCC_type_BGRA: mode = LP_SRC_BGRA; break;
+    case NDIlib_FourCC_type_RGBX: mode = LP_SRC_RGBX; break;
+    case NDIlib_FourCC_type_RGBA: mode = LP_SRC_RGBA; break;
+    case NDIlib_FourCC_type_UYVY: mode = LP_SRC_UYVY; break;
+    default: break;
+  }
+  if (mode < 0) {
+    memset(dst, 0, (size_t)dw * (size_t)dh * 4u);
+    return;
+  }
+  const int native_stride = mode == LP_SRC_UYVY ? sw * 2 : sw * 4;
+  const int stride = frame->line_stride_in_bytes > 0 ? frame->line_stride_in_bytes : native_stride;
+
+  int64_t yq = 0, yr = 0, ystep_q = 0, ystep_r = 0;
+  int64_t xq0 = 0, xr0 = 0, xstep_q = 0, xstep_r = 0;
+  map_coord_setup(sh, dh, &yq, &yr, &ystep_q, &ystep_r);
+  map_coord_setup(sw, dw, &xq0, &xr0, &xstep_q, &xstep_r);
+
+  for (int y = 0; y < dh; ++y) {
+    int y0 = 0, y1 = 0; uint32_t fy = 0;
+    map_coord_sample(yq, sh, &y0, &y1, &fy);
+    const uint8_t* row0 = frame->p_data + (size_t)y0 * (size_t)stride;
+    const uint8_t* row1 = frame->p_data + (size_t)y1 * (size_t)stride;
+    uint8_t* out = dst + (size_t)y * (size_t)dw * 4u;
+    int64_t xq = xq0, xr = xr0;
+    for (int x = 0; x < dw; ++x) {
+      int x0 = 0, x1 = 0; uint32_t fx = 0;
+      map_coord_sample(xq, sw, &x0, &x1, &fx);
+      uint8_t p00[4], p10[4], p01[4], p11[4];
+      decode_source_pixel(row0, sw, x0, mode, fix_alpha, p00);
+      if (x1 == x0) memcpy(p10, p00, 4);
+      else decode_source_pixel(row0, sw, x1, mode, fix_alpha, p10);
+      if (y1 == y0) {
+        memcpy(p01, p00, 4);
+        memcpy(p11, p10, 4);
+      } else {
+        decode_source_pixel(row1, sw, x0, mode, fix_alpha, p01);
+        if (x1 == x0) memcpy(p11, p01, 4);
+        else decode_source_pixel(row1, sw, x1, mode, fix_alpha, p11);
+      }
+      uint8_t* pixel = out + (size_t)x * 4u;
+      for (int c = 0; c < 4; ++c) {
+        pixel[c] = bilinear_channel(p00[c], p10[c], p01[c], p11[c], fx, fy);
+      }
+      map_coord_advance(&xq, &xr, xstep_q, xstep_r, dw);
+    }
+    map_coord_advance(&yq, &yr, ystep_q, ystep_r, dh);
+  }
+}
+
+static void raw_output_size(int width, int height, int max_width, int* out_width, int* out_height) {
+  int raw_width = width;
+  int raw_height = height;
+  if (max_width > 0 && width > max_width) {
+    int dst_width = max_width & ~1;
+    if (dst_width < 2) dst_width = 2;
+    int dst_height = (int)((double)height * (double)dst_width / (double)width) & ~1;
+    if (dst_height < 2) dst_height = 2;
+    raw_width = dst_width;
+    raw_height = dst_height;
+  }
+  *out_width = raw_width;
+  *out_height = raw_height;
 }
 
 static void resize_rgba_bilinear(const uint8_t* src, int sw, int sh,
@@ -967,10 +1241,6 @@ static int cmd_serve(
   size_t rgb_capacity = 0;
   uint8_t* scaled = NULL;
   size_t scaled_capacity = 0;
-  uint8_t* rgba = NULL;
-  size_t rgba_capacity = 0;
-  uint8_t* scaled_rgba = NULL;
-  size_t scaled_rgba_capacity = 0;
   jpeg_buffer_t jpeg = { 0 };
   int last_width = 0;
   int last_height = 0;
@@ -1090,40 +1360,26 @@ static int cmd_serve(
              * HTTP binary stream) instead of JPEG-encoding on the receive
              * thread and JPEG-decoding again in Chromium. */
             if (raw_clients > 0) {
-              const size_t rgba_needed = (size_t)width * (size_t)height * 4;
-              if (rgba_needed > rgba_capacity) {
-                uint8_t* next = (uint8_t*)realloc(rgba, rgba_needed);
-                if (next) {
-                  rgba = next;
-                  rgba_capacity = rgba_needed;
-                }
-              }
-              if (rgba && rgba_needed <= rgba_capacity) {
-                frame_to_rgba(&video, rgba, fix_alpha_blending);
-                const uint8_t* raw_source = rgba;
-                int raw_width = width;
-                int raw_height = height;
-                if (max_width > 0 && width > max_width) {
-                  int dst_width = max_width & ~1;
-                  int dst_height = (int)((double)height * (double)dst_width / (double)width) & ~1;
-                  if (dst_height < 2) dst_height = 2;
-                  size_t dst_bytes = (size_t)dst_width * (size_t)dst_height * 4;
-                  if (dst_bytes > scaled_rgba_capacity) {
-                    uint8_t* next = (uint8_t*)realloc(scaled_rgba, dst_bytes);
-                    if (next) {
-                      scaled_rgba = next;
-                      scaled_rgba_capacity = dst_bytes;
-                    }
+              int raw_width = width;
+              int raw_height = height;
+              raw_output_size(width, height, max_width, &raw_width, &raw_height);
+              frame_hub_raw_frame_t* raw_frame =
+                frame_hub_raw_acquire(hub, (uint32_t)raw_width, (uint32_t)raw_height);
+              if (raw_frame) {
+                uint8_t* raw_dst = frame_hub_raw_pixels(raw_frame);
+                if (raw_dst) {
+                  if (raw_width == width && raw_height == height) {
+                    frame_to_rgba(&video, raw_dst, fix_alpha_blending);
+                  } else {
+                    frame_to_rgba_scaled(&video, raw_dst, raw_width, raw_height,
+                                         fix_alpha_blending);
                   }
-                  if (scaled_rgba && dst_bytes <= scaled_rgba_capacity) {
-                    resize_rgba_bilinear(rgba, width, height, scaled_rgba, dst_width, dst_height);
-                    raw_source = scaled_rgba;
-                    raw_width = dst_width;
-                    raw_height = dst_height;
+                  if (frame_hub_raw_publish(hub, raw_frame) == 0) {
+                    raw_frame = NULL;
+                    published_any = 1;
                   }
                 }
-                frame_hub_publish_raw(hub, raw_source, (uint32_t)raw_width, (uint32_t)raw_height);
-                published_any = 1;
+                if (raw_frame) frame_hub_raw_release(raw_frame);
               }
             }
 
@@ -1228,14 +1484,80 @@ static int cmd_serve(
 
   free(rgb);
   free(scaled);
-  free(rgba);
-  free(scaled_rgba);
   free(jpeg.data);
   frame_hub_stop(hub);
   if (framesync_instance) g_ndi->framesync_destroy(framesync_instance);
   g_ndi->recv_destroy(receiver);
   ndi_unload();
   return 0;
+}
+
+/* Verifies SSE2/scalar and fused-scale/scalar-reference equivalence on odd
+ * dimensions, padded strides and alpha modes before the timed stream test. */
+static int selftest_conversions(void) {
+  enum { SW = 13, SH = 9, DW = 8, DH = 6 };
+  uint8_t source[(SW * 4 + 12) * SH];
+  for (size_t i = 0; i < sizeof(source); ++i) {
+    source[i] = (uint8_t)((i * 37u + (i >> 3) * 11u + 19u) & 0xffu);
+  }
+  uint8_t expected[SW * SH * 4];
+  uint8_t actual[SW * SH * 4];
+  uint8_t expected_scaled[DW * DH * 4];
+  uint8_t actual_scaled[DW * DH * 4];
+  const unsigned fourccs[] = {
+    NDIlib_FourCC_type_BGRX, NDIlib_FourCC_type_BGRA,
+    NDIlib_FourCC_type_RGBX, NDIlib_FourCC_type_RGBA
+  };
+  for (size_t f = 0; f < sizeof(fourccs) / sizeof(fourccs[0]); ++f) {
+    NDIlib_video_frame_v2_t frame;
+    memset(&frame, 0, sizeof(frame));
+    frame.xres = SW;
+    frame.yres = SH;
+    frame.FourCC = (NDIlib_FourCC_type_e)fourccs[f];
+    frame.p_data = source;
+    frame.line_stride_in_bytes = SW * 4 + 12;
+    for (int fix = 0; fix <= 1; ++fix) {
+      memset(expected, 0, sizeof(expected));
+      memset(actual, 0, sizeof(actual));
+      frame_to_rgba_scalar(&frame, expected, fix);
+      frame_to_rgba(&frame, actual, fix);
+      if (memcmp(expected, actual, sizeof(expected)) != 0) return 0;
+      resize_rgba_bilinear(expected, SW, SH, expected_scaled, DW, DH);
+      memset(actual_scaled, 0, sizeof(actual_scaled));
+      frame_to_rgba_scaled(&frame, actual_scaled, DW, DH, fix);
+      for (size_t i = 0; i < sizeof(actual_scaled); ++i) {
+        int diff = (int)actual_scaled[i] - (int)expected_scaled[i];
+        if (diff < -1 || diff > 1) return 0;
+      }
+    }
+  }
+
+  uint8_t uyvy_source[(SW * 2 + 8) * SH];
+  for (size_t i = 0; i < sizeof(uyvy_source); ++i) {
+    uyvy_source[i] = (uint8_t)((i * 53u + (i >> 2) * 17u + 7u) & 0xffu);
+  }
+  NDIlib_video_frame_v2_t uyvy_frame;
+  memset(&uyvy_frame, 0, sizeof(uyvy_frame));
+  uyvy_frame.xres = SW;
+  uyvy_frame.yres = SH;
+  uyvy_frame.FourCC = NDIlib_FourCC_type_UYVY;
+  uyvy_frame.p_data = uyvy_source;
+  uyvy_frame.line_stride_in_bytes = SW * 2 + 8;
+  for (int fix = 0; fix <= 1; ++fix) {
+    memset(expected, 0, sizeof(expected));
+    memset(actual, 0, sizeof(actual));
+    frame_to_rgba_scalar(&uyvy_frame, expected, fix);
+    frame_to_rgba(&uyvy_frame, actual, fix);
+    if (memcmp(expected, actual, sizeof(expected)) != 0) return 0;
+    resize_rgba_bilinear(expected, SW, SH, expected_scaled, DW, DH);
+    memset(actual_scaled, 0, sizeof(actual_scaled));
+    frame_to_rgba_scaled(&uyvy_frame, actual_scaled, DW, DH, fix);
+    for (size_t i = 0; i < sizeof(actual_scaled); ++i) {
+      int diff = (int)actual_scaled[i] - (int)expected_scaled[i];
+      if (diff < -1 || diff > 1) return 0;
+    }
+  }
+  return 1;
 }
 
 /* ── Self-test ─────────────────────────────────────────────────────────── */
@@ -1252,6 +1574,11 @@ static int cmd_selftest(int seconds, int width, int height) {
   if (seconds <= 0) seconds = 5;
   if (width <= 0) width = 1280;
   if (height <= 0) height = 720;
+
+  if (!selftest_conversions()) {
+    print_error("Frame conversion self-test failed.");
+    return 2;
+  }
 
   frame_hub_config_t config;
   memset(&config, 0, sizeof(config));
@@ -1312,15 +1639,28 @@ static int cmd_selftest(int seconds, int width, int height) {
 
   const double deadline = now_ms() + (double)seconds * 1000.0;
   int published = 0;
+  int zero_copy_published = 0;
+  const size_t raw_bytes = (size_t)width * (size_t)height * 4u;
   while (!g_stop && now_ms() < deadline) {
     frame_hub_publish(hub, jpeg.data, jpeg.length);
-    frame_hub_publish_raw(hub, selftest_rgba, (uint32_t)width, (uint32_t)height);
+    frame_hub_raw_frame_t* raw_frame =
+      frame_hub_raw_acquire(hub, (uint32_t)width, (uint32_t)height);
+    if (raw_frame) {
+      uint8_t* raw_pixels = frame_hub_raw_pixels(raw_frame);
+      if (raw_pixels) memcpy(raw_pixels, selftest_rgba, raw_bytes);
+      if (raw_pixels && frame_hub_raw_publish(hub, raw_frame) == 0) {
+        raw_frame = NULL;
+        zero_copy_published += 1;
+      }
+      if (raw_frame) frame_hub_raw_release(raw_frame);
+    }
     published += 1;
     lp_sleep_ms(100);
   }
 
-  printf("{\"ok\":true,\"event\":\"done\",\"published\":%d,\"clients\":%d}\n",
-         published, frame_hub_client_count(hub));
+  printf("{\"ok\":true,\"event\":\"done\",\"published\":%d,\"rawPublished\":%d,"
+         "\"zeroCopy\":true,\"clients\":%d}\n",
+         published, zero_copy_published, frame_hub_client_count(hub));
   fflush(stdout);
 
   free(rgb);

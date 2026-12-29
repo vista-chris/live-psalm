@@ -27,11 +27,24 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct hub_frame {
-  uint8_t *data;      /* part header + JPEG body + CRLF, one contiguous blob */
+/* Frames are refcounted and returned to a small per-hub pool.  A raw frame's
+ * wire bytes are the 24-byte LPR1 header followed by the RGBA8 payload; JPEG
+ * frames use the same allocation with the multipart header and body. */
+struct hub_frame {
+  uint8_t *data;
   size_t len;
-  int refs;           /* protected by the owning client's mutex or hub lock */
-} hub_frame_t;
+  size_t capacity;
+  int refs;
+  struct frame_hub *hub;
+  struct hub_frame *pool_next;
+  uint32_t raw_width;
+  uint32_t raw_height;
+  int raw;
+};
+typedef struct hub_frame hub_frame_t;
+
+#define FRAME_HUB_POOL_MAX_FRAMES 6u
+#define FRAME_HUB_POOL_MAX_BYTES (96u * 1024u * 1024u)
 
 typedef struct hub_client {
   struct frame_hub *hub;
@@ -60,18 +73,130 @@ struct frame_hub {
   unsigned long long frames_dropped;
   unsigned long long clients_disconnected;
   uint32_t raw_sequence;
+  hub_frame_t *pool;
+  size_t pool_frames;
+  size_t pool_bytes;
+  int stopping;
 };
+
+static void put_le32(uint8_t *out, uint32_t value) {
+  out[0] = (uint8_t)(value & 0xffu);
+  out[1] = (uint8_t)((value >> 8) & 0xffu);
+  out[2] = (uint8_t)((value >> 16) & 0xffu);
+  out[3] = (uint8_t)((value >> 24) & 0xffu);
+}
 
 static void frame_unref(hub_frame_t *frame) {
   if (!frame) return;
-  if (__atomic_sub_fetch(&frame->refs, 1, __ATOMIC_ACQ_REL) == 0) {
-    free(frame->data);
-    free(frame);
+  if (__atomic_sub_fetch(&frame->refs, 1, __ATOMIC_ACQ_REL) != 0) return;
+
+  frame_hub_t *hub = frame->hub;
+  if (hub) {
+    int pooled = 0;
+    pthread_mutex_lock(&hub->mu);
+    if (!hub->stopping && frame->capacity <= FRAME_HUB_POOL_MAX_BYTES &&
+        hub->pool_frames < FRAME_HUB_POOL_MAX_FRAMES &&
+        hub->pool_bytes + frame->capacity <= FRAME_HUB_POOL_MAX_BYTES) {
+      frame->len = 0;
+      frame->raw = 0;
+      frame->raw_width = 0;
+      frame->raw_height = 0;
+      frame->pool_next = hub->pool;
+      hub->pool = frame;
+      hub->pool_frames += 1;
+      hub->pool_bytes += frame->capacity;
+      pooled = 1;
+    }
+    pthread_mutex_unlock(&hub->mu);
+    if (pooled) return;
   }
+  free(frame->data);
+  free(frame);
 }
 
 static void frame_ref(hub_frame_t *frame) {
   if (frame) __atomic_add_fetch(&frame->refs, 1, __ATOMIC_ACQ_REL);
+}
+
+/* Takes the smallest pooled buffer that fits, or reuses/pops any pooled frame
+ * if it needs to grow.  Never called while holding hub->mu. */
+static hub_frame_t *frame_alloc(frame_hub_t *hub, size_t capacity) {
+  hub_frame_t *frame = NULL;
+  pthread_mutex_lock(&hub->mu);
+  hub_frame_t **link = &hub->pool;
+  hub_frame_t **best_link = NULL;
+  while (*link) {
+    hub_frame_t *candidate = *link;
+    if (candidate->capacity >= capacity &&
+        (!best_link || candidate->capacity < (*best_link)->capacity)) {
+      best_link = link;
+    }
+    link = &candidate->pool_next;
+  }
+  if (!best_link) best_link = &hub->pool;
+  if (*best_link) {
+    frame = *best_link;
+    *best_link = frame->pool_next;
+    frame->pool_next = NULL;
+    hub->pool_frames -= 1;
+    hub->pool_bytes -= frame->capacity;
+  }
+  pthread_mutex_unlock(&hub->mu);
+
+  if (!frame) {
+    frame = (hub_frame_t *)calloc(1, sizeof(*frame));
+    if (!frame) return NULL;
+    frame->data = (uint8_t *)malloc(capacity);
+    if (!frame->data) {
+      free(frame);
+      return NULL;
+    }
+    frame->capacity = capacity;
+  } else if (frame->capacity < capacity) {
+    uint8_t *data = (uint8_t *)realloc(frame->data, capacity);
+    if (!data) {
+      free(frame->data);
+      free(frame);
+      return NULL;
+    }
+    frame->data = data;
+    frame->capacity = capacity;
+  }
+  frame->hub = hub;
+  frame->refs = 1;
+  frame->len = 0;
+  frame->raw = 0;
+  frame->raw_width = 0;
+  frame->raw_height = 0;
+  frame->pool_next = NULL;
+  return frame;
+}
+
+/* Hands a frame to every client of one mode, replacing any pending frame. */
+static void queue_frame(frame_hub_t *hub, hub_frame_t *frame, int raw_mode) {
+  hub_frame_t *dropped[FRAME_HUB_MAX_CLIENTS];
+  int dropped_count = 0;
+
+  pthread_mutex_lock(&hub->mu);
+  hub->frames_published += 1;
+  for (int i = 0; i < FRAME_HUB_MAX_CLIENTS; ++i) {
+    hub_client_t *client = hub->clients[i];
+    if (!client || !client->active || (client->raw_mode != raw_mode)) continue;
+    pthread_mutex_lock(&client->mu);
+    if (client->pending) {
+      dropped[dropped_count++] = client->pending;
+      client->pending = NULL;
+      client->frames_dropped += 1;
+      hub->frames_dropped += 1;
+    }
+    frame_ref(frame);
+    client->pending = frame;
+    pthread_cond_signal(&client->cv);
+    pthread_mutex_unlock(&client->mu);
+  }
+  pthread_mutex_unlock(&hub->mu);
+
+  for (int i = 0; i < dropped_count; ++i) frame_unref(dropped[i]);
 }
 
 /* Waits for write readiness until the deadline; returns 0 if writable, -1 on
@@ -126,13 +251,14 @@ static void *client_sender_loop(void *arg) {
     client->frames_sent += 1;
   }
 
-  /* Drop anything still pending so the frame is not leaked. */
+  /* Drop anything still pending so the frame is not leaked.  Detach it under
+   * client->mu but release outside the lock: frame_unref takes hub->mu, while
+   * publishers hold hub->mu before taking client->mu. */
   pthread_mutex_lock(&client->mu);
-  if (client->pending) {
-    frame_unref(client->pending);
-    client->pending = NULL;
-  }
+  hub_frame_t *pending = client->pending;
+  client->pending = NULL;
   pthread_mutex_unlock(&client->mu);
+  frame_unref(pending);
   /* Let the accept loop reap this slot; it joins the thread before reuse. */
   client->active = 0;
   return NULL;
@@ -326,97 +452,83 @@ void frame_hub_publish(frame_hub_t *hub, const uint8_t *jpeg, size_t len) {
   );
   if (header_len <= 0) return;
 
-  size_t total = (size_t)header_len + len + 2;
-  hub_frame_t *frame = (hub_frame_t *)malloc(sizeof(*frame));
+  const size_t total = (size_t)header_len + len + 2;
+  hub_frame_t *frame = frame_alloc(hub, total);
   if (!frame) return;
-  frame->data = (uint8_t *)malloc(total);
-  if (!frame->data) {
-    free(frame);
-    return;
-  }
   memcpy(frame->data, part_header, (size_t)header_len);
   memcpy(frame->data + header_len, jpeg, len);
   frame->data[header_len + len] = '\r';
   frame->data[header_len + len + 1] = '\n';
   frame->len = total;
-  frame->refs = 1;
+  frame->raw = 0;
 
-  pthread_mutex_lock(&hub->mu);
-  hub->frames_published += 1;
-  for (int i = 0; i < FRAME_HUB_MAX_CLIENTS; ++i) {
-    hub_client_t *client = hub->clients[i];
-    if (!client || !client->active || client->raw_mode) continue;
-    pthread_mutex_lock(&client->mu);
-    if (client->pending) {
-      frame_unref(client->pending);
-      client->pending = NULL;
-      client->frames_dropped += 1;
-      hub->frames_dropped += 1;
-    }
-    frame_ref(frame);
-    client->pending = frame;
-    pthread_cond_signal(&client->cv);
-    pthread_mutex_unlock(&client->mu);
-  }
-  pthread_mutex_unlock(&hub->mu);
-
+  queue_frame(hub, frame, 0);
   frame_unref(frame); /* release the producer's own reference */
 }
 
-static void put_le32(uint8_t *out, uint32_t value) {
-  out[0] = (uint8_t)(value & 0xffu);
-  out[1] = (uint8_t)((value >> 8) & 0xffu);
-  out[2] = (uint8_t)((value >> 16) & 0xffu);
-  out[3] = (uint8_t)((value >> 24) & 0xffu);
-}
-
-void frame_hub_publish_raw(frame_hub_t *hub, const uint8_t *rgba,
-                           uint32_t width, uint32_t height) {
-  if (!hub || !rgba || width == 0 || height == 0) return;
+frame_hub_raw_frame_t *frame_hub_raw_acquire(frame_hub_t *hub, uint32_t width,
+                                             uint32_t height) {
+  if (!hub || width == 0 || height == 0) return NULL;
+  if ((size_t)width > SIZE_MAX / 4u / (size_t)height) return NULL;
   const size_t payload = (size_t)width * (size_t)height * 4u;
-  if (payload > 0xffffffffu) return;
+  /* payload is a uint32 in the wire header and 24 bytes precede it. */
+  if (payload > 0xffffffffu - 24u) return NULL;
 
-  const size_t total = 24u + payload;
-  hub_frame_t *frame = (hub_frame_t *)malloc(sizeof(*frame));
-  if (!frame) return;
-  frame->data = (uint8_t *)malloc(total);
-  if (!frame->data) {
-    free(frame);
-    return;
-  }
-  uint32_t sequence = 0;
-  pthread_mutex_lock(&hub->mu);
-  sequence = ++hub->raw_sequence;
-  pthread_mutex_unlock(&hub->mu);
+  hub_frame_t *frame = frame_alloc(hub, 24u + payload);
+  if (!frame) return NULL;
+  frame->raw = 1;
+  frame->raw_width = width;
+  frame->raw_height = height;
+  frame->len = 24u + payload;
   frame->data[0] = 'L'; frame->data[1] = 'P'; frame->data[2] = 'R'; frame->data[3] = '1';
   put_le32(frame->data + 4, width);
   put_le32(frame->data + 8, height);
   put_le32(frame->data + 12, 1u); /* RGBA8 */
   put_le32(frame->data + 16, (uint32_t)payload);
-  put_le32(frame->data + 20, sequence);
-  memcpy(frame->data + 24, rgba, payload);
-  frame->len = total;
-  frame->refs = 1;
+  put_le32(frame->data + 20, 0u); /* sequence assigned at publish */
+  return frame;
+}
 
+uint8_t *frame_hub_raw_pixels(frame_hub_raw_frame_t *raw_frame) {
+  hub_frame_t *frame = raw_frame;
+  if (!frame || !frame->raw || !frame->data) return NULL;
+  return frame->data + 24u;
+}
+
+int frame_hub_raw_publish(frame_hub_t *hub, frame_hub_raw_frame_t *raw_frame) {
+  hub_frame_t *frame = raw_frame;
+  if (!hub || !frame || !frame->raw || !frame->data || frame->hub != hub) return -1;
+  uint32_t sequence = 0;
   pthread_mutex_lock(&hub->mu);
-  hub->frames_published += 1;
-  for (int i = 0; i < FRAME_HUB_MAX_CLIENTS; ++i) {
-    hub_client_t *client = hub->clients[i];
-    if (!client || !client->active || !client->raw_mode) continue;
-    pthread_mutex_lock(&client->mu);
-    if (client->pending) {
-      frame_unref(client->pending);
-      client->pending = NULL;
-      client->frames_dropped += 1;
-      hub->frames_dropped += 1;
-    }
-    frame_ref(frame);
-    client->pending = frame;
-    pthread_cond_signal(&client->cv);
-    pthread_mutex_unlock(&client->mu);
-  }
+  sequence = ++hub->raw_sequence;
   pthread_mutex_unlock(&hub->mu);
+  put_le32(frame->data + 20, sequence);
+  frame->raw = 0; /* frame is consumed; reject an accidental second publish */
+  queue_frame(hub, frame, 1);
   frame_unref(frame);
+  return 0;
+}
+
+void frame_hub_raw_release(frame_hub_raw_frame_t *raw_frame) {
+  frame_unref(raw_frame);
+}
+
+void frame_hub_publish_raw(frame_hub_t *hub, const uint8_t *rgba,
+                           uint32_t width, uint32_t height) {
+  if (!hub || !rgba || width == 0 || height == 0) return;
+  if ((size_t)width > SIZE_MAX / 4u / (size_t)height) return;
+  const size_t payload = (size_t)width * (size_t)height * 4u;
+  if (payload > 0xffffffffu - 24u) return;
+
+  hub_frame_t *frame = frame_hub_raw_acquire(hub, width, height);
+  if (!frame) return;
+  uint8_t *pixels = frame_hub_raw_pixels(frame);
+  if (!pixels) {
+    frame_hub_raw_release(frame);
+    return;
+  }
+  memcpy(pixels, rgba, payload);
+  if (frame_hub_raw_publish(hub, frame) != 0) frame_hub_raw_release(frame);
 }
 
 int frame_hub_client_count(frame_hub_t *hub) {
@@ -466,6 +578,9 @@ void frame_hub_stats(frame_hub_t *hub, unsigned long long *frames_published,
 void frame_hub_stop(frame_hub_t *hub) {
   if (!hub) return;
   hub->stop = 1;
+  pthread_mutex_lock(&hub->mu);
+  hub->stopping = 1;
+  pthread_mutex_unlock(&hub->mu);
 
   if (lp_socket_valid(hub->listen_fd)) {
     /* Wake a blocking accept() and let the poll loop observe the stop flag. */
@@ -496,6 +611,19 @@ void frame_hub_stop(frame_hub_t *hub) {
     pthread_join(client->thread, NULL);
     hub->clients[i] = NULL;
     client_destroy(client);
+  }
+
+  pthread_mutex_lock(&hub->mu);
+  hub_frame_t *pool = hub->pool;
+  hub->pool = NULL;
+  hub->pool_frames = 0;
+  hub->pool_bytes = 0;
+  pthread_mutex_unlock(&hub->mu);
+  while (pool) {
+    hub_frame_t *next = pool->pool_next;
+    free(pool->data);
+    free(pool);
+    pool = next;
   }
 
   pthread_mutex_destroy(&hub->mu);
