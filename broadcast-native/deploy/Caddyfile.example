@@ -1,0 +1,24 @@
+# Example Caddy TLS reverse proxy for Live Psalm Network (Phase 5).
+#
+# 1. In Live Psalm -> Network set Bind address to 127.0.0.1, a fixed Port
+#    (e.g. 8095), Public HTTPS base URL to https://broadcast.example.com and
+#    enable "Deployed behind a TLS reverse proxy".
+# 2. Replace broadcast.example.com with your real DNS name and run Caddy.
+# 3. Never expose the backend 127.0.0.1:8095 port directly to the internet.
+#    Media/control endpoints still require scoped bearer tokens.
+#
+# For LAN-only use, bind 0.0.0.0 and connect directly over HTTP on the trusted
+# venue network.
+
+broadcast.example.com {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:8095 {
+        flush_interval -1
+        header_up X-Forwarded-Proto https
+    }
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+    }
+}

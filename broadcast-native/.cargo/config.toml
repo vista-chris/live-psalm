@@ -1,0 +1,5 @@
+# GPUI's font stack (fontique -> yeslogic-fontconfig-sys) is built with the
+# dlopen path so the workspace builds on machines without pkg-config or
+# libfontconfig development headers. libfontconfig.so.1 is loaded at runtime.
+[env]
+RUST_FONTCONFIG_DLOPEN = "1"

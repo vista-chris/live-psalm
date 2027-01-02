@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1c2028"/>
+      <stop offset="1" stop-color="#0e1116"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#f97316"/>
+      <stop offset="1" stop-color="#fbbf24"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="48" fill="url(#bg)" stroke="#3a4250" stroke-width="4"/>
+  <circle cx="128" cy="128" r="92" fill="none" stroke="#2b3340" stroke-width="2"/>
+  <circle cx="128" cy="128" r="68" fill="none" stroke="#2b3340" stroke-width="2"/>
+  <path d="M72 152c14 0 18-58 34-58s20 82 38 82 22-58 40-58" fill="none" stroke="url(#bar)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="196" cy="74" r="13" fill="#ef4444"/>
+  <circle cx="196" cy="74" r="13" fill="none" stroke="#ef4444" stroke-opacity="0.35" stroke-width="8"/>
+  <text x="128" y="216" text-anchor="middle" font-family="sans-serif" font-size="22" font-weight="700" letter-spacing="4" fill="#d7dde8">LIVE PSALM</text>
+</svg>

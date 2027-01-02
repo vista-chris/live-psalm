@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Live Psalm Broadcast
+GenericName=Live Broadcast Workspace
+Comment=Native Live Psalm scene, audio, encoding, streaming and recording workspace
+Exec=/usr/bin/broadcast-native
+Icon=broadcast-native
+Terminal=false
+Categories=AudioVideo;Video;Recorder;
+Keywords=broadcast;stream;rtmp;recording;audio;video;
+StartupNotify=true
+StartupWMClass=broadcast-native

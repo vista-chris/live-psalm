@@ -1,0 +1,33 @@
+[package]
+name = "broadcast-native"
+version = "0.1.0"
+edition = "2024"
+description = "GPUI operator workspace for the native Live Psalms broadcast system"
+license = "MIT"
+
+[[bin]]
+name = "broadcast-native"
+path = "src/main.rs"
+
+[dependencies]
+broadcast-core = { path = ".." }
+app-commands.workspace = true
+app-config.workspace = true
+app-core.workspace = true
+app-events.workspace = true
+app-state.workspace = true
+content.workspace = true
+legacy-import.workspace = true
+platform.workspace = true
+render.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+storage.workspace = true
+ui-models.workspace = true
+gpui = { version = "0.3.0", default-features = false, features = ["x11", "wayland"] }
+gpui_platform = { version = "0.3.0", features = ["x11", "wayland"] }
+tokio = { version = "1", features = ["rt", "time", "sync", "macros"] }
+image = "0.25"
+
+[dev-dependencies]
+tempfile.workspace = true

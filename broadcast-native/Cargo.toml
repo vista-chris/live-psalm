@@ -1,0 +1,85 @@
+[package]
+name = "broadcast-core"
+version = "0.1.0"
+edition = "2024"
+description = "GPUI-independent broadcast core: scenes, activation, compositor contracts, audio, output and session state"
+license = "MIT"
+
+[workspace]
+members = [
+    ".",
+    "app",
+    "crates/app-commands",
+    "crates/app-config",
+    "crates/app-core",
+    "crates/app-events",
+    "crates/app-logging",
+    "crates/app-state",
+    "crates/content",
+    "crates/platform",
+    "crates/render",
+    "crates/storage",
+    "crates/ui-models",
+    "crates/legacy-import",
+]
+resolver = "3"
+exclude = ["dist"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace.dependencies]
+app-commands = { path = "crates/app-commands" }
+app-config = { path = "crates/app-config" }
+app-core = { path = "crates/app-core" }
+app-events = { path = "crates/app-events" }
+app-logging = { path = "crates/app-logging" }
+app-state = { path = "crates/app-state" }
+content = { path = "crates/content" }
+legacy-import = { path = "crates/legacy-import" }
+platform = { path = "crates/platform" }
+render = { path = "crates/render" }
+storage = { path = "crates/storage" }
+ui-models = { path = "crates/ui-models" }
+async-trait = "0.1.89"
+base64 = "0.23"
+chrono = { version = "0.4.42", default-features = false, features = ["clock", "serde", "std"] }
+os_info = "3.14.0"
+quick-xml = "0.41.0"
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.10.9"
+tempfile = "3.23.0"
+thiserror = "2.0.17"
+tokio = { version = "1.48.0", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+toml = "1.2.3"
+tracing = "0.1.41"
+tracing-appender = "0.2.3"
+tracing-subscriber = { version = "0.3.20", features = ["ansi", "env-filter", "fmt", "json"] }
+uuid = { version = "1.18.1", features = ["serde", "v4"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[lib]
+name = "broadcast_core"
+path = "src/lib.rs"
+
+[dependencies]
+base64 = "0.23"
+content.workspace = true
+cosmic-text = "0.19"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
+libc = "0.2"
+render.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tiny-skia = "0.12"
+tokio = { version = "1", features = ["sync", "time", "rt-multi-thread", "net", "io-util", "macros", "fs"] }
