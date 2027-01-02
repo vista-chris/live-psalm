@@ -1,4 +1,4 @@
-# broadcast-native — Live Psalms native studio (GPUI + Rust)
+# rust-native — Live Psalms native studio (GPUI + Rust)
 
 > **Native migration status (2026-12-31): Phases 0–7 complete for the host-verified Linux/native scope.** Production readiness includes dependency/placeholder cleanup, offline-safe update checks, compositor soak gates, documentation and packaging updates; external hardware/platform/public-internet validation boundaries are listed in `docs/PHASE7_PRODUCTION_READINESS.md`.
 > The workspace consolidates the GPUI broadcast/media foundation with the
@@ -40,7 +40,7 @@
 > validation) remain documented and unclaimed.
 
 A native Rust + GPUI migration of the Live Psalms application. The workspace
-is fully self-contained inside `broadcast-native/`; the existing Electron,
+is fully self-contained inside `rust-native/`; the existing Electron,
 React and C applications are untouched.
 
 `broadcast-core` (no GPUI dependency) owns:
@@ -77,7 +77,7 @@ for Phase 3. A sample TLS reverse-proxy config is in
 
 ## Quick start
 
-Run from `broadcast-native/`:
+Run from `rust-native/`:
 
 ```bash
 # Build everything (core + GPUI app)
@@ -147,7 +147,7 @@ with desktop metadata and documentation and declares runtime dependencies
 ## Workspace layout
 
 ```
-broadcast-native/
+rust-native/
 ├── Cargo.toml / Cargo.lock
 ├── docs/PHASE0_REPOSITORY_AUDIT.md   # migration audit + plan
 ├── docs/PHASE0_FEATURE_PARITY_MATRIX.md

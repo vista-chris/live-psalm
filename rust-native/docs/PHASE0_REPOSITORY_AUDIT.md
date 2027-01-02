@@ -1,7 +1,7 @@
 # Live Psalms 2.0 — Phase 0 Repository Audit and Migration Plan
 
 **Audit date:** 2026-12-30  
-**Working directory:** `/home/chris/Desktop/broadcast` (legacy `main` checkout, plus untracked `broadcast-native/`)  
+**Working directory:** `/home/chris/Desktop/broadcast` (legacy `main` checkout, plus untracked `rust-native/`)  
 **Status:** Phase 0 complete (audit + migration architecture + feature-parity matrix). No application code was changed in this phase.
 
 ---
@@ -23,7 +23,7 @@ Three distinct code bases exist and must not be conflated:
    storage, TOML config, native rendering, platform adapters and a **Slint**
    UI. It bundles the frozen `live-psalm` snapshot as a submodule and reports
    155 passing tests.
-4. **Working native implementation** — untracked `broadcast-native/` directory
+4. **Working native implementation** — untracked `rust-native/` directory
    in this checkout: a separate **GPUI** workspace (`broadcast-core` + `app`)
    built through Phases 1–5 (scene engine, CPU compositor, ALSA/V4L2/FFmpeg
    media, H.264/AAC encoding, RTMP/RTMPS, recording, authenticated network
@@ -52,7 +52,7 @@ integrated with one authoritative Programme coordinator.
 | Local checkout | `main` at `e06eada` (`feat: align encoders with OBS defaults and simplify studio UI`), `VERSION` = `1.5.39` |
 | Remotes | `origin` = `https://github.com/vista-chris/live-psalm.git` |
 | Rust branch | `origin/phase-3.5-production-parity` at `02d7e65` (`Add native Phase 3.5 production-parity implementation`) |
-| Working tree | `?? broadcast-native/` only; no tracked files modified |
+| Working tree | `?? rust-native/` only; no tracked files modified |
 | Alternate Rust tree | Extracted for read-only audit from `git archive origin/phase-3.5-production-parity` |
 | Frozen snapshot | `live-psalm` submodule at `ed036af1e76876f5027c0696a0db58d27027f18` (2026-12-13, `fix: restore backgrounds after restart and preserve numbered Bible books`); `VERSION` did not yet exist at that commit |
 | Divergence | `ed036af..main` = **101 commits**, **112 files changed**, **18,941 insertions / 5,860 deletions** (`src`, `electron`, `native`, docs/packages) |
@@ -162,7 +162,7 @@ removed from the final build graph.
 - No cross-platform runtime verification beyond Windows GNU cross-build; no
   two-physical-display manual validation.
 
-### 2.4 Working native foundation `broadcast-native/` (Phases 1–5)
+### 2.4 Working native foundation `rust-native/` (Phases 1–5)
 
 **Workspace:** `broadcast-core` library (`src/`) + `broadcast-native` GPUI app
 (`app/src/`), 50,448 Rust lines, 115 passing tests, release `.deb`/`.run`/tar.gz
@@ -220,7 +220,7 @@ packaging in `dist/`.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ GPUI FRONTEND (broadcast-native/app)                                    │
+│ GPUI FRONTEND (rust-native/app)                                    │
 │  Header · 6-tab library · Preview/Programme/Broadcast centre ·          │
 │  Service panel · production bar · editors/dialogs/overlays/settings     │
 └───────────────────────────────┬──────────────────────────────────────────┘
@@ -251,7 +251,7 @@ packaging in `dist/`.
 ### 3.1 Key reconciliation decisions
 
 1. **Workspace location:** port Phase 3.5 crates into
-   `broadcast-native/crates/` with provenance notes/tests and add them as
+   `rust-native/crates/` with provenance notes/tests and add them as
    workspace members alongside existing `broadcast-core`/`app`. Do not copy the
    Slint UI crate. Keep `broadcast-native` as the new GPUI application entry
    point. Keep `live-psalm/` legacy reference untouched in the parent repo.

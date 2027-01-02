@@ -218,7 +218,7 @@ library` · `NDI and network` · `Hotkeys` · `System and backup`.
 - Headless `broadcast-native --check` extended for layout/shape/PDF export and
   typed-core persistence; passing after the correction.
 
-### Verification commands and results (run from `broadcast-native/`)
+### Verification commands and results (run from `rust-native/`)
 
 - `cargo check --offline -p broadcast-native` — clean (only pre-existing
   workspace `[lints]` manifest warnings).

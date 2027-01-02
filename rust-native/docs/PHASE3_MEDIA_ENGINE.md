@@ -1,7 +1,7 @@
 # Phase 3 — Native Audio and Video Engine
 
 This document describes the Phase 3 media architecture, the library/backend
-evaluation and the platform strategy implemented inside `broadcast-native/`.
+evaluation and the platform strategy implemented inside `rust-native/`.
 The Phase 2 scene engine, authoritative CPU compositor, Preview/Programme
 routing and Programme frame-output contract are preserved without a competing
 Programme compositor.

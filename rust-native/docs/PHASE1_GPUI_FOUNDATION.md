@@ -31,12 +31,12 @@ The following decisions were confirmed before implementation and now govern Phas
 
 ## 2. Workspace consolidation
 
-`broadcast-native/` is now the single Rust workspace containing both the existing
+`rust-native/` is now the single Rust workspace containing both the existing
 GPUI broadcast foundation and the useful crates from
 `origin/phase-3.5-production-parity` (`02d7e65`):
 
 ```
-broadcast-native/
+rust-native/
 ├── Cargo.toml                 # workspace: broadcast-core + app + 11 ported crates
 ├── app/                       # GPUI desktop application (five-region shell + workspaces)
 ├── src/                       # broadcast-core: scene/media/audio/broadcast/network engines

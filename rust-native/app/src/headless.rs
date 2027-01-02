@@ -2,7 +2,7 @@
 //! through [`broadcast_core::BroadcastCore`] without GPUI, a window or a GPU.
 //!
 //! This is a runtime sanity check for packaged builds and CI; the exhaustive
-//! behavioural coverage lives in `broadcast-native/tests/core_tests.rs` and
+//! behavioural coverage lives in `rust-native/tests/core_tests.rs` and
 //! `tests/phase2_tests.rs`.
 
 use broadcast_core::audio::AudioSourceSetting;

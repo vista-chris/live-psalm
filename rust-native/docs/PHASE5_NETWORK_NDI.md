@@ -1,6 +1,6 @@
 # Phase 5 — Network Distribution, Display Outputs, Capture Sources and NDI
 
-Phase 5 extends `broadcast-native/` beyond the local machine without introducing
+Phase 5 extends `rust-native/` beyond the local machine without introducing
 a second Programme compositor, mixer or streaming engine. The Phase 2 CPU
 compositor remains the only Programme video producer, the Phase 3 mixer remains
 the only Programme audio source and Phase 4 remains the owner of RTMP/RTMPS

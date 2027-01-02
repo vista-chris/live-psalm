@@ -140,7 +140,7 @@ New/updated coverage:
 - Existing `app-commands`, `app-core` and `phase35_workflows` tests continue to
   run.
 
-Verification results (commands run from `broadcast-native/` with
+Verification results (commands run from `rust-native/` with
 `PATH="$HOME/.cargo/bin:$PATH" RUST_FONTCONFIG_DLOPEN=1`):
 
 - `cargo check --offline -p broadcast-native` — clean (only pre-existing

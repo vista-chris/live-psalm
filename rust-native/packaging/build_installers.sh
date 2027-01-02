@@ -35,41 +35,41 @@ install_payload() {
   install -Dm644 "$PACKAGING/broadcast-native.svg" \
     "$prefix/share/icons/hicolor/scalable/apps/broadcast-native.svg"
   install -Dm644 "$ROOT/README.md" \
-    "$prefix/share/doc/broadcast-native/README.md"
+    "$prefix/share/doc/rust-native/README.md"
   install -Dm644 "$ROOT/docs/PHASE4_BROADCAST_ENGINE.md" \
-    "$prefix/share/doc/broadcast-native/PHASE4_BROADCAST_ENGINE.md"
+    "$prefix/share/doc/rust-native/PHASE4_BROADCAST_ENGINE.md"
   install -Dm644 "$ROOT/docs/PHASE3_MEDIA_ENGINE.md" \
-    "$prefix/share/doc/broadcast-native/PHASE3_MEDIA_ENGINE.md"
+    "$prefix/share/doc/rust-native/PHASE3_MEDIA_ENGINE.md"
   install -Dm644 "$ROOT/docs/PHASE5_NETWORK_NDI.md" \
-    "$prefix/share/doc/broadcast-native/PHASE5_NETWORK_NDI.md"
+    "$prefix/share/doc/rust-native/PHASE5_NETWORK_NDI.md"
   if [[ -f "$ROOT/docs/PHASE6_NETWORK_EXTERNAL_MEDIA.md" ]]; then
     install -Dm644 "$ROOT/docs/PHASE6_NETWORK_EXTERNAL_MEDIA.md" \
-      "$prefix/share/doc/broadcast-native/PHASE6_NETWORK_EXTERNAL_MEDIA.md"
+      "$prefix/share/doc/rust-native/PHASE6_NETWORK_EXTERNAL_MEDIA.md"
   fi
   if [[ -f "$ROOT/docs/PHASE7_PRODUCTION_READINESS.md" ]]; then
     install -Dm644 "$ROOT/docs/PHASE7_PRODUCTION_READINESS.md" \
-      "$prefix/share/doc/broadcast-native/PHASE7_PRODUCTION_READINESS.md"
+      "$prefix/share/doc/rust-native/PHASE7_PRODUCTION_READINESS.md"
   fi
   if [[ -f "$ROOT/docs/PHASE8_THEMES_SLIDE_SETTINGS.md" ]]; then
     install -Dm644 "$ROOT/docs/PHASE8_THEMES_SLIDE_SETTINGS.md" \
-      "$prefix/share/doc/broadcast-native/PHASE8_THEMES_SLIDE_SETTINGS.md"
+      "$prefix/share/doc/rust-native/PHASE8_THEMES_SLIDE_SETTINGS.md"
   fi
   if [[ -f "$ROOT/packaging/update-manifest.example.json" ]]; then
     install -Dm644 "$ROOT/packaging/update-manifest.example.json" \
-      "$prefix/share/doc/broadcast-native/update-manifest.example.json"
+      "$prefix/share/doc/rust-native/update-manifest.example.json"
   fi
   if [[ -f "$ROOT/docs/PHASE4_EDITORS_AND_PROGRAMME.md" ]]; then
     install -Dm644 "$ROOT/docs/PHASE4_EDITORS_AND_PROGRAMME.md" \
-      "$prefix/share/doc/broadcast-native/PHASE4_EDITORS_AND_PROGRAMME.md"
+      "$prefix/share/doc/rust-native/PHASE4_EDITORS_AND_PROGRAMME.md"
   fi
   if [[ -f "$ROOT/deploy/Caddyfile.example" ]]; then
     install -Dm644 "$ROOT/deploy/Caddyfile.example" \
-      "$prefix/share/doc/broadcast-native/Caddyfile.example"
+      "$prefix/share/doc/rust-native/Caddyfile.example"
   fi
   cat > "$STAGE/copyright" <<'COPYRIGHT'
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: broadcast-native
-Source: local workspace broadcast-native/
+Source: local workspace rust-native/
 
 Files: *
 Copyright: Live Psalm broadcast-native contributors
@@ -85,7 +85,7 @@ permission notice shall be included in all copies or substantial portions of
 the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
 COPYRIGHT
   install -Dm644 "$STAGE/copyright" \
-    "$prefix/share/doc/broadcast-native/copyright"
+    "$prefix/share/doc/rust-native/copyright"
 }
 
 # ---------------------------------------------------------------------------
@@ -228,29 +228,29 @@ sed "s|^Exec=.*|Exec=$BIN|" \
   "$TMP/usr/share/applications/broadcast-native.desktop" > "$DESKTOP"
 chmod 644 "$DESKTOP"
 install -m644 "$TMP/usr/share/icons/hicolor/scalable/apps/broadcast-native.svg" "$ICON"
-install -m644 "$TMP/usr/share/doc/broadcast-native/README.md" "$DOCDIR/README.md"
-install -m644 "$TMP/usr/share/doc/broadcast-native/PHASE4_BROADCAST_ENGINE.md" "$DOCDIR/PHASE4_BROADCAST_ENGINE.md"
-install -m644 "$TMP/usr/share/doc/broadcast-native/PHASE3_MEDIA_ENGINE.md" "$DOCDIR/PHASE3_MEDIA_ENGINE.md"
-install -m644 "$TMP/usr/share/doc/broadcast-native/PHASE5_NETWORK_NDI.md" "$DOCDIR/PHASE5_NETWORK_NDI.md"
-if [[ -f "$TMP/usr/share/doc/broadcast-native/PHASE6_NETWORK_EXTERNAL_MEDIA.md" ]]; then
-  install -m644 "$TMP/usr/share/doc/broadcast-native/PHASE6_NETWORK_EXTERNAL_MEDIA.md" "$DOCDIR/PHASE6_NETWORK_EXTERNAL_MEDIA.md"
+install -m644 "$TMP/usr/share/doc/rust-native/README.md" "$DOCDIR/README.md"
+install -m644 "$TMP/usr/share/doc/rust-native/PHASE4_BROADCAST_ENGINE.md" "$DOCDIR/PHASE4_BROADCAST_ENGINE.md"
+install -m644 "$TMP/usr/share/doc/rust-native/PHASE3_MEDIA_ENGINE.md" "$DOCDIR/PHASE3_MEDIA_ENGINE.md"
+install -m644 "$TMP/usr/share/doc/rust-native/PHASE5_NETWORK_NDI.md" "$DOCDIR/PHASE5_NETWORK_NDI.md"
+if [[ -f "$TMP/usr/share/doc/rust-native/PHASE6_NETWORK_EXTERNAL_MEDIA.md" ]]; then
+  install -m644 "$TMP/usr/share/doc/rust-native/PHASE6_NETWORK_EXTERNAL_MEDIA.md" "$DOCDIR/PHASE6_NETWORK_EXTERNAL_MEDIA.md"
 fi
-if [[ -f "$TMP/usr/share/doc/broadcast-native/PHASE7_PRODUCTION_READINESS.md" ]]; then
-  install -m644 "$TMP/usr/share/doc/broadcast-native/PHASE7_PRODUCTION_READINESS.md" "$DOCDIR/PHASE7_PRODUCTION_READINESS.md"
+if [[ -f "$TMP/usr/share/doc/rust-native/PHASE7_PRODUCTION_READINESS.md" ]]; then
+  install -m644 "$TMP/usr/share/doc/rust-native/PHASE7_PRODUCTION_READINESS.md" "$DOCDIR/PHASE7_PRODUCTION_READINESS.md"
 fi
-if [[ -f "$TMP/usr/share/doc/broadcast-native/PHASE8_THEMES_SLIDE_SETTINGS.md" ]]; then
-  install -m644 "$TMP/usr/share/doc/broadcast-native/PHASE8_THEMES_SLIDE_SETTINGS.md" "$DOCDIR/PHASE8_THEMES_SLIDE_SETTINGS.md"
+if [[ -f "$TMP/usr/share/doc/rust-native/PHASE8_THEMES_SLIDE_SETTINGS.md" ]]; then
+  install -m644 "$TMP/usr/share/doc/rust-native/PHASE8_THEMES_SLIDE_SETTINGS.md" "$DOCDIR/PHASE8_THEMES_SLIDE_SETTINGS.md"
 fi
-if [[ -f "$TMP/usr/share/doc/broadcast-native/update-manifest.example.json" ]]; then
-  install -m644 "$TMP/usr/share/doc/broadcast-native/update-manifest.example.json" "$DOCDIR/update-manifest.example.json"
+if [[ -f "$TMP/usr/share/doc/rust-native/update-manifest.example.json" ]]; then
+  install -m644 "$TMP/usr/share/doc/rust-native/update-manifest.example.json" "$DOCDIR/update-manifest.example.json"
 fi
-if [[ -f "$TMP/usr/share/doc/broadcast-native/PHASE4_EDITORS_AND_PROGRAMME.md" ]]; then
-  install -m644 "$TMP/usr/share/doc/broadcast-native/PHASE4_EDITORS_AND_PROGRAMME.md" "$DOCDIR/PHASE4_EDITORS_AND_PROGRAMME.md"
+if [[ -f "$TMP/usr/share/doc/rust-native/PHASE4_EDITORS_AND_PROGRAMME.md" ]]; then
+  install -m644 "$TMP/usr/share/doc/rust-native/PHASE4_EDITORS_AND_PROGRAMME.md" "$DOCDIR/PHASE4_EDITORS_AND_PROGRAMME.md"
 fi
-if [[ -f "$TMP/usr/share/doc/broadcast-native/Caddyfile.example" ]]; then
-  install -m644 "$TMP/usr/share/doc/broadcast-native/Caddyfile.example" "$DOCDIR/Caddyfile.example"
+if [[ -f "$TMP/usr/share/doc/rust-native/Caddyfile.example" ]]; then
+  install -m644 "$TMP/usr/share/doc/rust-native/Caddyfile.example" "$DOCDIR/Caddyfile.example"
 fi
-install -m644 "$TMP/usr/share/doc/broadcast-native/copyright" "$DOCDIR/copyright"
+install -m644 "$TMP/usr/share/doc/rust-native/copyright" "$DOCDIR/copyright"
 cat > "$PREFIX/bin/broadcast-native-uninstall" <<UNINSTALL
 #!/usr/bin/env bash
 set -euo pipefail

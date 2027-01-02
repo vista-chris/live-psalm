@@ -2,7 +2,7 @@
 
 Phase 4 adds real H.264/AAC encoding, RTMP/RTMPS streaming, multi-destination
 isolation, adaptive-bitrate profile restarts, reconnection and verified local
-recording inside `broadcast-native/`. The Phase 2 Programme compositor and the
+recording inside `rust-native/`. The Phase 2 Programme compositor and the
 Phase 3 Programme audio/mixer remain authoritative; Phase 4 is a downstream
 consumer and never renders a second Programme picture or mixes a second
 Programme audio bus.

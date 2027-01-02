@@ -8,7 +8,7 @@ requires external runtime/tool (must report unavailable if absent).
 
 Columns: **Electron main** = latest `main` (`e06eada`, 1.5.39); **Rust 3.5** =
 `phase-3.5-production-parity` (`02d7e65`, Slint); **GPUI native** = untracked
-`broadcast-native/` Phases 1–5. Migration action is the target plan.
+`rust-native/` Phases 1–5. Migration action is the target plan.
 
 | Area / feature | Electron main | Rust 3.5 | GPUI native | Migration action / gap |
 | --- | --- | --- | --- | --- |
@@ -66,7 +66,7 @@ Columns: **Electron main** = latest `main` (`e06eada`, 1.5.39); **Rust 3.5** =
 Phase 1 is complete per `PHASE1_GPUI_FOUNDATION.md`:
 
 - All reusable Phase 3.5 crates are now workspace members under
-  `broadcast-native/crates/` with provenance; Slint UI was not ported and is
+  `rust-native/crates/` with provenance; Slint UI was not ported and is
   absent from manifests and `Cargo.lock`.
 - The default GPUI view is the restored five-region Live Psalms shell
   (48px header, 300px six-tab library, Preview/Programme/Broadcast centre +
